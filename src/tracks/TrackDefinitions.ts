@@ -22,7 +22,7 @@ export interface EnvironmentDef {
   /** Sea level (m), or null for no water */
   seaLevel: number | null;
   /** Terrain style */
-  terrain: "coastal" | "alpine" | "desert" | "hills";
+  terrain: "coastal" | "alpine" | "desert" | "hills" | "antarctic";
   description: string;
   grassColor: [number, number, number];
   rockColor: [number, number, number];
@@ -39,6 +39,8 @@ export interface EnvironmentDef {
   snowLine: number;
   /** Weather that can happen here */
   weathers: Weather[];
+  /** Wildlife beside the track */
+  fauna?: "penguins";
 }
 
 export interface TrackDef {
@@ -128,6 +130,25 @@ export const HILLS: EnvironmentDef = {
   weathers: ["clear", "cloudy", "rain", "fog"],
 };
 
+export const ANTARCTIC: EnvironmentDef = {
+  id: "antarctic",
+  name: "Antarctica",
+  description: "Ice cliffs, drifting icebergs and penguin colonies at the bottom of the world.",
+  seaLevel: 0,
+  terrain: "antarctic",
+  grassColor: [0.9, 0.93, 0.97],
+  rockColor: [0.2, 0.2, 0.22],
+  sandColor: [0.66, 0.8, 0.9],
+  fogDensity: 0.0006,
+  vegetation: 1,
+  ruins: false,
+  flora: { rock: 0.7 },
+  dryness: 0,
+  snowLine: -60,
+  weathers: ["clear", "cloudy", "fog", "snow"],
+  fauna: "penguins",
+};
+
 /** Via Marina: start on the seafront, climb into the hills, sweep back down. ~3.1 km. */
 const VIA_MARINA: TrackControlPoint[] = [
   { x: -200, z: -300, y: 12 },
@@ -214,6 +235,27 @@ const COLLI_TOSCANI: TrackControlPoint[] = [
   { x: -322, z: -252, y: 31 },
 ];
 
+/** Polo Sud: along the ice cliffs past the colonies, round a frozen bay and back over the snowfields. ~3.2 km. */
+const POLO_SUD: TrackControlPoint[] = [
+  { x: -220, z: -292, y: 14 },
+  { x: 40, z: -302, y: 14 },
+  { x: 260, z: -282, y: 15 },
+  { x: 370, z: -200, y: 17, width: 14 },
+  { x: 382, z: -60, y: 20 },
+  { x: 300, z: 30, y: 23 },
+  { x: 330, z: 150, y: 27 },
+  { x: 250, z: 262, y: 30, width: 13 },
+  { x: 110, z: 232, y: 29 },
+  { x: 40, z: 122, y: 26 },
+  { x: -60, z: 172, y: 27 },
+  { x: -150, z: 292, y: 30 },
+  { x: -300, z: 252, y: 28, width: 13 },
+  { x: -362, z: 122, y: 24 },
+  { x: -282, z: 22, y: 20 },
+  { x: -372, z: -100, y: 17 },
+  { x: -342, z: -232, y: 15, width: 14 },
+];
+
 const reverse = (pts: TrackControlPoint[]) => [pts[0], ...pts.slice(1).reverse()];
 
 function track(id: string, key: string, name: string, layout: string, description: string, environment: EnvironmentDef, points: TrackControlPoint[], defaultTime: TimeOfDay, width = 12, runoff = 7): TrackDef {
@@ -229,9 +271,11 @@ export const TRACKS: TrackDef[] = [
   track("desert", "desert_rosso_rev", "Canyon Rosso", "Reverse", "The canyon in reverse: the fastest lap in the game.", DESERT, reverse(CANYON_ROSSO), "sunset", 13, 9),
   track("alpine", "alpine_aquila", "Passo Aquila", "Grand Prix", "Switchbacks up to the eagle's pass and a daring descent.", ALPINE, PASSO_AQUILA, "morning", 12, 6),
   track("alpine", "alpine_aquila_rev", "Passo Aquila", "Reverse", "Climb the descent, dive down the hairpins.", ALPINE, reverse(PASSO_AQUILA), "noon", 12, 6),
+  track("antarctic", "antarctic_polo", "Polo Sud", "Grand Prix", "Race the ice cliffs past emperor penguin colonies, round the frozen bay and over the snowfields.", ANTARCTIC, POLO_SUD, "noon", 13, 8),
+  track("antarctic", "antarctic_polo_rev", "Polo Sud", "Reverse", "The ice run backwards, low polar sun in your eyes.", ANTARCTIC, reverse(POLO_SUD), "morning", 13, 8),
 ];
 
-export const ENVIRONMENTS: EnvironmentDef[] = [COASTAL, HILLS, DESERT, ALPINE];
+export const ENVIRONMENTS: EnvironmentDef[] = [COASTAL, HILLS, DESERT, ALPINE, ANTARCTIC];
 
 export function getTrack(key: string): TrackDef {
   return TRACKS.find((t) => t.key === key) ?? TRACKS[0];

@@ -1,4 +1,4 @@
-import { FreeCamera, Scene, Vector3 } from "@babylonjs/core";
+import { FreeCamera, Scene, Vector3, type TransformNode } from "@babylonjs/core";
 import type { Vehicle } from "../physics/Vehicle";
 import type { CameraMode } from "../save/SaveManager";
 
@@ -54,8 +54,10 @@ export class RaceCamera {
     this.initialized = false;
   }
 
-  update(v: Vehicle, dt: number, lookBack: boolean): void {
-    const node = v.node;
+  /** `pose`: the smoothed (drawn) car pose to follow; defaults to the physics node. */
+  update(v: Vehicle, dt: number, lookBack: boolean, pose: TransformNode = v.node): void {
+    const node = pose;
+    node.computeWorldMatrix(true);
     const m = node.getWorldMatrix();
     const fwd = Vector3.TransformNormal(Vector3.Forward(), m).normalize();
     const up = Vector3.TransformNormal(Vector3.Up(), m).normalize();

@@ -66,24 +66,33 @@ export function detectTier(engine: AbstractEngine): Tier {
   }
   const weakGpu = /mali-[gt][0-9]{2}\b|adreno \(tm\) [3-5]|powervr|intel\(r\) hd graphics [2-5]|swiftshader|llvmpipe/.test(gpu);
   const strongGpu = /rtx|radeon rx|apple m[1-9]|geforce gtx 1[0-9]{3}|arc a/.test(gpu);
+  // Integrated laptop graphics (Intel UHD/Iris, AMD Radeon "Graphics"/Vega)
+  // share memory bandwidth with the CPU: High runs them at 30-40 fps.
+  const integrated = !strongGpu && /intel|iris|uhd|radeon(tm) graphics|radeon graphics|vega|mali|adreno/.test(gpu);
   if (mobile) {
     if (weakGpu || cores <= 4 || mem <= 3) return "low";
     return "medium";
   }
   if (weakGpu) return "low";
+  if (integrated) return "medium";
   if (strongGpu && cores >= 8) return "ultra";
   return "high";
 }
 
 /**
- * Dynamic resolution: lowers the render scale when the frame rate drops and
- * raises it again when there is headroom. Targets 60 fps.
+ * Dynamic resolution: picks the render scale that holds 60 fps.
+ *
+ * Changing the scale reallocates every post-processing buffer, a freeze of
+ * 0.1-0.7 s on integrated GPUs. So the scale is chosen once per race while
+ * the countdown runs (nothing moves yet), from the median frame time; during
+ * the race it only steps down when the frame rate stays low, and never up.
  */
 export class DynamicResolution {
   scale = 1;
-  private acc = 0;
-  private frames = 0;
-  private cooldown = 0;
+  private samples: number[] = [];
+  private settle = 0;
+  private calibrating = 0;
+  private strikes = 0;
   enabled = true;
 
   constructor(
@@ -99,30 +108,74 @@ export class DynamicResolution {
     this.apply();
   }
 
+  /** Start of a race: measure for a couple of seconds, then set the scale once. */
+  calibrate(): void {
+    this.samples = [];
+    this.settle = 20;
+    this.calibrating = 140;
+    this.strikes = 0;
+  }
+
   private apply(): void {
     const dpr = Math.min(window.devicePixelRatio || 1, this.preset.maxPixelRatio);
     this.engine.setHardwareScalingLevel(1 / (dpr * this.scale));
+    this.samples = [];
+    this.settle = 45;
+  }
+
+  private median(): number {
+    const sorted = this.samples.sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
   }
 
   /** Call once per frame with the frame time in ms. */
   update(frameMs: number): void {
     if (!this.enabled) return;
-    this.acc += frameMs;
-    this.frames++;
-    if (this.cooldown > 0) this.cooldown--;
-    if (this.frames < 45) return;
-    const avg = this.acc / this.frames;
-    this.acc = 0;
-    this.frames = 0;
-    if (this.cooldown > 0) return;
-    if (avg > 19 && this.scale > this.preset.minRenderScale) {
-      this.scale = Math.max(this.preset.minRenderScale, this.scale - 0.1);
-      this.apply();
-      this.cooldown = 3;
-    } else if (avg < 14.5 && this.scale < 1) {
-      this.scale = Math.min(1, this.scale + 0.05);
-      this.apply();
-      this.cooldown = 6;
+    if (this.settle > 0) {
+      this.settle--;
+      return;
     }
+    this.samples.push(frameMs);
+    if (this.calibrating > 0) {
+      if (--this.calibrating > 0) return;
+      // GPU time grows with the pixel count (scale²): aim for 14.5 ms.
+      const ideal = this.scale * Math.sqrt(14.5 / Math.max(1, this.median()));
+      const next = Math.max(this.preset.minRenderScale, Math.min(1, Math.floor(ideal * 10 + 0.25) / 10));
+      this.samples = [];
+      if (Math.abs(next - this.scale) > 0.01) {
+        this.scale = next;
+        this.apply();
+      }
+      return;
+    }
+    if (this.samples.length < 90) return;
+    const median = this.median();
+    this.samples = [];
+    if (median > 21 && this.scale > this.preset.minRenderScale + 1e-6) {
+      if (++this.strikes < 2) return;
+      this.strikes = 0;
+      this.scale = Math.max(this.preset.minRenderScale, Math.round((this.scale - 0.1) * 10) / 10);
+      this.apply();
+    } else this.strikes = 0;
+  }
+
+  /** Render scales this controller can choose. */
+  private levels(): number[] {
+    const out: number[] = [];
+    for (let k = 1; k >= this.preset.minRenderScale - 1e-6; k = Math.round((k - 0.1) * 100) / 100) out.push(k);
+    return out;
+  }
+
+  /** Renders once at every level (compiles the size-dependent blur shaders), then restores the scale. */
+  prewarm(render: () => void): void {
+    const keep = this.scale;
+    for (const k of this.levels()) {
+      if (k === keep) continue;
+      this.scale = k;
+      this.apply();
+      render();
+    }
+    this.scale = keep;
+    this.apply();
   }
 }

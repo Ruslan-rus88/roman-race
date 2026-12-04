@@ -67,6 +67,14 @@ export interface RaceCar {
   def: CarDef;
   vehicle: Vehicle;
   visual: CarVisual;
+  /**
+   * What is drawn: the physics pose interpolated between the last two
+   * physics steps, so motion is smooth at any refresh rate (the physics runs
+   * at a fixed 120 Hz, the screen at 60, 75, 144... Hz).
+   */
+  pose: TransformNode;
+  prevPos: Vector3;
+  prevRot: Quaternion;
   particles: CarParticles | null;
   engine: EngineVoice | null;
   ai: AIDriver | null;
@@ -177,7 +185,10 @@ export class RaceSession {
       vehicle.wetness = world.weatherFx.look.wetness;
       vehicle.gripScale = world.weatherFx.look.grip;
       const paint = isPlayer ? config.paint : AI_PAINTS[slot % AI_PAINTS.length];
-      const visual = new CarVisual(world.scene, def, node, paint, id);
+      const pose = new TransformNode(`carPose_${id}`, world.scene);
+      pose.position.copyFrom(node.position);
+      pose.rotationQuaternion = node.rotationQuaternion.clone();
+      const visual = new CarVisual(world.scene, def, pose, paint, id);
       world.env.addShadowCaster(visual.body, false);
       const particles = new CarParticles(world.scene, world.particleTexture, world.quality, isPlayer ? [2, 3] : [3]);
       const engine = audio.createEngine(def.cylinders, !isPlayer);
@@ -194,6 +205,9 @@ export class RaceSession {
         def,
         vehicle,
         visual,
+        pose,
+        prevPos: node.position.clone(),
+        prevRot: node.rotationQuaternion.clone(),
         particles,
         engine,
         ai: null,
@@ -312,6 +326,10 @@ export class RaceSession {
         car.vehicle.drivetrain.rpm += (target - car.vehicle.drivetrain.rpm) * 0.08;
       }
     }
+    for (const car of active) {
+      car.prevPos.copyFrom(car.vehicle.node.position);
+      car.prevRot.copyFrom(car.vehicle.node.rotationQuaternion!);
+    }
     this.world.stepPhysics();
     for (const car of active) this.track(car, dt);
     if (this.config.mode === "elimination") this.checkElimination();
@@ -349,6 +367,7 @@ export class RaceSession {
     car.particles?.dispose();
     car.particles = null;
     car.vehicle.node.setEnabled(false);
+    car.pose.setEnabled(false);
     const p = car.vehicle.node.position;
     car.vehicle.teleport(new Vector3(p.x, p.y - 400, p.z), car.vehicle.node.rotationQuaternion ?? Quaternion.Identity());
     car.vehicle.body.setMotionType(PhysicsMotionType.STATIC);
@@ -608,6 +627,17 @@ export class RaceSession {
   private frameUpdate(dt: number): void {
     const w = this.world;
     const cam = w.camera.camera.position;
+    const alpha = Math.min(1, this.accumulator / PHYSICS_DT);
+    for (const car of this.runningCars) {
+      const n = car.vehicle.node;
+      // A teleport (reset, grid) is not interpolated.
+      if (Vector3.DistanceSquared(car.prevPos, n.position) > 25) {
+        car.prevPos.copyFrom(n.position);
+        car.prevRot.copyFrom(n.rotationQuaternion!);
+      }
+      Vector3.LerpToRef(car.prevPos, n.position, alpha, car.pose.position);
+      Quaternion.SlerpToRef(car.prevRot, n.rotationQuaternion!, alpha, car.pose.rotationQuaternion!);
+    }
     for (const car of this.runningCars) {
       car.visual.sync(car.vehicle, dt);
       const v = car.vehicle;
@@ -648,7 +678,7 @@ export class RaceSession {
     w.skids.flush();
 
     const pv = this.player.vehicle;
-    w.camera.update(pv, dt, this.input.lookBack);
+    w.camera.update(pv, dt, this.input.lookBack, this.player.pose);
     w.updateEnvironment(dt, pv.position);
     const camM = w.camera.camera.getWorldMatrix();
     const f = Vector3.TransformNormal(Vector3.Forward(), camM);
@@ -680,6 +710,7 @@ export class RaceSession {
       car.visual.dispose();
       car.vehicle.body.dispose();
       car.vehicle.node.dispose();
+      car.pose.dispose();
     }
     this.ghost?.dispose();
     this.guide?.dispose();

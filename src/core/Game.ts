@@ -230,6 +230,10 @@ export class Game {
     };
     this.world = await World.create(this.engine, def, tod, weather, this.quality, this.havok, progress);
     this.worldKey = key;
+    // Compile the post-processing shaders for every render scale the dynamic
+    // resolution can pick, now (behind the loading screen) instead of as a
+    // freeze in the middle of a race.
+    this.dynRes.prewarm(() => this.world?.scene.render());
     this.applySettings(this.save.data.settings);
     this.building = false;
     this.state = prevState === "boot" ? "menu" : prevState;
@@ -524,6 +528,8 @@ export class Game {
     });
     this.hud.setTrack(this.world.spline);
     this.applySettings(this.save.data.settings);
+    // Pick the render scale while the countdown runs.
+    this.dynRes.calibrate();
     // Time-attack targets depend on the car (and its upgrades) and the weather.
     this.targets = null;
     if (this.activity.kind === "career" && this.activity.event.type === "timeattack") {
@@ -699,7 +705,7 @@ export class Game {
     this.audio.updateRaceLayers(0, 0, 0);
     const cars = s.cars.map((c) => {
       c.vehicle.node.setEnabled(true);
-      return { id: c.id, name: c.name, node: c.vehicle.node, visual: c.visual, data: s.replay.data(c.id) };
+      return { id: c.id, name: c.name, node: c.pose, visual: c.visual, data: s.replay.data(c.id) };
     });
     const player = new ReplayPlayer(cars, s.replay.frames, w.camera.camera, w.spline, w.terrain.heightAt, s.config.track.runoff);
     player.focus = s.cars.indexOf(s.player);

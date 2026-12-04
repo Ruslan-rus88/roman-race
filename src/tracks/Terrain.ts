@@ -19,6 +19,7 @@ function naturalHeight(style: TrackDef["environment"]["terrain"], x: number, z: 
   if (style === "alpine") return alpineHeight(x, z);
   if (style === "desert") return desertHeight(x, z);
   if (style === "hills") return hillsHeight(x, z);
+  if (style === "antarctic") return antarcticHeight(x, z);
   return coastalHeight(x, z);
 }
 
@@ -40,6 +41,24 @@ function desertHeight(x: number, z: number): number {
   const butte = smoothstep(600, 900, r) * (smoothstep(0.45, 0.5, fbm(x / 150, z / 150, 3, 307)) * 140 + 30);
   const dunes = Math.sin(x / 23 + fbm(x / 60, z / 60, 2, 309) * 6) * 0.8;
   return base + mesa + butte + dunes;
+}
+
+/**
+ * An ice shelf: rolling snowfields with wind-carved ridges that end in a
+ * sheer ice cliff over the sea to the south; dark nunataks and a mountain
+ * range on the horizon.
+ */
+function antarcticHeight(x: number, z: number): number {
+  const coastZ = -385 + Math.sin(x / 120) * 24 + (fbm(x / 180, 5.1, 3, 501) - 0.5) * 50;
+  const fromCoast = z - coastZ;
+  const plain = fbm(x / 300, z / 300, 4, 503) * 34 + smoothstep(0.55, 0.85, ridged(x / 210, z / 210, 3, 505)) * 22;
+  let land = 12 + fromCoast * 0.03 + plain * smoothstep(0, 240, fromCoast);
+  // The shelf ends in an ice cliff ~14 m above the water.
+  land = lerp(-5, land, smoothstep(-3, 5, fromCoast));
+  if (fromCoast < 0) land = lerp(-5, -24, smoothstep(0, 120, -fromCoast));
+  const r = Math.hypot(x, z * 0.8);
+  land += smoothstep(620, 940, r) * smoothstep(-150, 250, z) * (180 + ridged(x / 150, z / 150, 5, 507) * 240);
+  return land;
 }
 
 /** Soft rolling farmland hills. */
@@ -155,7 +174,8 @@ export function buildTerrain(scene: Scene, def: TrackDef, spline: TrackSpline, r
   // ---- Vertex colors by height, slope and noise
   const env = def.environment;
   const colors = new Float32Array((res + 1) * (res + 1) * 4);
-  const dry: [number, number, number] = [0.62, 0.55, 0.34];
+  const polar = env.terrain === "antarctic";
+  const dry: [number, number, number] = polar ? [0.74, 0.84, 0.94] : [0.62, 0.55, 0.34];
   for (let k = 0; k < (res + 1) * (res + 1); k++) {
     const x = positions[k * 3];
     const y = positions[k * 3 + 1];
@@ -169,7 +189,9 @@ export function buildTerrain(scene: Scene, def: TrackDef, spline: TrackSpline, r
       lerp(env.grassColor[2], dry[2], smoothstep(0.45, 0.75, patch)),
     ];
     const rock = smoothstep(0.86, 0.7, ny) + smoothstep(140, 260, y) * 0.8;
-    c = [lerp(c[0], env.rockColor[0], clamp(rock, 0, 1)), lerp(c[1], env.rockColor[1], clamp(rock, 0, 1)), lerp(c[2], env.rockColor[2], clamp(rock, 0, 1))];
+    // Antarctica: steep faces near the sea are ice cliffs (blue), inland they are dark rock.
+    const rc: [number, number, number] = polar && y < 22 ? [0.55, 0.72, 0.84] : env.rockColor;
+    c = [lerp(c[0], rc[0], clamp(rock, 0, 1)), lerp(c[1], rc[1], clamp(rock, 0, 1)), lerp(c[2], rc[2], clamp(rock, 0, 1))];
     if (env.terrain === "desert") {
       // Sandstone strata: light and dark bands by height on the cliffs.
       const band = 0.85 + 0.25 * Math.sin(y * 0.9 + n * 2);

@@ -12,6 +12,7 @@ import { RacingLine } from "../ai/RacingLine";
 import { RaceCamera } from "../graphics/Cameras";
 import { PostFX } from "../graphics/PostFX";
 import { Trackside } from "../tracks/Trackside";
+import { Antarctica } from "../tracks/Antarctica";
 import { SkidMarks, Sparks, createParticleTexture } from "../graphics/Effects";
 import type { SurfaceId } from "../physics/Surfaces";
 
@@ -32,6 +33,8 @@ export class World {
   particleTexture!: Texture;
   weatherFx!: WeatherFx;
   trackside!: Trackside;
+  /** Wildlife and ice (Antarctica only) */
+  fauna: Antarctica | null = null;
 
   private constructor(
     readonly engine: AbstractEngine,
@@ -89,8 +92,13 @@ export class World {
     w.terrain = terrain;
     camera.groundAt = terrain.heightAt;
 
-    await progress(0.75, "Planting the olive groves");
+    const polar = def.environment.fauna === "penguins";
+    await progress(0.75, polar ? "Waking the penguins" : "Planting the olive groves");
     const decor = decorate(scene, def, spline, terrain, quality);
+    if (polar) {
+      w.fauna = new Antarctica(scene, def, spline, terrain, quality);
+      for (const m of w.fauna.casters) env.addShadowCaster(m, false);
+    }
     for (const m of track.shadowReceivers) m.receiveShadows = true;
     for (const m of track.shadowCasters) env.addShadowCaster(m, false);
     for (const m of decor.casters) env.addShadowCaster(m, false);
@@ -132,7 +140,10 @@ export class World {
   /** Which surface a wheel ray hit. */
   surfaceOf = (body: PhysicsBody | undefined): SurfaceId => {
     if (!body) return "asphalt";
-    if (body === this.terrain.body) return this.def.environment.terrain === "desert" ? "dirt" : "grass";
+    if (body === this.terrain.body) {
+      const t = this.def.environment.terrain;
+      return t === "desert" ? "dirt" : t === "antarctic" ? "snow" : "grass";
+    }
     return this.track.surfaceOf(body);
   };
 
@@ -141,6 +152,7 @@ export class World {
     this.env.update(dt, focus);
     this.trackside.update(dt);
     const cam = this.scene.activeCamera;
+    if (cam && this.fauna) this.fauna.update(dt, cam.globalPosition);
     if (cam) this.weatherFx.update(dt, cam.globalPosition, cam.getDirection(Vector3.Forward()));
   }
 
@@ -151,6 +163,7 @@ export class World {
   dispose(): void {
     this.weatherFx?.dispose();
     this.trackside?.dispose();
+    this.fauna?.dispose();
     this.post.dispose();
     this.env.dispose();
     this.scene.dispose();

@@ -410,3 +410,45 @@ input[type="range"] { accent-color: var(--gold); }
   .icon-btn { width: 54px; height: 54px; }
   .icon-btn.view-btn { height: 54px; padding: 0 18px; font-size: 15px; }
 }
+
+/* ---------- Touch screens: a compact, see-through HUD so the race stays visible */
+@media (pointer: coarse) {
+  .hud-top { top: calc(6px + var(--safe-t)); left: calc(8px + var(--safe-l)); right: calc(8px + var(--safe-r)); gap: 5px; }
+  .hud-top .hud-box { background: rgba(10, 8, 6, 0.26); border-color: rgba(255, 255, 255, 0.07); border-radius: 8px; padding: 3px 8px; }
+  .hud-box .label, .hud-times .label { font-size: 8px; letter-spacing: 0.08em; }
+  .hud-box .val { font-size: 17px; }
+  .hud-times { font-size: 11px; line-height: 1.25; }
+  /* Only the running time (and ghost/target when there is one); best and last laps are in the toasts. */
+  .hud-times > div:nth-child(2), .hud-times > div:nth-child(3) { display: none; }
+  .hud-buttons { gap: 6px; }
+  .icon-btn, .icon-btn.view-btn { width: 40px; height: 40px; padding: 0; border-radius: 50%; font-size: 15px; background: rgba(10, 8, 6, 0.3); border-color: rgba(255, 255, 255, 0.12); display: inline-flex; align-items: center; justify-content: center; }
+  .view-btn .cam-txt { display: none; }
+  .view-btn .cam-ico { font-size: 17px; }
+  .minimap { top: calc(52px + var(--safe-t)); width: 84px; height: 84px; opacity: 0.7; }
+  /* Speed in a small dial: the ring is the rev counter. */
+  .hud-speedo {
+    min-width: 0; width: 84px; height: 84px; padding: 0; border: none; border-radius: 50%;
+    right: 50%; transform: translateX(50%); bottom: calc(8px + var(--safe-b));
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background:
+      radial-gradient(closest-side, rgba(10, 8, 6, 0.5) 82%, transparent 84%),
+      conic-gradient(from 225deg, var(--gold) calc(var(--rpm, 0) * 270deg), rgba(255, 255, 255, 0.14) 0 270deg, transparent 0);
+  }
+  .hud-speedo .rpm { display: none; }
+  .speed-row { flex-direction: column; align-items: center; gap: 0; }
+  .speed { font-size: 26px; }
+  .unit { font-size: 8px; }
+  .gear-row { justify-content: center; gap: 4px; }
+  .gear { font-size: 13px; }
+  .assists { font-size: 8px; letter-spacing: 0.04em; }
+  .hud-cp { padding: 3px 12px 4px; border-width: 1px; }
+  .hud-cp .cp-title { font-size: 10px; }
+  .hud-cp .cp-row { font-size: 15px; gap: 8px; }
+  .hud-toast { font-size: 14px; padding: 5px 12px; top: 24%; }
+}
+/* Touch buttons: keep the big hit areas, but let the road show through. */
+@media (pointer: coarse) {
+  .steer-btn, .pedal { background: rgba(18, 12, 8, 0.16); border-color: rgba(255, 255, 255, 0.16); color: rgba(255, 255, 255, 0.65); }
+  .steer-btn.on, .pedal.on { background: rgba(227, 176, 75, 0.32); }
+  .steer-slider { background: rgba(18, 12, 8, 0.16); border-color: rgba(255, 255, 255, 0.16); }
+}

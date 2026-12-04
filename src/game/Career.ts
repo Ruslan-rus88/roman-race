@@ -80,6 +80,7 @@ export const CAREER: CareerTier[] = [
       ev(2, "Eagle's Pass Attack", "timeattack", "alpine_aquila", 3, 0, "B", "amateur", 3400, { timeOfDay: "morning" }),
       ev(2, "Cypress Slide", "drift", "hills_colli", 1, 0, "B", "amateur", 3600, { driftTargets: [4000, 9000, 16000] }),
       ev(2, "Misty Mountain", "race", "alpine_aquila", 3, 5, "B", "amateur", 4400, { weather: "fog" }),
+      ev(2, "Penguin Parade", "race", "antarctic_polo", 3, 5, "B", "amateur", 4600),
     ],
   },
   {
@@ -93,6 +94,7 @@ export const CAREER: CareerTier[] = [
       ev(3, "Red Rock Elimination", "elimination", "desert_rosso_rev", 5, 5, "A", "pro", 6600, { timeOfDay: "sunset" }),
       ev(3, "Vineyard Time Attack", "timeattack", "hills_colli_rev", 3, 0, "A", "pro", 5400, { weather: "cloudy" }),
       ev(3, "Golden Hour GP", "race", "hills_colli", 4, 6, "A", "pro", 7200, { timeOfDay: "sunset" }),
+      ev(3, "Polar Blizzard", "race", "antarctic_polo_rev", 3, 6, "A", "pro", 7400, { weather: "snow", timeOfDay: "morning" }),
     ],
   },
   {

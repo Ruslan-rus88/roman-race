@@ -215,9 +215,15 @@ export class Vehicle {
   }
 
   /** Places the car (used at the start grid and for "reset to track"). */
-  /** Steering gets less sensitive with speed; more so with the steering assist. */
+  /**
+   * Steering gets less sensitive with speed; more so with the steering assist.
+   * With the key assist the limiter already keeps the front tires at peak
+   * grip, so the speed reduction is mild: a strong one on top of it made
+   * tight corners hard to make on keys.
+   */
   private steerSpeedFactor(): number {
-    return 1 / (1 + this.absSpeed / (45 - 25 * this.assists.steering));
+    const k = this.keyAssist ? 75 - 20 * this.assists.steering : 50 - 25 * this.assists.steering;
+    return 1 / (1 + this.absSpeed / k);
   }
 
   /** Highest yaw rate the tires can hold at this speed (a = mu·g → yaw = mu·g / v), rad/s. */

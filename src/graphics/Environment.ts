@@ -168,7 +168,7 @@ export class Environment {
       const sea = MeshBuilder.CreateGround("sea", { width: 9000, height: 9000, subdivisions: 2 }, scene);
       sea.position.y = env.seaLevel;
       const m = new PBRMaterial("seaMat", scene);
-      m.albedoColor = new Color3(0.02, 0.12, 0.16);
+      m.albedoColor = env.terrain === "antarctic" ? new Color3(0.01, 0.05, 0.09) : new Color3(0.02, 0.12, 0.16);
       m.metallic = 0;
       m.roughness = 0.07;
       m.reflectivityColor = new Color3(0.4, 0.4, 0.4);

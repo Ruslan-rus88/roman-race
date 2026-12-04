@@ -12,9 +12,9 @@ export interface SteerResponse {
 }
 
 export const STEER_RESPONSE: Record<SteerResponseId, SteerResponse> = {
-  smooth: { in: 5.5, out: 10 },
-  normal: { in: 8.5, out: 15 },
-  quick: { in: 13, out: 22 },
+  smooth: { in: 5, out: 7.5 },
+  normal: { in: 7, out: 11.5 },
+  quick: { in: 11, out: 16 },
 };
 
 export interface FilteredInput {

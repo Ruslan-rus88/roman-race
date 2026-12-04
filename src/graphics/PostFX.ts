@@ -29,15 +29,19 @@ export class PostFX {
       this.pipeline = null;
       return;
     }
-    const p = new DefaultRenderingPipeline("post", true, scene, [camera]);
+    // HDR buffers double the bandwidth of every pass: worth it only on
+    // discrete GPUs (High/Ultra). Medium (integrated GPUs) renders in LDR.
+    const p = new DefaultRenderingPipeline("post", q.tier !== "medium", scene, [camera]);
     p.samples = 1;
     p.fxaaEnabled = q.fxaa;
     p.bloomEnabled = q.bloom;
     p.bloomThreshold = 0.85;
     p.bloomWeight = 0.22;
-    p.bloomKernel = 48;
-    p.bloomScale = 0.5;
-    p.sharpenEnabled = q.tier !== "medium";
+    // Bloom is the costliest pass on integrated GPUs: smaller kernel and
+    // buffer below Ultra (the glow looks the same at speed).
+    p.bloomKernel = q.tier === "ultra" ? 48 : 32;
+    p.bloomScale = q.tier === "ultra" ? 0.5 : q.tier === "high" ? 0.4 : 0.3;
+    p.sharpenEnabled = q.tier === "ultra";
     p.sharpen.edgeAmount = 0.25;
     p.imageProcessingEnabled = true;
     p.imageProcessing.toneMappingEnabled = true;
@@ -47,7 +51,7 @@ export class PostFX {
     p.imageProcessing.vignetteEnabled = true;
     p.imageProcessing.vignetteWeight = 1.4;
     p.imageProcessing.vignetteStretch = 0.3;
-    p.grainEnabled = q.tier === "ultra" || q.tier === "high";
+    p.grainEnabled = q.tier === "ultra";
     p.grain.intensity = 4;
     p.grain.animated = true;
     p.chromaticAberrationEnabled = q.tier === "ultra";

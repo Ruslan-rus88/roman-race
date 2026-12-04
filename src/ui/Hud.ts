@@ -26,6 +26,7 @@ export class Hud {
   private mapXf = { s: 1, ox: 0, oz: 0 };
   private toastTimer = 0;
   private readonly cp: HTMLElement;
+  private readonly speedo: HTMLElement;
   private cpTimer = 0;
   private centerTimer = 0;
   units: "kmh" | "mph" = "kmh";
@@ -84,6 +85,7 @@ export class Hud {
     this.center = q(".hud-center");
     this.toast = q(".hud-toast");
     this.cp = q(".hud-cp");
+    this.speedo = q(".hud-speedo");
     this.wrong = q(".hud-wrong");
     this.assists = q(".assists");
     this.fps = q(".hud-fps");
@@ -171,6 +173,7 @@ export class Hud {
     const e = v.def.engine;
     const frac = Math.min(1, Math.max(0, (v.rpm - e.idleRpm * 0.5) / (e.redlineRpm - e.idleRpm * 0.5)));
     this.rpmBar.style.width = `${frac * 100}%`;
+    this.speedo.style.setProperty("--rpm", frac.toFixed(3));
     this.rpmBar.classList.toggle("red", v.rpm > e.redlineRpm * 0.9);
     this.assists.textContent = `${v.absActive ? " ABS" : ""}${v.tcsActive ? " TCS" : ""}${r.brakeAssistActive ? " BRK" : ""}`;
 

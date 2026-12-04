@@ -232,7 +232,7 @@ export function buildTrack(scene: Scene, def: TrackDef, spline: TrackSpline, q: 
     );
     verge.material = grassMat;
     meshes.push(verge);
-    addPhysics(verge, "grass", 0.7);
+    addPhysics(verge, env.terrain === "antarctic" ? "snow" : "grass", 0.7);
   }
 
   // ---------- Curbs on corners (both sides)
