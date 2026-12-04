@@ -271,6 +271,39 @@ export class Antarctica {
         addBird(kind, centre.x + Math.cos(a) * d, centre.z + Math.sin(a) * d * 0.7, centre.yaw + (rnd() - 0.5) * 1.6);
       }
     });
+    // ---- Penguins instead of trees: small groups all over the snowfields,
+    // thickest near the road, like the forests on the other maps.
+    const keepOut = def.width / 2 + def.runoff + 4;
+    const mixes: [PenguinKind, PenguinKind][] = [
+      ["emperor", "chick"],
+      ["king", "king"],
+      ["adelie", "adelie"],
+      ["emperor", "emperor"],
+      ["king", "chick"],
+    ];
+    const groups = Math.round(120 * density);
+    for (let g = 0; g < groups; g++) {
+      let x: number;
+      let z: number;
+      let yaw: number;
+      if (g < groups * 0.75) {
+        const p = beside(rnd(), rnd() < 0.5 ? -1 : 1, keepOut - def.width / 2 - def.runoff + 2 + rnd() ** 1.6 * 150);
+        x = p.x + (rnd() - 0.5) * 10;
+        z = p.z + (rnd() - 0.5) * 10;
+        yaw = p.yaw + (rnd() - 0.5) * 2.2;
+      } else {
+        x = (rnd() * 2 - 1) * 700;
+        z = (rnd() * 2 - 1) * 700;
+        yaw = rnd() * Math.PI * 2;
+      }
+      const mix = mixes[Math.floor(rnd() * mixes.length)];
+      const size = 1 + Math.floor(rnd() * 6);
+      for (let k = 0; k < size; k++) {
+        const a = rnd() * Math.PI * 2;
+        const d = rnd() * 2.5;
+        addBird(k === 0 || rnd() < 0.6 ? mix[0] : mix[1], x + Math.cos(a) * d, z + Math.sin(a) * d, yaw + (rnd() - 0.5) * 1.2);
+      }
+    }
     // ---- A column of emperors waddling across the snow beside two straights.
     for (const f of [0.13, 0.57]) {
       const p = beside(f, f < 0.5 ? 1 : -1, 16);

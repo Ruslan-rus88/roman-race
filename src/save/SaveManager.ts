@@ -128,6 +128,9 @@ export function defaultSettings(isMobile: boolean): Settings {
   };
 }
 
+/** Fun cars every player gets from the start (player-only). */
+const FREE_SPECIALS = ["titan", "squalo"];
+
 export function newSave(isMobile = false): SaveData {
   const now = new Date().toISOString();
   return {
@@ -135,7 +138,7 @@ export function newSave(isMobile = false): SaveData {
     createdAt: now,
     updatedAt: now,
     profile: { name: "Driver", level: 1, xp: 0, credits: 5000, races: 0, wins: 0 },
-    garage: { owned: ["gladius", "fiora"], selected: "gladius", paint: {}, upgrades: {} },
+    garage: { owned: ["gladius", "fiora", ...FREE_SPECIALS], selected: "gladius", paint: {}, upgrades: {} },
     progress: {
       unlockedTracks: ["coastal", "hills", "desert", "alpine", "antarctic"],
       lastDifficulty: "amateur",
@@ -186,7 +189,7 @@ export function migrate(raw: Record<string, unknown>, isMobile: boolean): SaveDa
   // Once per save: new default keys (2 = V changes the camera).
   if ((data.settings?.bindingsRevision ?? 1) < BINDINGS_REVISION) merged.settings.keyBindings = addNewDefaults(merged.settings.keyBindings);
   merged.settings.bindingsRevision = BINDINGS_REVISION;
-  if (!merged.garage.owned.includes("fiora")) merged.garage.owned.push("fiora");
+  for (const id of ["fiora", ...FREE_SPECIALS]) if (!merged.garage.owned.includes(id)) merged.garage.owned.push(id);
   for (const t of base.progress.unlockedTracks) if (!merged.progress.unlockedTracks.includes(t)) merged.progress.unlockedTracks.push(t);
   return merged;
 }

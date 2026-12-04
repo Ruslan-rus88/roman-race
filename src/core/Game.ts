@@ -295,6 +295,7 @@ export class Game {
     this.menus.showMain({
       career: () => this.showCareer(),
       race: () => this.showSetup("quick"),
+      antarctica: () => this.showSetup("antarctica"),
       championship: () => this.showChampionships(),
       trial: () => this.showSetup("timetrial"),
       garage: () => this.showGarage(),
@@ -534,7 +535,7 @@ export class Game {
     this.targets = null;
     if (this.activity.kind === "career" && this.activity.event.type === "timeattack") {
       const look = this.world.weatherFx.look;
-      this.targets = lapTargets(this.world.line, session.player.def, surfaceGrip("asphalt", look.wetness) * look.grip);
+      this.targets = lapTargets(this.world.line, session.player.def, surfaceGrip(this.world.roadSurface, look.wetness) * look.grip);
     }
     this.hud.setTargets(this.targets);
     this.input.setTouchVisible(this.input.usingTouch || isMobileDevice());

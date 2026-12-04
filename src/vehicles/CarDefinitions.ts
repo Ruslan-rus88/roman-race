@@ -28,6 +28,8 @@ export interface BodyShape {
   hoodVents: boolean;
   exhausts: 0 | 2 | 4;
   livery: "stripes" | "slash" | "band";
+  /** Collision box override (heights above the ground): for cars whose wheels stick out */
+  collision?: { bottom: number; width: number };
 }
 
 export interface CarDef {
@@ -80,6 +82,12 @@ export interface CarDef {
   /** Garage price in credits (0 = owned from the start) and the level that unlocks it */
   price: number;
   unlockLevel: number;
+  /** Special bodies with their own extra parts */
+  special?: "monster" | "shark";
+  /** Only the player can drive it: never on the AI grid, outside the class balance */
+  playerOnly?: boolean;
+  /** Monster truck: cars it hits are thrown away (extra impulse, m/s per m/s of closing speed) */
+  knockback?: number;
 }
 
 export const CARS: CarDef[] = [
@@ -451,6 +459,105 @@ export const CARS: CarDef[] = [
     cylinders: 12,
     price: 130000,
     unlockLevel: 9,
+  },
+  {
+    id: "titan",
+    name: "Titan Monster",
+    tagline: "Monster truck on giant tires. Heavy as a war elephant: whatever it hits goes flying.",
+    carClass: "A",
+    drive: "AWD",
+    mass: 4400,
+    frontWeight: 0.5,
+    cogHeight: 1.15,
+    wheelbase: 3.4,
+    track: 2.75,
+    wheelRadius: 0.85,
+    wheelWidth: 0.82,
+    maxSteer: 0.6,
+    suspension: { restLength: 0.45, springFront: 70000, springRear: 70000, damperBump: 7000, damperRebound: 10000, antiRollFront: 50000, antiRollRear: 46000 },
+    tires: { mu: 1.05, rearLateral: 1.0 },
+    aero: { cdA: 3.2, clA: 0, frontBalance: 0.5 },
+    brakes: { torque: 9000, frontBias: 0.6, handbrakeTorque: 9000 },
+    engine: {
+      idleRpm: 900,
+      redlineRpm: 6000,
+      torqueCurve: [[900, 900], [2500, 1500], [4000, 1650], [5000, 1550], [6200, 1300]],
+      engineBrakeNm: 250,
+    },
+    gearbox: { ratios: [4.2, 3.0, 2.3, 1.83], reverse: 4.0, finalDrive: 5.0, shiftTime: 0.2, efficiency: 0.85 },
+    body: {
+      length: 5.4,
+      width: 2.5,
+      rideHeight: 1.15,
+      top: [[0, 1.86], [0.04, 1.98], [0.3, 2.0], [0.38, 2.01], [0.62, 2.03], [0.8, 1.99], [0.95, 1.9], [1, 1.76]],
+      plan: [[0, 0.9], [0.04, 0.97], [0.2, 1], [0.5, 0.98], [0.8, 0.99], [0.95, 0.95], [1, 0.86]],
+      flare: 0.06,
+      fenderRise: 0.06,
+      tumblehome: 0.06,
+      cabin: { start: 0.37, end: 0.67, roofStart: 0.43, roofEnd: 0.6, roofHeight: 2.75, width: 0.86 },
+      wing: "none",
+      hoodVents: true,
+      exhausts: 0,
+      livery: "band",
+      collision: { bottom: 0.5, width: 3.4 },
+    },
+    colors: { paint: "#2e7d32", accent: "#ffca28", rim: "#c9ccd1", caliper: "#ffca28" },
+    stats: { topSpeedKmh: 210, zeroTo100: 4.3 },
+    cylinders: 8,
+    price: 0,
+    unlockLevel: 1,
+    special: "monster",
+    playerOnly: true,
+    knockback: 0.55,
+  },
+  {
+    id: "squalo",
+    name: "Squalo Jet",
+    tagline: "A shark on wheels with an electric jet heart: half as fast again as anything else.",
+    carClass: "S",
+    drive: "AWD",
+    mass: 1300,
+    frontWeight: 0.45,
+    cogHeight: 0.42,
+    wheelbase: 2.8,
+    track: 1.68,
+    wheelRadius: 0.35,
+    wheelWidth: 0.3,
+    maxSteer: 0.55,
+    suspension: { restLength: 0.26, springFront: 80000, springRear: 86000, damperBump: 4600, damperRebound: 6000, antiRollFront: 24000, antiRollRear: 17000 },
+    tires: { mu: 1.4, rearLateral: 1.0 },
+    aero: { cdA: 0.55, clA: 1.6, frontBalance: 0.45 },
+    brakes: { torque: 3000, frontBias: 0.6, handbrakeTorque: 3200 },
+    engine: {
+      idleRpm: 600,
+      redlineRpm: 16500,
+      torqueCurve: [[600, 1050], [9000, 1050], [12500, 780], [16800, 560]],
+      engineBrakeNm: 120,
+      electric: true,
+    },
+    gearbox: { ratios: [2.6, 1.75, 1.3, 1.02], reverse: 2.6, finalDrive: 4.4, shiftTime: 0.05, efficiency: 0.93 },
+    body: {
+      length: 4.9,
+      width: 1.9,
+      rideHeight: 0.1,
+      top: [[0, 0.5], [0.05, 0.66], [0.2, 0.84], [0.4, 0.95], [0.6, 0.92], [0.8, 0.78], [0.93, 0.6], [1, 0.4]],
+      plan: [[0, 0.42], [0.06, 0.66], [0.2, 0.92], [0.45, 1], [0.7, 0.97], [0.88, 0.82], [0.96, 0.6], [1, 0.32]],
+      flare: 0.05,
+      fenderRise: 0.03,
+      tumblehome: 0.16,
+      cabin: { start: 0.45, end: 0.72, roofStart: 0.52, roofEnd: 0.62, roofHeight: 1.18, width: 0.6 },
+      wing: "none",
+      hoodVents: false,
+      exhausts: 0,
+      livery: "band",
+    },
+    colors: { paint: "#5d7a8c", accent: "#eef3f6", rim: "#d6dade", caliper: "#29b6f6" },
+    stats: { topSpeedKmh: 480, zeroTo100: 2.1 },
+    cylinders: 0,
+    price: 0,
+    unlockLevel: 1,
+    special: "shark",
+    playerOnly: true,
   },
 ];
 

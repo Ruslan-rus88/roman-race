@@ -1,4 +1,4 @@
-export type SurfaceId = "asphalt" | "curb" | "grass" | "sand" | "gravel" | "dirt" | "snow" | "ice";
+export type SurfaceId = "asphalt" | "curb" | "grass" | "sand" | "gravel" | "dirt" | "snow" | "ice" | "iceRoad";
 
 export interface SurfaceDef {
   /** Friction multiplier on top of the tire's own grip */
@@ -26,6 +26,8 @@ export const SURFACES: Record<SurfaceId, SurfaceDef> = {
   dirt: { grip: 0.68, crr: 0.04, roughness: 0.05, wetGrip: 0.6, particles: "dust", particleColor: [0.55, 0.42, 0.3], skids: false },
   snow: { grip: 0.38, crr: 0.05, roughness: 0.02, wetGrip: 1, particles: "snow", particleColor: [0.95, 0.95, 1], skids: false },
   ice: { grip: 0.16, crr: 0.01, roughness: 0, wetGrip: 1, particles: "none", particleColor: [1, 1, 1], skids: false },
+  /** Antarctica: the racing surface is hard, rough-cut ice. Slippery, but raceable on tires. */
+  iceRoad: { grip: 0.62, crr: 0.011, roughness: 0, wetGrip: 0.92, particles: "snow", particleColor: [0.9, 0.95, 1], skids: false },
 };
 
 /** Effective friction of a surface: 0 = dry, 1 = fully wet. */

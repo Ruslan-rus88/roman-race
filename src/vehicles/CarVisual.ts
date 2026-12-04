@@ -1,4 +1,4 @@
-import { BaseTexture, Color3, Matrix, Mesh, MeshBuilder, PBRMaterial, Scene, Texture, TransformNode, Vector3, VertexBuffer, VertexData } from "@babylonjs/core";
+import { BaseTexture, Color3, Matrix, Mesh, MeshBuilder, PBRMaterial, Quaternion, Scene, Texture, TransformNode, Vector3, VertexBuffer, VertexData } from "@babylonjs/core";
 import type { CarDef } from "./CarDefinitions";
 import type { Vehicle } from "../physics/Vehicle";
 import { BodyFrame, buildBodyMesh, buildCabinMesh, buildSurfacePatch, endFaceZ } from "./CarBody";
@@ -35,6 +35,45 @@ function pbr(scene: Scene, name: string, color: Color3 | string, metallic: numbe
   return m;
 }
 
+/**
+ * A flat fin with some thickness from a polygon in the z-y plane (star-shaped
+ * around its first point), flat-shaded. Used for the shark's fins.
+ */
+function finMesh(scene: Scene, name: string, pts: [number, number][], thickness: number): Mesh {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const tri = (a: number[], b: number[], c: number[]) => {
+    const i = positions.length / 3;
+    positions.push(...a, ...b, ...c);
+    indices.push(i, i + 1, i + 2);
+  };
+  const h = thickness / 2;
+  // Thinner towards the edges away from the root.
+  const P = (k: number, side: number) => {
+    const [z, y] = pts[k];
+    const taper = k === 0 ? 1 : 0.35;
+    return [side * h * taper, y, z];
+  };
+  for (let k = 1; k < pts.length - 1; k++) {
+    tri(P(0, 1), P(k, 1), P(k + 1, 1));
+    tri(P(0, -1), P(k + 1, -1), P(k, -1));
+  }
+  for (let k = 0; k < pts.length; k++) {
+    const n = (k + 1) % pts.length;
+    tri(P(k, 1), P(k, -1), P(n, -1));
+    tri(P(k, 1), P(n, -1), P(n, 1));
+  }
+  const normals: number[] = [];
+  VertexData.ComputeNormals(positions, indices, normals);
+  const vd = new VertexData();
+  vd.positions = positions;
+  vd.indices = indices;
+  vd.normals = normals;
+  const mesh = new Mesh(name, scene);
+  vd.applyToMesh(mesh);
+  return mesh;
+}
+
 export interface CarVisualOptions {
   /** Race number on the doors */
   number?: number;
@@ -56,6 +95,8 @@ export class CarVisual {
   private readonly paintMat: PBRMaterial;
   private readonly cabinMat: PBRMaterial;
   private readonly tailMat: PBRMaterial;
+  /** Plain paint for parts without livery UVs (shark fins) */
+  private readonly skinMat: PBRMaterial;
   private readonly number: number;
   private cabinVRight: number[] = [];
   private braking = false;
@@ -109,6 +150,12 @@ export class CarVisual {
     this.ownTextures.push(plate.albedoTexture);
     const vent = pbr(scene, `vent_${id}`, Color3.White(), 0.2, 0.5);
     vent.albedoTexture = tex.vent;
+    this.skinMat = pbr(scene, `skin_${id}`, this.paintHex, 0.45, 0.34, true);
+    this.skinMat.backFaceCulling = false;
+    this.skinMat.twoSidedLighting = true;
+    this.paintSkin();
+    const special = def.special;
+    const sporty = !special;
 
     // ---- Body and glass house
     this.body = add(buildBodyMesh(scene, f, `body_${id}`), this.paintMat);
@@ -138,7 +185,8 @@ export class CarVisual {
       if (b.hoodVents) part(buildSurfacePatch(scene, f, `vent_${id}`, b.cabin.end + 0.05, b.cabin.end + 0.13, 12.3, 13.5, side, 0.004, 4, 3), vent);
       // Air intake ahead of the rear wheel.
       const it0 = f.tRear + archHalf + 0.025;
-      part(buildSurfacePatch(scene, f, `sideIntake_${id}`, it0, it0 + 0.085, 4.8, 6.7, side, 0.004, 4, 3), vent);
+      if (sporty) part(buildSurfacePatch(scene, f, `sideIntake_${id}`, it0, it0 + 0.085, 4.8, 6.7, side, 0.004, 4, 3), vent);
+      if (special === "shark") continue;
       // Flush door handle.
       const ht = b.cabin.start + (b.cabin.end - b.cabin.start) * 0.42;
       const hp = f.surface(ht, 7.4);
@@ -164,20 +212,24 @@ export class CarVisual {
     const intakeH = fb + 0.1;
     const intake = MeshBuilder.CreateBox(`intake_${id}`, { width: frontW * 0.78, height: 0.13, depth: 0.03 }, scene);
     intake.position.set(0, f.groundY + intakeH, fz(intakeH) - 0.006);
-    part(intake, grille);
+    if (special !== "shark") part(intake, grille);
+    else intake.dispose();
     const upperH = f.top(1) - 0.08;
-    if (upperH - intakeH > 0.16) {
+    if (upperH - intakeH > 0.16 && special !== "shark") {
       const upper = MeshBuilder.CreateBox(`grilleUp_${id}`, { width: frontW * 0.36, height: 0.05, depth: 0.03 }, scene);
       upper.position.set(0, f.groundY + upperH - 0.02, fz(upperH - 0.02) - 0.006);
       part(upper, grille);
     }
     const plateF = MeshBuilder.CreateBox(`plateF_${id}`, { width: 0.46, height: 0.1, depth: 0.012 }, scene);
     plateF.position.set(0, f.groundY + intakeH + 0.005, fz(intakeH) + 0.012);
-    part(plateF, plate);
-    const splitter = MeshBuilder.CreateBox(`splitter_${id}`, { width: frontW * 0.96, height: 0.025, depth: 0.16 }, scene);
-    splitter.position.set(0, f.groundY + fb + 0.012, fz(fb + 0.03) - 0.02);
-    part(splitter, dark);
-    for (const side of [1, -1]) {
+    if (special === "shark") plateF.dispose();
+    else part(plateF, plate);
+    if (sporty) {
+      const splitter = MeshBuilder.CreateBox(`splitter_${id}`, { width: frontW * 0.96, height: 0.025, depth: 0.16 }, scene);
+      splitter.position.set(0, f.groundY + fb + 0.012, fz(fb + 0.03) - 0.02);
+      part(splitter, dark);
+    }
+    for (const side of sporty ? [1, -1] : []) {
       const ct = 0.955;
       const canard = MeshBuilder.CreateBox(`canard_${id}`, { width: 0.11, height: 0.012, depth: 0.09 }, scene);
       canard.position.set(side * (f.halfWidth(ct) + 0.02), f.groundY + f.bottom(ct) + 0.13, f.zAt(ct));
@@ -195,11 +247,13 @@ export class CarVisual {
     part(plateR, plate);
     const rearW = f.halfWidth(0.01) * 2;
     const diffZ = endFaceZ(f, rb + 0.04, -1) + 0.07;
-    const diff = MeshBuilder.CreateBox(`diffuser_${id}`, { width: rearW * 0.86, height: 0.08, depth: 0.22 }, scene);
-    diff.position.set(0, f.groundY + rb + 0.02, diffZ);
-    part(diff, dark);
+    if (sporty) {
+      const diff = MeshBuilder.CreateBox(`diffuser_${id}`, { width: rearW * 0.86, height: 0.08, depth: 0.22 }, scene);
+      diff.position.set(0, f.groundY + rb + 0.02, diffZ);
+      part(diff, dark);
+    }
     for (let k = -2; k <= 2; k++) {
-      if (k === 0) continue;
+      if (k === 0 || !sporty) continue;
       const fin = MeshBuilder.CreateBox(`fin_${id}`, { width: 0.012, height: 0.09, depth: 0.24 }, scene);
       fin.position.set(k * rearW * 0.12, f.groundY + rb - 0.005, diffZ - 0.02);
       part(fin, dark);
@@ -237,6 +291,7 @@ export class CarVisual {
       const line = MeshBuilder.CreateBox(`skirtLine_${id}`, { width: 0.008, height: 0.016, depth: (zs1 - zs0) * 0.9 }, scene);
       line.position.set(side * (sx + 0.027), f.groundY + b.rideHeight + 0.03, (zs0 + zs1) / 2);
       part(line, accent);
+      if (special === "shark") continue; // no mirrors on a fish
       const mt = b.cabin.end - 0.05;
       const mx = f.edgeX(mt) * b.cabin.width;
       const mh = f.topAt(mt, b.cabin.width);
@@ -249,7 +304,7 @@ export class CarVisual {
       part(stalk, dark);
     }
     // Shark-fin antenna at the back of the roof.
-    {
+    if (special !== "shark") {
       const c = b.cabin;
       const fin = MeshBuilder.CreateCylinder(`antenna_${id}`, { diameterTop: 0.01, diameterBottom: 0.05, height: 0.07, tessellation: 6 }, scene);
       fin.scaling.z = 2.6;
@@ -289,6 +344,9 @@ export class CarVisual {
       part(roofWing, accent);
     }
 
+    if (special === "monster") this.monsterParts(part, { dark, chrome, accent, led });
+    if (special === "shark") this.sharkParts(part, { dark, led });
+
     for (const [mat, list] of groups) {
       const merged = list.length === 1 ? list[0] : Mesh.MergeMeshes(list, true, true)!;
       merged.name = `${mat.name}_parts`;
@@ -299,7 +357,7 @@ export class CarVisual {
     // meshes (built for a right-hand wheel) and instances for the other
     // three: 5 draw calls for all four wheels.
     const r = def.wheelRadius;
-    const rimR = r * 0.76;
+    const rimR = r * (special === "monster" ? 0.52 : 0.76);
     const wheelW = def.wheelWidth;
     const tireMat = pbr(scene, `tire_${id}`, new Color3(0.03, 0.03, 0.032), 0, 0.88);
     const rimMat = pbr(scene, `rim_${id}`, def.colors.rim, 0.95, 0.22);
@@ -316,8 +374,25 @@ export class CarVisual {
       new Vector3(r - 0.03, wheelW / 2, 0),
       new Vector3(rimR, wheelW / 2, 0),
     ];
-    const tireSrc = MeshBuilder.CreateLathe(`tire_${id}`, { shape: tireProfile, tessellation: 36, sideOrientation: Mesh.DOUBLESIDE }, scene);
+    let tireSrc = MeshBuilder.CreateLathe(`tire_${id}`, { shape: tireProfile, tessellation: 36, sideOrientation: Mesh.DOUBLESIDE }, scene);
     tireSrc.bakeTransformIntoVertices(Matrix.RotationZ(Math.PI / 2));
+    if (special === "monster") {
+      // Chunky off-road tread: two staggered rows of chevron lugs.
+      const lugs: Mesh[] = [tireSrc];
+      const n = 22;
+      for (let k = 0; k < n; k++) {
+        for (const row of [-1, 1]) {
+          const a = ((k + (row > 0 ? 0.5 : 0)) / n) * Math.PI * 2;
+          const lug = MeshBuilder.CreateBox("lug", { width: wheelW * 0.44, height: 0.07, depth: 0.16 }, scene);
+          lug.bakeTransformIntoVertices(
+            Matrix.RotationY(row * 0.35).multiply(Matrix.Translation(row * wheelW * 0.23, r + 0.015, 0)).multiply(Matrix.RotationX(a)),
+          );
+          lugs.push(lug);
+        }
+      }
+      tireSrc = Mesh.MergeMeshes(lugs, true, true)!;
+      tireSrc.name = `tire_${id}`;
+    }
     // Rim: barrel, lip and seven Y-spokes (a stem that splits in two).
     const rimParts: Mesh[] = [];
     const barrel = MeshBuilder.CreateCylinder("barrel", { diameter: rimR * 2, height: wheelW * 0.92, tessellation: 28, cap: Mesh.NO_CAP, sideOrientation: Mesh.DOUBLESIDE }, scene);
@@ -392,6 +467,151 @@ export class CarVisual {
       this.wheels.push(steerNode);
       this.wheelSpin.push(spin);
     }
+  }
+
+  /** Monster truck: ladder frame, axles, long-travel shocks, bumpers, roof lights, stacks. */
+  private monsterParts(part: (m: Mesh, mat: PBRMaterial) => Mesh, m: { dark: PBRMaterial; chrome: PBRMaterial; accent: PBRMaterial; led: PBRMaterial }): void {
+    const { def, scene, id } = this;
+    const f = this.frame;
+    const g = f.groundY;
+    const r = def.wheelRadius;
+    const zF = def.wheelbase * (1 - def.frontWeight);
+    const zR = -def.wheelbase * def.frontWeight;
+    const tube = (name: string, a: Vector3, b: Vector3, d: number, mat: PBRMaterial) => {
+      const len = Vector3.Distance(a, b);
+      const c = MeshBuilder.CreateCylinder(name, { diameter: d, height: len, tessellation: 10 }, scene);
+      c.position = a.add(b).scale(0.5);
+      const dir = b.subtract(a).normalize();
+      const axis = Vector3.Cross(Vector3.Up(), dir);
+      const ang = Math.acos(Math.max(-1, Math.min(1, dir.y)));
+      if (axis.lengthSquared() > 1e-8) c.rotationQuaternion = Quaternion.RotationAxis(axis.normalize(), ang);
+      return part(c, mat);
+    };
+    // Ladder frame under the body.
+    for (const x of [-0.55, 0.55]) {
+      const rail = MeshBuilder.CreateBox(`rail_${id}`, { width: 0.14, height: 0.22, depth: def.wheelbase + 1.5 }, scene);
+      rail.position.set(x, g + 1.0, (zF + zR) / 2);
+      part(rail, m.dark);
+    }
+    for (const z of [zF, zR]) {
+      // Solid axle with a differential, and four shocks per axle.
+      tube(`axle_${id}`, new Vector3(-def.track / 2 + def.wheelWidth / 2, g + r, z), new Vector3(def.track / 2 - def.wheelWidth / 2, g + r, z), 0.2, m.dark);
+      const diffBall = MeshBuilder.CreateSphere(`diff_${id}`, { diameter: 0.46, segments: 10 }, scene);
+      diffBall.position.set(0.2, g + r, z);
+      part(diffBall, m.dark);
+      for (const side of [-1, 1]) {
+        for (const dz of [-0.22, 0.22]) {
+          tube(`shock_${id}`, new Vector3(side * 0.62, g + 1.55, z + dz * 1.4), new Vector3(side * 0.8, g + r + 0.05, z + dz), 0.13, m.chrome);
+          tube(`spring_${id}`, new Vector3(side * 0.64, g + 1.45, z + dz * 1.35), new Vector3(side * 0.74, g + 1.05, z + dz * 1.15), 0.2, m.accent);
+        }
+        // Trailing links from the frame to the axle.
+        tube(`link_${id}`, new Vector3(side * 0.55, g + 0.95, z * 0.45), new Vector3(side * 0.6, g + r, z), 0.1, m.dark);
+      }
+    }
+    // Tube bumpers front and back.
+    for (const end of [1, -1] as const) {
+      const z = f.zAt(end > 0 ? 1 : 0) + end * 0.12;
+      tube(`bumper_${id}`, new Vector3(-1.0, g + 1.05, z), new Vector3(1.0, g + 1.05, z), 0.14, m.chrome);
+      for (const x of [-0.55, 0.55]) tube(`bumperPost_${id}`, new Vector3(x, g + 1.0, z - end * 0.45), new Vector3(x, g + 1.05, z), 0.1, m.chrome);
+    }
+    // Roof light bar.
+    const c = def.body.cabin;
+    const roofZ = f.zAt((c.roofStart + c.roofEnd) / 2 + 0.04);
+    const barW = f.edgeX(c.roofEnd) * c.width * 1.7;
+    const bar = MeshBuilder.CreateBox(`lightBar_${id}`, { width: barW, height: 0.1, depth: 0.14 }, scene);
+    bar.position.set(0, g + c.roofHeight + 0.09, roofZ);
+    part(bar, m.dark);
+    for (let k = 0; k < 4; k++) {
+      const lamp = MeshBuilder.CreateCylinder(`lamp_${id}`, { diameter: 0.13, height: 0.05, tessellation: 14 }, scene);
+      lamp.rotation.x = Math.PI / 2;
+      lamp.position.set((k - 1.5) * barW * 0.24, g + c.roofHeight + 0.09, roofZ + 0.08);
+      part(lamp, m.led);
+    }
+    // Exhaust stacks behind the cab and a roll hoop over the bed.
+    const zBack = f.zAt(c.start) - 0.15;
+    for (const x of [-0.85, 0.85]) {
+      tube(`stack_${id}`, new Vector3(x, g + 1.9, zBack), new Vector3(x, g + 3.0, zBack), 0.14, m.chrome);
+      tube(`hoopPost_${id}`, new Vector3(x * 1.2, g + 2.0, f.zAt(0.12)), new Vector3(x * 1.05, g + 2.55, f.zAt(0.18)), 0.09, m.accent);
+    }
+    tube(`hoop_${id}`, new Vector3(-0.9, g + 2.55, f.zAt(0.18)), new Vector3(0.9, g + 2.55, f.zAt(0.18)), 0.09, m.accent);
+  }
+
+  /** Shark: dorsal and tail fins, pectoral fins, cartoon eyes, a toothy grin and gills. */
+  private sharkParts(part: (m: Mesh, mat: PBRMaterial) => Mesh, m: { dark: PBRMaterial; led: PBRMaterial }): void {
+    const { scene, id } = this;
+    const f = this.frame;
+    const g = f.groundY;
+    const skin = this.skinMat;
+    const white = pbr(scene, `teeth_${id}`, new Color3(0.95, 0.95, 0.92), 0, 0.3, true);
+    const black = pbr(scene, `pupil_${id}`, new Color3(0.005, 0.005, 0.006), 0.1, 0.08, true);
+    const mouth = pbr(scene, `mouth_${id}`, new Color3(0.35, 0.03, 0.05), 0, 0.6);
+    // Dorsal fin behind the canopy.
+    const td = 0.36;
+    const dorsal = finMesh(scene, `dorsal_${id}`, [[0.5, -0.05], [0.42, 0.12], [0.05, 0.55], [-0.38, 0.78], [-0.3, 0.5], [-0.32, 0.2], [-0.4, -0.05]], 0.09);
+    dorsal.position.set(0, g + f.top(td) - 0.03, f.zAt(td));
+    part(dorsal, skin);
+    // Tail: a crescent, bigger upper lobe.
+    const rearH = (f.bottom(0) + f.top(0)) / 2;
+    const tz = f.zAt(0) + 0.18;
+    const upper = finMesh(scene, `tailUp_${id}`, [[0.25, -0.02], [0.1, 0.2], [-0.25, 0.55], [-0.58, 0.9], [-0.42, 0.5], [-0.3, 0.18], [-0.15, 0.0]], 0.08);
+    upper.position.set(0, g + rearH, tz);
+    part(upper, skin);
+    const lower = finMesh(scene, `tailLow_${id}`, [[0.2, 0.02], [-0.12, 0.0], [-0.36, -0.2], [-0.2, -0.1], [0.05, -0.08]], 0.07);
+    lower.position.set(0, g + rearH, tz);
+    part(lower, skin);
+    for (const side of [1, -1] as const) {
+      // Pectoral fin behind the front wheel, swept back and tilted down.
+      const tp = 0.6;
+      const sp = f.surface(tp, 5.6);
+      const pec = finMesh(scene, `pectoral_${id}`, [[0.25, 0], [0.12, -0.05], [-0.3, -0.42], [-0.18, -0.18], [-0.12, 0]], 0.06);
+      pec.position.set(side * (Math.abs(sp.x) - 0.02), sp.y, sp.z);
+      pec.rotation.z = side * 1.3;
+      part(pec, skin);
+      // Big cartoon eye on the nose.
+      const te = 0.875;
+      const ep = f.surface(te, 9.2);
+      const eye = MeshBuilder.CreateSphere(`eye_${id}`, { diameter: 0.17, segments: 12 }, scene);
+      eye.position.set(side * (Math.abs(ep.x) - 0.02), ep.y, ep.z);
+      part(eye, white);
+      const pupil = MeshBuilder.CreateSphere(`pupilB_${id}`, { diameter: 0.095, segments: 10 }, scene);
+      pupil.position.set(side * (Math.abs(ep.x) + 0.055), ep.y + 0.01, ep.z + 0.02);
+      part(pupil, black);
+      const glint = MeshBuilder.CreateSphere(`glint_${id}`, { diameter: 0.03, segments: 6 }, scene);
+      glint.position.set(side * (Math.abs(ep.x) + 0.1), ep.y + 0.035, ep.z + 0.04);
+      part(glint, m.led);
+      // Gill slits.
+      for (let k = 0; k < 4; k++) {
+        const tg = 0.665 + k * 0.022;
+        const gp = f.surface(tg, 7.2);
+        const gill = MeshBuilder.CreateBox(`gill_${id}`, { width: 0.012, height: 0.2 - k * 0.015, depth: 0.025 }, scene);
+        gill.position.set(side * (Math.abs(gp.x) + 0.004), gp.y, gp.z);
+        gill.rotation.x = -0.25;
+        part(gill, m.dark);
+      }
+    }
+    // The grin: a dark red mouth under the nose with two rows of teeth.
+    const mt = 0.975;
+    const mh = f.bottom(mt) + 0.11;
+    const mz = endFaceZ(f, mh, 1) - 0.05;
+    const mw = f.halfWidth(mt) * 1.55;
+    const lip = MeshBuilder.CreateBox(`mouth_${id}`, { width: mw, height: 0.11, depth: 0.12 }, scene);
+    lip.position.set(0, g + mh, mz);
+    part(lip, mouth);
+    const nTeeth = 9;
+    for (let k = 0; k < nTeeth; k++) {
+      const x = (k / (nTeeth - 1) - 0.5) * mw * 0.92;
+      const curve = (x / mw) ** 2 * 0.1;
+      for (const row of [1, -1]) {
+        const tooth = MeshBuilder.CreateCylinder(`tooth_${id}`, { diameterTop: 0, diameterBottom: 0.045, height: 0.055, tessellation: 4 }, scene);
+        if (row > 0) tooth.rotation.x = Math.PI; // upper row points down
+        tooth.position.set(x, g + mh + row * 0.03 + curve, mz + 0.062);
+        part(tooth, white);
+      }
+    }
+  }
+
+  private paintSkin(): void {
+    this.skinMat.albedoColor = Color3.FromHexString(this.paintHex).toLinearSpace();
   }
 
   /** Replay: wheels and lights from recorded values instead of a live vehicle. */
@@ -499,6 +719,7 @@ export class CarVisual {
     if (hex === this.paintHex) return;
     this.paintHex = hex;
     this.applyLivery();
+    this.paintSkin();
     const old = this.cabinMat.albedoTexture;
     this.cabinMat.albedoTexture = cabinTexture(this.scene, this.def, this.cabinVRight, hex, this.def.colors.accent);
     old?.dispose();

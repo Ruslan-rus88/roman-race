@@ -74,6 +74,8 @@ export interface TireForceOutput {
   slipAngle: number;
   /** Combined "sliding amount" 0..1+ used for smoke, sound and skid marks */
   sliding: number;
+  /** The side force was cut by the friction circle because of a big drive/brake force */
+  circleLimited: boolean;
 }
 
 const SLIDING_FRICTION = 0.82;
@@ -103,7 +105,11 @@ export function computeTireForces(i: TireForceInput, out: TireForceOutput): Tire
   let slideFactor = 1;
   if (longSlip > 0) slideFactor = i.handbrake ? 0.45 : 0.7; // spinning / locked tires carry less side force
   const latLimit = latMax * slideFactor * i.lateralScale;
-  if (Math.abs(fy) > latLimit) fy = Math.sign(fy) * latLimit;
+  out.circleLimited = false;
+  if (Math.abs(fy) > latLimit) {
+    out.circleLimited = Math.abs(fx) > maxF * 0.35;
+    fy = Math.sign(fy) * latLimit;
+  }
 
   // At very low speed, damp sideways creep so a parked car does not slide.
   const speed = Math.hypot(i.vLong, i.vLat);

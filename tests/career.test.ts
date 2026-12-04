@@ -91,7 +91,7 @@ describe("upgrades", () => {
 
   it("performance index orders the classes", () => {
     const byClass = new Map<number, number[]>();
-    for (const c of CARS) byClass.set(classIndex(c.carClass), [...(byClass.get(classIndex(c.carClass)) ?? []), performanceIndex(c)]);
+    for (const c of CARS.filter((car) => !car.playerOnly)) byClass.set(classIndex(c.carClass), [...(byClass.get(classIndex(c.carClass)) ?? []), performanceIndex(c)]);
     const keys = [...byClass.keys()].sort((a, b) => a - b);
     for (let i = 1; i < keys.length; i++) expect(Math.min(...byClass.get(keys[i])!)).toBeGreaterThan(Math.max(...byClass.get(keys[i - 1])!) - 40);
   });

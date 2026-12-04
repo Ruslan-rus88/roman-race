@@ -17,7 +17,7 @@ import {
 import type { SurfaceId } from "../physics/Surfaces";
 import type { TrackDef } from "./TrackDefinitions";
 import type { TrackSample, TrackSpline } from "./TrackSpline";
-import { asphaltTexture, bannerTexture, curbTexture, grassTexture } from "../graphics/Textures";
+import { asphaltTexture, bannerTexture, curbTexture, grassTexture, iceRoadTexture } from "../graphics/Textures";
 import type { QualityPreset } from "../graphics/Quality";
 import { lookRotation } from "../core/MathUtil";
 
@@ -153,14 +153,16 @@ export function buildTrack(scene: Scene, def: TrackDef, spline: TrackSpline, q: 
   };
 
   // ---------- Materials
-  const asphalt = asphaltTexture(scene, q.textureSize);
+  const icy = !!env.icyRoad;
+  const asphalt = icy ? iceRoadTexture(scene, q.textureSize) : asphaltTexture(scene, q.textureSize);
   const roadMat = new PBRMaterial("road", scene);
   roadMat.albedoTexture = asphalt.albedo;
   roadMat.bumpTexture = asphalt.normal!;
-  roadMat.bumpTexture.level = 0.6;
+  roadMat.bumpTexture.level = icy ? 0.35 : 0.6;
   roadMat.metallic = 0;
-  roadMat.roughness = 0.82;
-  roadMat.environmentIntensity = 0.6;
+  // Ice is glossy: it mirrors the sky.
+  roadMat.roughness = icy ? 0.16 : 0.82;
+  roadMat.environmentIntensity = icy ? 1.05 : 0.6;
 
   const curb = curbTexture(scene);
   const curbMat = new PBRMaterial("curb", scene);
@@ -168,6 +170,11 @@ export function buildTrack(scene: Scene, def: TrackDef, spline: TrackSpline, q: 
   curbMat.bumpTexture = curb.normal!;
   curbMat.metallic = 0;
   curbMat.roughness = 0.6;
+  if (icy) {
+    // Frosted over.
+    curbMat.albedoColor = new Color3(0.9, 0.95, 1.05);
+    curbMat.roughness = 0.25;
+  }
 
   const grass = grassTexture(scene, env.grassColor, Math.min(512, q.textureSize));
   const grassMat = new PBRMaterial("verge", scene);
@@ -343,7 +350,7 @@ export function buildTrack(scene: Scene, def: TrackDef, spline: TrackSpline, q: 
       true,
     );
     wall.isVisible = false;
-    addPhysics(wall, null, 0.15);
+    addPhysics(wall, null, 0.05);
     meshes.push(wall);
 
     // Posts every 4 m (thin instances of one box).

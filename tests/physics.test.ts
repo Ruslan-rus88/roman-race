@@ -5,7 +5,7 @@ import { dragForce, GRAVITY, rollingResistance } from "../src/physics/Aero";
 import { surfaceGrip } from "../src/physics/Surfaces";
 import { CARS, type CarDef } from "../src/vehicles/CarDefinitions";
 
-const out = (): TireForceOutput => ({ fx: 0, fy: 0, longSlip: 0, slipAngle: 0, sliding: 0 });
+const out = (): TireForceOutput => ({ fx: 0, fy: 0, longSlip: 0, slipAngle: 0, sliding: 0, circleLimited: false });
 
 describe("tire model", () => {
   it("magic formula peaks near 1 and keeps grip at large slip", () => {

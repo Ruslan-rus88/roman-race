@@ -164,8 +164,10 @@ export class RaceSession {
     const names = [...AI_NAMES].sort(() => Math.random() - 0.5);
     // Opponents drive cars of the player's class (and the next class up if the class is small).
     const myClass = classIndex(config.aiClass ?? getCar(config.carId).carClass);
-    let pool = CARS.filter((c) => classIndex(c.carClass) === myClass);
-    if (pool.length < 2) pool = CARS.filter((c) => Math.abs(classIndex(c.carClass) - myClass) <= 1);
+    // Special player-only cars (monster truck, shark) never race as opponents.
+    const aiCars = CARS.filter((c) => !c.playerOnly);
+    let pool = aiCars.filter((c) => classIndex(c.carClass) === myClass);
+    if (pool.length < 2) pool = aiCars.filter((c) => Math.abs(classIndex(c.carClass) - myClass) <= 1);
 
     for (let slot = 0; slot <= opponents; slot++) {
       const isPlayer = slot === playerSlot;
@@ -184,6 +186,7 @@ export class RaceSession {
       const vehicle = new Vehicle(world.scene, node, def, world.physics, assists, world.surfaceOf);
       vehicle.wetness = world.weatherFx.look.wetness;
       vehicle.gripScale = world.weatherFx.look.grip;
+      vehicle.roadSurface = world.roadSurface;
       const paint = isPlayer ? config.paint : AI_PAINTS[slot % AI_PAINTS.length];
       const pose = new TransformNode(`carPose_${id}`, world.scene);
       pose.position.copyFrom(node.position);
@@ -238,7 +241,7 @@ export class RaceSession {
     // Speed profile for the AI cars, using their tire grip.
     const aiDef = pool[0];
     const look = world.weatherFx.look;
-    world.line.computeSpeeds(aiSpeedOptions(aiDef.tires.mu * surfaceGrip("asphalt", look.wetness) * look.grip));
+    world.line.computeSpeeds(aiSpeedOptions(aiDef.tires.mu * surfaceGrip(world.roadSurface, look.wetness) * look.grip));
     this.playerAssists = this.player.vehicle.assists;
     this.player.vehicle.steerRateScale = config.steerRateScale ?? 1;
     if (this.playerAssists.racingLine) this.guide = new RacingLineGuide(world.scene, spline, world.line);

@@ -452,3 +452,12 @@ input[type="range"] { accent-color: var(--gold); }
   .steer-btn.on, .pedal.on { background: rgba(227, 176, 75, 0.32); }
   .steer-slider { background: rgba(18, 12, 8, 0.16); border-color: rgba(255, 255, 255, 0.16); }
 }
+
+/* ---------- Antarctica (ice mode) */
+.btn.ice { background: linear-gradient(180deg, #d9f0ff, #7fb6dc); color: #0d2a40; border-color: #eaf7ff; font-weight: 800; text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6); }
+.btn.ice:hover, .btn.ice:focus-visible { background: linear-gradient(180deg, #f2faff, #96c6e6); border-color: #fff; }
+.setup.ice-mode { background: radial-gradient(ellipse at top, rgba(160, 210, 240, 0.28), transparent 60%); }
+.setup.ice-mode h2 { color: #d8f0ff; text-shadow: 0 0 18px rgba(150, 210, 255, 0.6); }
+.setup.ice-mode .panel { border-color: rgba(180, 225, 255, 0.35); }
+.setup.ice-mode .opt.on { border-color: #bfe6ff; box-shadow: 0 0 0 1px #bfe6ff inset; }
+.ice-note { color: #bfe2f7; font-size: 14px; max-width: 520px; }

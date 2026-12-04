@@ -20,6 +20,7 @@ import { getCar } from "../src/vehicles/CarDefinitions";
 import { DIFFICULTIES, type DifficultyId } from "../src/game/Difficulty";
 import { KeyboardFilter, STEER_RESPONSE, type SteerResponseId } from "../src/input/Filters";
 import { lookRotation } from "../src/core/MathUtil";
+import { surfaceGrip } from "../src/physics/Surfaces";
 
 function fakeCanvas(width: number, height: number) {
   const ctx = new Proxy(
@@ -59,10 +60,16 @@ describe.skipIf(!process.env.KBSIM)("keyboard driver", () => {
       const line = new RacingLine(spline);
       const built = buildTrack(scene, track, spline, PRESETS.low);
       const terrain = buildTerrain(scene, track, spline, 160);
-      const surfaceOf = (b: unknown) => (b === terrain.body ? "grass" : built.surfaceOf(b as never));
+      const icy = !!track.environment.icyRoad;
+      const surfaceOf = (b: unknown) => {
+        if (b === terrain.body) return track.environment.terrain === "antarctic" ? "snow" : "grass";
+        const s = built.surfaceOf(b as never);
+        return icy && (s === "asphalt" || s === "curb") ? "iceRoad" : s;
+      };
+      const roadGrip = surfaceGrip(icy ? "iceRoad" : "asphalt", 0);
       for (const carId of cars) {
         const def = getCar(carId);
-        line.computeSpeeds(aiSpeedOptions(def.tires.mu));
+        line.computeSpeeds(aiSpeedOptions(def.tires.mu * roadGrip));
         for (const diff of diffs) {
           for (const cfg of configs) {
             const node = new TransformNode("car", scene);
@@ -71,6 +78,7 @@ describe.skipIf(!process.env.KBSIM)("keyboard driver", () => {
             node.rotationQuaternion = g.rot.clone();
             const v = new Vehicle(scene, node, def, physics, { ...DIFFICULTIES[diff].assists, autoGearbox: true }, surfaceOf as never);
             v.keyAssist = cfg.limiter;
+            v.roadSurface = icy ? "iceRoad" : "asphalt";
             v.steerRateScale = { smooth: 0.8, normal: 1, quick: 1.25 }[cfg.response];
             const kb = new KeyboardFilter(STEER_RESPONSE[cfg.response]);
             const input = emptyInput();
@@ -125,7 +133,9 @@ describe.skipIf(!process.env.KBSIM)("keyboard driver", () => {
               idx = near.index;
               if (v.lastImpactImpulse > 2500) hits++;
               v.lastImpactImpulse = 0;
-              if (v.wheels.some((w) => w.grounded && (w.surface === "grass" || w.surface === "sand"))) off += dt;
+              if (v.wheels.some((w) => w.grounded && (w.surface === "grass" || w.surface === "sand" || w.surface === "snow"))) {
+                off += dt;
+              }
               if (Math.abs(v.bodySlip) > 0.6 && v.absSpeed > 8) spins += dt;
               // Stuck or facing the wrong way: reset like the R key.
               stuck = v.absSpeed < 3 && progress > 30 ? stuck + dt : 0;

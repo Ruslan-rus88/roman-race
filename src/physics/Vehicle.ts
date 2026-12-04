@@ -61,6 +61,12 @@ const UP = Vector3.Up();
 const tmpV = Array.from({ length: 12 }, () => new Vector3());
 /** Front slip angle the steering limiter allows: just past the lateral peak (0.15 rad, see LATERAL_CURVE). */
 const LIMITER_SLIP = 0.14;
+/** Extra front slip the limiter allows when steering off a wall (rad) */
+const WALL_ESCAPE_SLIP = 0.16;
+/** Sideways shove off a wall while steering away (m/s²) */
+const WALL_ESCAPE_PUSH = 5;
+/** How long (s) a wall contact is remembered; the help fades over the last part */
+const WALL_MEMORY = 1.5;
 /** How hard the limiter takes lock off when the car yaws faster than its grip allows */
 const LIMITER_YAW_GAIN = 3;
 
@@ -87,6 +93,10 @@ export class Vehicle {
   /** Player aid for keys and touch buttons: steering held near peak front grip, throttle feathered on wheelspin */
   keyAssist = false;
   private featherFactor = 1;
+  /** The steering limiter is holding the front tires at their peak (the driver asks for more) */
+  private limiterHolding = false;
+  /** What the road is made of: stability control and the steering limiter expect its grip */
+  roadSurface: SurfaceId = "asphalt";
   /** How fast the front wheels follow the input (steering response setting) */
   steerRateScale = 1;
   assists: Assists;
@@ -101,6 +111,21 @@ export class Vehicle {
   /** Parked (start grid): brakes fully on, no gear changes, throttle only revs the engine */
   parked = false;
 
+  /**
+   * 0..1: how hard the driver steers away from a wall (or car) the body is
+   * touching. Lets the steering limiter open up, eases the throttle and
+   * nudges the car off, so it never stays glued to a barrier.
+   */
+  wallEscape = 0;
+  private wallTimer = 0;
+  /** Seconds spent steering off a wall without getting clear: the help grows with it */
+  private escapeTime = 0;
+  private wallTouching = false;
+  private readonly wallNormal = new Vector3();
+  /** Bodies hit this step (monster truck) and when each may be thrown again */
+  private readonly knockQueue: PhysicsBody[] = [];
+  private readonly knockCooldown = new Map<PhysicsBody, number>();
+  private clock = 0;
   private tcsFactor = 1;
   private readonly world = new Matrix();
   private readonly linVel = new Vector3();
@@ -125,14 +150,14 @@ export class Vehicle {
 
     // Chassis rigid body. The node origin is the center of mass.
     const b = def.body;
-    const bottom = -def.cogHeight + b.rideHeight + 0.05;
+    const bottom = -def.cogHeight + (b.collision?.bottom ?? b.rideHeight + 0.05);
     // Up to the shoulders plus most of the cabin (heights in the body data are above the ground).
     const bodyTop = Math.max(...b.top.map((k) => k[1]));
     const top = -def.cogHeight + bodyTop + (b.cabin.roofHeight - bodyTop) * 0.7;
     const shape = new PhysicsShapeBox(
       new Vector3(0, (bottom + top) / 2, 0),
       Quaternion.Identity(),
-      new Vector3(b.width * 0.96, top - bottom, b.length * 0.97),
+      new Vector3(b.collision?.width ?? b.width * 0.96, top - bottom, b.length * 0.97),
       scene,
     );
     shape.material = { friction: 0.25, restitution: 0.08 };
@@ -158,6 +183,25 @@ export class Vehicle {
       if (ev.impulse > this.lastImpactImpulse) {
         this.lastImpactImpulse = ev.impulse;
         if (ev.point) this.lastImpactPoint.copyFrom(ev.point);
+      }
+      // Monster truck: other cars it hits are thrown aside (applied in step()).
+      if (this.def.knockback && String(ev.type) === "COLLISION_STARTED") {
+        const other = ev.collidedAgainst;
+        if (other && other !== this.body && other.getMotionType() === PhysicsMotionType.DYNAMIC && !this.knockQueue.includes(other)) {
+          this.knockQueue.push(other);
+        }
+      }
+      // Remember the side of the last (mostly horizontal) contact, pointing
+      // from the obstacle to the car.
+      if (String(ev.type) !== "COLLISION_FINISHED" && ev.point && ev.normal) {
+        const n = this.wallNormal;
+        n.set(ev.normal.x, 0, ev.normal.z);
+        if (n.lengthSquared() > 0.25) {
+          n.normalize();
+          const c = this.node.position;
+          if ((c.x - ev.point.x) * n.x + (c.z - ev.point.z) * n.z < 0) n.scaleInPlace(-1);
+          this.wallTimer = WALL_MEMORY;
+        }
       }
     });
     const anyBody = this.body as unknown as { setActivationControl?: (c: number) => void };
@@ -188,7 +232,7 @@ export class Vehicle {
           hubOffset: s.restLength - staticComp,
           rollSpeed: 0,
           steerAngle: 0,
-          tire: { fx: 0, fy: 0, longSlip: 0, slipAngle: 0, sliding: 0 },
+          tire: { fx: 0, fy: 0, longSlip: 0, slipAngle: 0, sliding: 0, circleLimited: false },
           springRate: k,
         });
       }
@@ -228,7 +272,7 @@ export class Vehicle {
 
   /** Highest yaw rate the tires can hold at this speed (a = mu·g → yaw = mu·g / v), rad/s. */
   private gripYawRate(): number {
-    const mu = this.def.tires.mu * this.gripScale * surfaceGrip("asphalt", this.wetness);
+    const mu = this.def.tires.mu * this.gripScale * surfaceGrip(this.roadSurface, this.wetness);
     return (mu * 9.81) / Math.max(5, this.absSpeed);
   }
 
@@ -313,6 +357,19 @@ export class Vehicle {
     this.prevShiftUp = input.shiftUp;
     this.prevShiftDown = input.shiftDown;
 
+    // ---- Wall escape: steering away from a barrier the car scrapes along
+    if (this.wallTimer > 0) this.wallTimer -= dt;
+    const wallSide = this.wallTimer > 0 && !this.parked ? Vector3.Dot(this.wallNormal, right) : 0;
+    // Full help while touching, then fading out over a second once clear, so
+    // the steering does not snap back to the limiter and drop the car on the wall again.
+    const fade = Math.min(1, this.wallTimer / (WALL_MEMORY - 0.3));
+    this.wallTouching = this.wallTimer > WALL_MEMORY - 0.3;
+    this.wallEscape =
+      wallSide * input.steer > 0 && vLongBody > 1
+        ? fade * Math.min(1, Math.abs(input.steer) * Math.min(1, Math.abs(wallSide) * 1.6))
+        : 0;
+    this.escapeTime = this.wallEscape > 0 && this.wallTouching ? this.escapeTime + dt : Math.max(0, this.escapeTime - dt * 2);
+
     // ---- Steering: rate-limited, speed-sensitive, optional counter-steer help
     let targetSteer = input.steer * def.maxSteer * this.steerSpeedFactor() + this.steerAssistHelp() + this.steerBias;
     targetSteer = Math.max(-def.maxSteer, Math.min(def.maxSteer, targetSteer));
@@ -327,9 +384,11 @@ export class Vehicle {
       const frontDir = Math.atan2(vLatBody + yaw * def.wheelbase * (1 - def.frontWeight), vLongBody);
       const dir = Math.sign(targetSteer);
       const overYaw = Math.max(0, yaw * dir - this.gripYawRate());
-      const cap = frontDir * dir + LIMITER_SLIP - (overYaw * def.wheelbase * LIMITER_YAW_GAIN) / vLongBody;
+      const cap =
+        frontDir * dir + LIMITER_SLIP + this.wallEscape * WALL_ESCAPE_SLIP - (overYaw * def.wheelbase * LIMITER_YAW_GAIN) / vLongBody;
+      this.limiterHolding = Math.abs(targetSteer) > Math.max(0, cap) + 0.02;
       targetSteer = dir * Math.min(Math.abs(targetSteer), Math.max(0, cap));
-    }
+    } else this.limiterHolding = false;
     // Quicker at parking speeds, calmer at speed.
     const rate = (3.6 - 1.2 * Math.min(1, this.absSpeed / 40)) * this.steerRateScale * dt;
     this.steerAngle += Math.max(-rate, Math.min(rate, targetSteer - this.steerAngle));
@@ -348,10 +407,25 @@ export class Vehicle {
     if (this.keyAssist && throttle > 0 && this.absSpeed > 3) {
       const overYaw = Math.abs(Vector3.Dot(this.angVel, up)) - this.gripYawRate();
       const tailOut = Math.abs(this.bodySlip) > 0.1;
+      // Driven front wheels at their cornering limit: drive force eats the
+      // grip they need to turn (friction circle), so ease off to make the
+      // corner, as a driver lifts in understeer. Matters most on ice.
+      const frontPush =
+        this.limiterHolding &&
+        this.absSpeed > 8 &&
+        overYaw < -0.25 * this.gripYawRate() &&
+        this.wheels.some((w) => w.front && w.driven && w.grounded && w.tire.circleLimited);
       if (tcsSpin > 0.14 || (overYaw > 0.04 && tailOut)) this.featherFactor = Math.max(0.2, this.featherFactor - dt * 5);
+      else if (frontPush) this.featherFactor = Math.max(0.45, this.featherFactor - dt * 3);
       else this.featherFactor = Math.min(1, this.featherFactor + dt * 1.8);
       throttle *= this.featherFactor;
     } else this.featherFactor = 1;
+    // Lift a little while steering off a wall: the fronts get their grip back.
+    // Still stuck after a moment: scrub some speed, as the corner is too fast.
+    if (this.wallEscape > 0) {
+      throttle *= 1 - (0.4 + 0.4 * Math.min(1, this.escapeTime)) * this.wallEscape;
+      if (this.escapeTime > 0.5 && vLongBody > 12) brake = Math.max(brake, 0.25 * this.wallEscape);
+    }
     this.appliedThrottle = throttle;
     this.appliedBrake = brake;
 
@@ -532,10 +606,53 @@ export class Vehicle {
       }
     }
 
+    // ---- Wall escape: a gentle shove off the barrier and help pointing the
+    // nose away, so the car leaves the wall within a second or two.
+    if (this.wallEscape > 0 && this.wheels.some((w) => w.grounded)) {
+      const e = this.wallEscape;
+      const away = Vector3.Dot(this.linVel, this.wallNormal);
+      const push = WALL_ESCAPE_PUSH * (1 + Math.min(2, this.escapeTime * 2));
+      if (away < 3) this.body.applyImpulse(this.wallNormal.scale(def.mass * push * e * dt), com);
+      const yawRate = Vector3.Dot(this.angVel, up);
+      const want = Math.sign(input.steer) * Math.min(0.6, 4 / Math.max(4, v));
+      if (yawRate * Math.sign(input.steer) < Math.abs(want)) {
+        const iy = (def.mass / 12) * (def.body.width ** 2 + def.body.length ** 2);
+        this.body.applyAngularImpulse(up.scale((want - yawRate) * iy * 2.5 * e * dt));
+      }
+    }
+
+    // ---- Monster truck: throw the cars it rams
+    this.clock += dt;
+    if (this.knockQueue.length) {
+      for (const other of this.knockQueue) this.throwAside(other, com);
+      this.knockQueue.length = 0;
+    }
+
     // ---- Air control: keep the car from tumbling when airborne
     if (!this.wheels.some((w) => w.grounded)) {
       this.body.applyAngularImpulse(this.angVel.scale(-def.mass * 0.6 * dt));
     }
+  }
+
+  private throwAside(other: PhysicsBody, com: Vector3): void {
+    if ((this.knockCooldown.get(other) ?? -1) > this.clock) return;
+    const otherNode = other.transformNode;
+    const dir = otherNode.getAbsolutePosition().subtract(com);
+    dir.y = 0;
+    if (dir.lengthSquared() < 1e-4) return;
+    dir.normalize();
+    const otherVel = other.getLinearVelocity();
+    const closing = Vector3.Dot(this.linVel.subtract(otherVel), dir);
+    if (closing < 2) return;
+    this.knockCooldown.set(other, this.clock + 0.8);
+    const mass = other.getMassProperties().mass ?? 1200;
+    // Up to ~14 m/s sideways and a hop, plus a tumble.
+    const dv = Math.min(14, 2 + closing * (this.def.knockback ?? 0));
+    const impulse = dir.scale(dv * mass);
+    impulse.y = Math.min(7, 1.5 + closing * 0.25) * mass;
+    other.applyImpulse(impulse, otherNode.getAbsolutePosition());
+    const spin = new Vector3(dir.z, 0, -dir.x).scale(mass * Math.min(1.2, closing * 0.05));
+    other.applyAngularImpulse(spin);
   }
 
   private driveShares(): number[] {

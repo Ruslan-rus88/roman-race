@@ -41,6 +41,8 @@ export interface EnvironmentDef {
   weathers: Weather[];
   /** Wildlife beside the track */
   fauna?: "penguins";
+  /** The road (and curbs) are ice */
+  icyRoad?: boolean;
 }
 
 export interface TrackDef {
@@ -142,11 +144,12 @@ export const ANTARCTIC: EnvironmentDef = {
   fogDensity: 0.0006,
   vegetation: 1,
   ruins: false,
-  flora: { rock: 0.7 },
+  flora: { rock: 0.25 },
   dryness: 0,
   snowLine: -60,
   weathers: ["clear", "cloudy", "fog", "snow"],
   fauna: "penguins",
+  icyRoad: true,
 };
 
 /** Via Marina: start on the seafront, climb into the hills, sweep back down. ~3.1 km. */
@@ -235,7 +238,7 @@ const COLLI_TOSCANI: TrackControlPoint[] = [
   { x: -322, z: -252, y: 31 },
 ];
 
-/** Polo Sud: along the ice cliffs past the colonies, round a frozen bay and back over the snowfields. ~3.2 km. */
+/** Antarctica: along the ice cliffs past the colonies, round a frozen bay and back over the snowfields. ~3.2 km. */
 const POLO_SUD: TrackControlPoint[] = [
   { x: -220, z: -292, y: 14 },
   { x: 40, z: -302, y: 14 },
@@ -271,8 +274,8 @@ export const TRACKS: TrackDef[] = [
   track("desert", "desert_rosso_rev", "Canyon Rosso", "Reverse", "The canyon in reverse: the fastest lap in the game.", DESERT, reverse(CANYON_ROSSO), "sunset", 13, 9),
   track("alpine", "alpine_aquila", "Passo Aquila", "Grand Prix", "Switchbacks up to the eagle's pass and a daring descent.", ALPINE, PASSO_AQUILA, "morning", 12, 6),
   track("alpine", "alpine_aquila_rev", "Passo Aquila", "Reverse", "Climb the descent, dive down the hairpins.", ALPINE, reverse(PASSO_AQUILA), "noon", 12, 6),
-  track("antarctic", "antarctic_polo", "Polo Sud", "Grand Prix", "Race the ice cliffs past emperor penguin colonies, round the frozen bay and over the snowfields.", ANTARCTIC, POLO_SUD, "noon", 13, 8),
-  track("antarctic", "antarctic_polo_rev", "Polo Sud", "Reverse", "The ice run backwards, low polar sun in your eyes.", ANTARCTIC, reverse(POLO_SUD), "morning", 13, 8),
+  track("antarctic", "antarctic_polo", "Antarctica", "Grand Prix", "Race the ice cliffs past emperor penguin colonies, round the frozen bay and over the snowfields.", ANTARCTIC, POLO_SUD, "noon", 13, 8),
+  track("antarctic", "antarctic_polo_rev", "Antarctica", "Reverse", "The ice run backwards, low polar sun in your eyes.", ANTARCTIC, reverse(POLO_SUD), "morning", 13, 8),
 ];
 
 export const ENVIRONMENTS: EnvironmentDef[] = [COASTAL, HILLS, DESERT, ALPINE, ANTARCTIC];

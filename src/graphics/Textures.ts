@@ -85,6 +85,66 @@ export function asphaltTexture(scene: Scene, size = 512): TextureSet {
   };
 }
 
+/**
+ * Hard race ice: pale blue with clear, deeper-blue patches, a web of fine
+ * cracks, frost blown along the edges and blue painted edge lines.
+ * Tileable along the road (v); u runs across it.
+ */
+export function iceRoadTexture(scene: Scene, size = 512): TextureSet {
+  const px = new Uint8ClampedArray(size * size * 4);
+  const height = new Float32Array(size * size);
+  const period = 16;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const fx = (x / size) * period;
+      const fy = (y / size) * period;
+      const n = fbm(fx, fy, 4, 41, period);
+      const clear = Math.min(1, Math.max(0, (0.42 - fbm(fx * 0.5, fy * 0.5, 3, 43, period / 2)) * 5));
+      // Cracks: thin lines where two noise fields cross their middle value.
+      const c1 = Math.abs(fbm(fx * 1.25, fy * 1.25, 3, 47, period * 1.25) - 0.5);
+      const c2 = Math.abs(fbm(fx * 2.5, fy * 2.5, 2, 53, period * 2.5) - 0.5);
+      const crack = Math.max(Math.max(0, 1 - c1 / 0.012), Math.max(0, 1 - c2 / 0.008) * 0.6);
+      let r = 0.74 + n * 0.12;
+      let g = 0.84 + n * 0.09;
+      let b = 0.93 + n * 0.06;
+      // Clear ice shows the dark water-blue depth below.
+      r += (0.42 - r) * clear * 0.7;
+      g += (0.6 - g) * clear * 0.7;
+      b += (0.78 - b) * clear * 0.7;
+      // Polished racing line: slightly smoother and darker in the middle.
+      const band = Math.exp(-(((u - 0.5) / 0.25) ** 2));
+      r *= 1 - band * 0.06;
+      g *= 1 - band * 0.04;
+      // Frost and powder snow blown along both edges.
+      const edge = Math.max(0, 1 - Math.min(u, 1 - u) / 0.12) * (0.6 + valueNoise(x * 0.08, y * 0.02, 59) * 0.4);
+      r += (0.97 - r) * edge;
+      g += (0.98 - g) * edge;
+      b += (1.0 - b) * edge;
+      r *= 1 - crack * 0.35;
+      g *= 1 - crack * 0.25;
+      b *= 1 - crack * 0.12;
+      // Blue painted edge lines.
+      if ((u > 0.035 && u < 0.055) || (u > 0.945 && u < 0.965)) {
+        const wear = 0.8 + fbm(x * 0.05, y * 0.05, 2, 9) * 0.2;
+        r = 0.12 * wear + 0.2;
+        g = 0.32 * wear + 0.15;
+        b = 0.72 * wear + 0.1;
+      }
+      const i = (y * size + x) * 4;
+      px[i] = Math.min(1, r) * 255;
+      px[i + 1] = Math.min(1, g) * 255;
+      px[i + 2] = Math.min(1, b) * 255;
+      px[i + 3] = 255;
+      height[y * size + x] = n * 0.5 - crack * 0.5 + edge * 0.3;
+    }
+  }
+  return {
+    albedo: makeTexture(scene, "iceRoad", size, px),
+    normal: makeTexture(scene, "iceRoadN", size, normalFromHeight(height, size, 1.6), false),
+  };
+}
+
 /** Tileable grass / ground detail. */
 export function grassTexture(scene: Scene, base: Rgb, size = 256): TextureSet {
   const px = new Uint8ClampedArray(size * size * 4);

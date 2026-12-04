@@ -11,7 +11,8 @@ import { peakPowerKw } from "../physics/Drivetrain";
 import { MAX_UPGRADE_LEVEL, UPGRADES, applyUpgrades, performanceIndex, upgradeCost } from "../vehicles/Upgrades";
 import { CAREER, CHAMPIONSHIPS, CHAMPIONSHIP_POINTS, EVENT_TYPE_HELP, EVENT_TYPE_NAMES, type CareerEvent, type ChampionshipDef } from "../game/Career";
 
-export type SetupKind = "quick" | "timetrial";
+/** "antarctica": the ice mode, a quick race on the frozen tracks only. */
+export type SetupKind = "quick" | "timetrial" | "antarctica";
 
 export interface SetupChoice {
   mode: RaceMode;
@@ -126,6 +127,7 @@ export class Menus {
   showMain(actions: {
     career: () => void;
     race: () => void;
+    antarctica: () => void;
     championship: () => void;
     trial: () => void;
     garage: () => void;
@@ -155,6 +157,7 @@ export class Menus {
     col.append(
       button("Career", actions.career, "btn primary"),
       button("Quick Race", actions.race, "btn"),
+      button("❄ Antarctica", actions.antarctica, "btn ice"),
       button("Championship", actions.championship, "btn"),
       button("Time Trial", actions.trial, "btn"),
       button("Garage", actions.garage, "btn"),
@@ -204,10 +207,13 @@ export class Menus {
   showSetup(kind: SetupKind, initial: SetupChoice, onChange: (c: SetupChoice) => void, onStart: (c: SetupChoice) => void, onBack: () => void): void {
     const c: SetupChoice = { ...initial, mode: kind === "timetrial" ? "timetrial" : initial.mode === "timetrial" ? "race" : initial.mode };
     if (!this.save.data.garage.owned.includes(c.carId)) c.carId = this.save.data.garage.owned[0];
-    const quick = kind === "quick";
-    const s = el("div", "screen setup");
+    const quick = kind !== "timetrial";
+    const ice = kind === "antarctica";
+    const trackList = ice ? TRACKS.filter((t) => t.environment.icyRoad) : TRACKS;
+    if (!trackList.some((t) => t.key === c.trackKey)) c.trackKey = trackList[0].key;
+    const s = el("div", "screen setup" + (ice ? " ice-mode" : ""));
     s.innerHTML = `
-      <div class="setup-head"><h2>${quick ? "Quick Race" : "Time Trial"}</h2></div>
+      <div class="setup-head"><h2>${ice ? "❄ Antarctica" : quick ? "Quick Race" : "Time Trial"}</h2>${ice ? `<div class="ice-note">Everything is ice: the road shines and slides, penguins watch from the snow. Brake early, steer gently.</div>` : ""}</div>
       <div class="setup-grid">
         <section class="panel">
           ${quick ? `<h3>Mode</h3><div class="opts mode"></div><div class="diff-desc mode-desc"></div>` : ""}
@@ -232,7 +238,7 @@ export class Menus {
         this.renderOpts(q(".mode"), (["race", "elimination", "drift"] as RaceMode[]).map((m) => ({ id: m, label: m === "race" ? "Race" : m === "elimination" ? "Elimination" : "Drift" })), () => c.mode, (v) => (c.mode = v), refresh);
         q(".mode-desc").textContent = c.mode === "race" ? EVENT_TYPE_HELP.race.replace(": 1st = 3 stars, 2nd = 2, 3rd = 1.", ".").replace("Finish on the podium", "Classic race against the field") : EVENT_TYPE_HELP[c.mode as "elimination" | "drift"];
       }
-      this.renderOpts(q(".tracks"), TRACKS.map((t) => ({ id: t.key, label: t.name, sub: `${t.layout} · ${t.environment.name}` })), () => c.trackKey, (v) => (c.trackKey = v), refresh);
+      this.renderOpts(q(".tracks"), trackList.map((t) => ({ id: t.key, label: t.name, sub: `${t.layout} · ${t.environment.name}` })), () => c.trackKey, (v) => (c.trackKey = v), refresh);
       this.renderOpts(q(".tod"), [{ id: "morning" as TimeOfDay, label: "Morning" }, { id: "noon" as TimeOfDay, label: "Noon" }, { id: "sunset" as TimeOfDay, label: "Sunset" }], () => c.timeOfDay, (v) => (c.timeOfDay = v), refresh);
       const weathers = getTrack(c.trackKey).environment.weathers;
       if (!weathers.includes(c.weather)) c.weather = "clear";

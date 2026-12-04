@@ -144,8 +144,14 @@ export class World {
       const t = this.def.environment.terrain;
       return t === "desert" ? "dirt" : t === "antarctic" ? "snow" : "grass";
     }
-    return this.track.surfaceOf(body);
+    const s = this.track.surfaceOf(body);
+    return this.def.environment.icyRoad && (s === "asphalt" || s === "curb") ? "iceRoad" : s;
   };
+
+  /** What the racing surface is made of (grip for the AI, assists and lap targets). */
+  get roadSurface(): SurfaceId {
+    return this.def.environment.icyRoad ? "iceRoad" : "asphalt";
+  }
 
   /** Per-frame scenery: shadows/water around the focus, weather around the camera. */
   updateEnvironment(dt: number, focus: Vector3): void {

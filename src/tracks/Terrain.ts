@@ -51,7 +51,8 @@ function desertHeight(x: number, z: number): number {
 function antarcticHeight(x: number, z: number): number {
   const coastZ = -385 + Math.sin(x / 120) * 24 + (fbm(x / 180, 5.1, 3, 501) - 0.5) * 50;
   const fromCoast = z - coastZ;
-  const plain = fbm(x / 300, z / 300, 4, 503) * 34 + smoothstep(0.55, 0.85, ridged(x / 210, z / 210, 3, 505)) * 22;
+  // Rolling white hills and wind-carved snow ridges.
+  const plain = fbm(x / 240, z / 240, 5, 503) * 75 + smoothstep(0.5, 0.85, ridged(x / 170, z / 170, 3, 505)) * 38 + Math.sin(x / 140) * Math.cos(z / 170) * 10;
   let land = 12 + fromCoast * 0.03 + plain * smoothstep(0, 240, fromCoast);
   // The shelf ends in an ice cliff ~14 m above the water.
   land = lerp(-5, land, smoothstep(-3, 5, fromCoast));
@@ -188,9 +189,10 @@ export function buildTerrain(scene: Scene, def: TrackDef, spline: TrackSpline, r
       lerp(env.grassColor[1], dry[1], smoothstep(0.45, 0.75, patch)),
       lerp(env.grassColor[2], dry[2], smoothstep(0.45, 0.75, patch)),
     ];
-    const rock = smoothstep(0.86, 0.7, ny) + smoothstep(140, 260, y) * 0.8;
-    // Antarctica: steep faces near the sea are ice cliffs (blue), inland they are dark rock.
-    const rc: [number, number, number] = polar && y < 22 ? [0.55, 0.72, 0.84] : env.rockColor;
+    // Antarctica stays white: steep faces are blue ice by the sea and
+    // wind-scoured snow inland, never bare rock.
+    const rock = (smoothstep(0.86, 0.7, ny) + smoothstep(140, 260, y) * 0.8) * (polar ? 0.55 : 1);
+    const rc: [number, number, number] = polar ? (y < 22 ? [0.55, 0.72, 0.84] : [0.74, 0.8, 0.88]) : env.rockColor;
     c = [lerp(c[0], rc[0], clamp(rock, 0, 1)), lerp(c[1], rc[1], clamp(rock, 0, 1)), lerp(c[2], rc[2], clamp(rock, 0, 1))];
     if (env.terrain === "desert") {
       // Sandstone strata: light and dark bands by height on the cliffs.
