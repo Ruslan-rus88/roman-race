@@ -1,4 +1,6 @@
 import { Music, type MusicStyle } from "./Music";
+import { SongPlayer } from "./Songs";
+import type { RaceMusic } from "../save/SaveManager";
 /**
  * Procedural audio with the Web Audio API: no sound files needed.
  * - Engine: oscillators at the engine firing frequency, shaped by a waveshaper
@@ -189,11 +191,19 @@ export class AudioManager {
   private music: Music | null = null;
   /** Wanted music style (remembered until audio is unlocked) */
   private musicStyle: MusicStyle = "off";
+  private songs: SongPlayer | null = null;
+  private paused = false;
+  /** Songs could not be played this session: the synth music plays instead */
+  private songsFailed = false;
+  /** What plays in the menus and races: the song files, the synth music, or nothing */
+  private musicSource: RaceMusic = "songs";
+  /** A song started (its title) */
+  onSong: ((title: string) => void) | null = null;
 
   /** Must be called from a user gesture (browsers block audio until then). */
   unlock(): void {
     if (this.ctx) {
-      if (this.ctx.state === "suspended") void this.ctx.resume();
+      if (this.ctx.state === "suspended" && !this.paused) void this.ctx.resume();
       return;
     }
     const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -210,13 +220,32 @@ export class AudioManager {
     this.musicBus = this.ctx.createGain();
     this.musicBus.connect(this.master);
     this.music = new Music(this.ctx, this.musicBus, this.noise);
+    if (SongPlayer.available) {
+      this.songs = new SongPlayer(this.ctx, this.musicBus);
+      this.songs.onSong = (title) => this.onSong?.(title);
+      this.songs.onFail = () => {
+        this.songsFailed = true;
+        this.playMusic(this.musicStyle);
+      };
+    }
     this.applyVolumes();
-    this.music.play(this.musicStyle);
+    this.playMusic(this.musicStyle);
     document.addEventListener("visibilitychange", () => {
       if (!this.ctx) return;
       if (document.hidden) void this.ctx.suspend();
-      else void this.ctx.resume();
+      else if (!this.paused) void this.ctx.resume();
     });
+  }
+
+  /**
+   * Game paused: all sound stops (engines, songs) until it resumes. The key or
+   * tap that paused also reaches unlock(), which must not wake the sound again.
+   */
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (!this.ctx) return;
+    if (paused) void this.ctx.suspend();
+    else if (!document.hidden) void this.ctx.resume();
   }
 
   setVolumes(master: number, sfx: number, music: number): void {
@@ -231,10 +260,29 @@ export class AudioManager {
     this.musicBus.gain.value = this.volumes.music;
   }
 
-  /** Switches the background music (menu, race or off). */
+  /**
+   * Switches the background music (menu, race or off). With songs, the menus
+   * and races both play random songs: a race starts on a new one, and the
+   * menus keep whatever is playing.
+   */
   playMusic(style: MusicStyle): void {
+    const enteringRace = style === "race" && this.musicStyle !== "race";
     this.musicStyle = style;
-    this.music?.play(style);
+    let synth = style;
+    const songs = style !== "off" && this.musicSource === "songs" && this.songs !== null && !this.songsFailed;
+    if (songs || this.musicSource === "off") synth = "off";
+    if (songs) {
+      if (enteringRace) this.songs!.change();
+      else this.songs!.start();
+    } else this.songs?.stop();
+    this.music?.play(synth);
+  }
+
+  /** Changes what plays (songs, synth or nothing); takes effect at once. */
+  setMusicSource(mode: RaceMusic): void {
+    if (mode === this.musicSource) return;
+    this.musicSource = mode;
+    this.playMusic(this.musicStyle);
   }
 
   /** 0..1: more layers in the race music (final lap). */

@@ -1,3 +1,4 @@
+import type { Material } from "@babylonjs/core";
 import {
   CascadedShadowGenerator,
   Color3,
@@ -10,7 +11,11 @@ import {
   ReflectionProbe,
   Scene,
   ShadowGenerator,
+  SpotLight,
+  StandardMaterial,
+  Light,
   Vector3,
+  VertexData,
   type AbstractMesh,
 } from "@babylonjs/core";
 import { SkyMaterial } from "@babylonjs/materials/sky/skyMaterial";
@@ -31,6 +36,8 @@ interface Lighting {
   turbidity: number;
   rayleigh: number;
   exposure: number;
+  /** Night: the directional light is the moon and the sky is drawn dark with stars. */
+  night?: boolean;
 }
 
 const DEG = Math.PI / 180;
@@ -51,7 +58,73 @@ export const LIGHTING: Record<TimeOfDay, Lighting> = {
     skyColor: new Color3(0.55, 0.5, 0.65), groundColor: new Color3(0.28, 0.2, 0.16), ambient: 0.5,
     fogColor: new Color3(0.86, 0.62, 0.5), turbidity: 9, rayleigh: 3, exposure: 1.1,
   },
+  night: {
+    elevation: 38 * DEG, azimuth: 210 * DEG, sunColor: new Color3(0.62, 0.72, 1), sunIntensity: 0.32,
+    skyColor: new Color3(0.2, 0.26, 0.42), groundColor: new Color3(0.05, 0.05, 0.06), ambient: 0.32,
+    fogColor: new Color3(0.035, 0.05, 0.085), turbidity: 2, rayleigh: 0.5, exposure: 1.25, night: true,
+  },
 };
+
+/** How dark it is: 0 in daylight, 1 at night (headlight strength). */
+export const DARKNESS: Record<TimeOfDay, number> = { morning: 0, noon: 0, sunset: 0.2, night: 1 };
+
+/** A night sky: a few thousand tiny stars and the moon, one draw call each, at infinite distance. */
+function nightSky(scene: Scene, moonDir: Vector3): Mesh[] {
+  const R = 600;
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  let seed = 12345;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 2600; i++) {
+    // Upper hemisphere, denser near the zenith band like a faint milky way.
+    const y = Math.pow(rnd(), 0.8) * 0.98 + 0.02;
+    const a = rnd() * Math.PI * 2;
+    const r = Math.sqrt(1 - y * y);
+    const c = new Vector3(Math.cos(a) * r, y, Math.sin(a) * r).scale(R);
+    const big = rnd();
+    const size = big > 0.985 ? 2.2 : big > 0.9 ? 1.4 : 0.9;
+    const b = big > 0.985 ? 1 : 0.35 + rnd() * 0.5;
+    // A small triangle facing the centre.
+    const n = c.normalizeToNew();
+    const t1 = Vector3.Cross(n, Math.abs(n.y) > 0.9 ? Vector3.Right() : Vector3.Up()).normalize();
+    const t2 = Vector3.Cross(n, t1);
+    const base = positions.length / 3;
+    for (const [u, v] of [[0, 1], [0.87, -0.5], [-0.87, -0.5]]) {
+      const p = c.add(t1.scale(u * size)).add(t2.scale(v * size));
+      positions.push(p.x, p.y, p.z);
+      const tint = rnd() * 0.15;
+      colors.push(b * (1 - tint), b * (1 - tint * 0.4), b, 1);
+    }
+    indices.push(base, base + 1, base + 2);
+  }
+  const vd = new VertexData();
+  vd.positions = positions;
+  vd.colors = colors;
+  vd.indices = indices;
+  const stars = new Mesh("stars", scene);
+  vd.applyToMesh(stars);
+  const mat = new StandardMaterial("starsMat", scene);
+  mat.disableLighting = true;
+  mat.emissiveColor = Color3.White();
+  mat.backFaceCulling = false;
+  mat.fogEnabled = false;
+  stars.material = mat;
+  stars.infiniteDistance = true;
+  stars.isPickable = false;
+  // Moon: a pale disc with a soft halo.
+  const moon = MeshBuilder.CreateDisc("moon", { radius: 14, tessellation: 40 }, scene);
+  const mm = new StandardMaterial("moonMat", scene);
+  mm.disableLighting = true;
+  mm.emissiveColor = new Color3(0.95, 0.95, 0.88);
+  mm.fogEnabled = false;
+  moon.material = mm;
+  moon.position = moonDir.scale(R * 0.95);
+  moon.lookAt(Vector3.Zero());
+  moon.infiniteDistance = true;
+  moon.isPickable = false;
+  return [stars, moon];
+}
 
 export class Environment {
   readonly sun: DirectionalLight;
@@ -63,6 +136,10 @@ export class Environment {
   shadows: ShadowGenerator | CascadedShadowGenerator | null = null;
   private probe: ReflectionProbe | null = null;
   readonly lighting: Lighting;
+  /** 0 in daylight .. 1 at night */
+  readonly darkness: number;
+  /** Light that follows the player's car at night (null by day or on the low preset) */
+  readonly headlight: SpotLight | null = null;
   private time = 0;
 
   constructor(
@@ -75,7 +152,7 @@ export class Environment {
     // Overcast weather: weaker sun, greyer sky light and fog, denser haze.
     const base = LIGHTING[timeOfDay];
     const wl = WEATHER[weather];
-    const grey = new Color3(0.58, 0.61, 0.66).scale(timeOfDay === "sunset" ? 0.75 : 1);
+    const grey = new Color3(0.58, 0.61, 0.66).scale(timeOfDay === "sunset" ? 0.75 : timeOfDay === "night" ? 0.12 : 1);
     const L = (this.lighting = {
       ...base,
       sunIntensity: base.sunIntensity * wl.sun,
@@ -102,11 +179,26 @@ export class Environment {
     this.sky.mieCoefficient = 0.005;
     this.sky.mieDirectionalG = 0.82;
     this.sky.fogEnabled = false;
+    if (L.night) {
+      // The sun far below the horizon: a deep blue-black sky.
+      this.sky.sunPosition = new Vector3(Math.sin(L.azimuth + Math.PI), -0.35, Math.cos(L.azimuth + Math.PI)).scale(100);
+      this.sky.luminance = 0.12;
+      this.sky.turbidity = 1.2;
+      this.sky.rayleigh = 0.6;
+    }
     // Must fit inside the camera far plane (corners are ~0.87 x size away).
     this.skybox = MeshBuilder.CreateBox("skyBox", { size: 1400 }, scene);
     this.skybox.material = this.sky;
     this.skybox.infiniteDistance = true;
     this.skybox.isPickable = false;
+    this.darkness = DARKNESS[timeOfDay] * (L.night ? 1 : 1 + 0.5 * wl.grey);
+    if (L.night) {
+      for (const m of nightSky(scene, sunDir)) {
+        // Hidden by clouds, fog and snow.
+        m.visibility = Math.max(0, 1 - wl.grey * 1.4);
+        if (m.visibility === 0) m.setEnabled(false);
+      }
+    }
 
     // ---- Lights
     this.sun = new DirectionalLight("sun", sunDir.negate(), scene);
@@ -126,12 +218,25 @@ export class Environment {
     scene.clearColor = new Color4(L.fogColor.r, L.fogColor.g, L.fogColor.b, 1);
     scene.ambientColor = new Color3(0.1, 0.1, 0.1);
 
+    // ---- The player's headlights: a real light on the road at night. Made
+    // now (before the scenery materials are compiled and frozen) so every
+    // material includes it; off on the low preset (cars draw a light pool).
+    if (L.night && quality.tier !== "low") {
+      const spot = new SpotLight("headlights", new Vector3(0, 1, 0), new Vector3(0, -0.1, 1), 1.7, 9, scene);
+      spot.diffuse = new Color3(1, 0.94, 0.84);
+      spot.specular = new Color3(0.6, 0.57, 0.5);
+      spot.falloffType = Light.FALLOFF_STANDARD;
+      spot.range = 90;
+      spot.intensity = 0;
+      this.headlight = spot;
+    }
+
     // ---- Image-based lighting: render the sky once into a cube map
     this.probe = new ReflectionProbe("envProbe", quality.tier === "low" ? 64 : 128, scene, true, true);
     this.probe.renderList!.push(this.skybox);
     this.probe.refreshRate = 0; // RENDER_ONCE
     scene.environmentTexture = this.probe.cubeTexture;
-    scene.environmentIntensity = 0.9;
+    scene.environmentIntensity = L.night ? 0.6 : 0.9;
 
     // ---- Shadows
     if (quality.shadows === "cascaded") {
@@ -194,6 +299,11 @@ export class Environment {
     if (!this.shadows) return;
     if (this.shadows instanceof CascadedShadowGenerator) this.shadows.addShadowCaster(mesh, includeChildren);
     else this.shadows.addShadowCaster(mesh, includeChildren);
+  }
+
+  /** Materials changed every frame: these must not be frozen. */
+  get animatedMaterials(): Material[] {
+    return this.seaMat ? [this.sky, this.seaMat] : [this.sky];
   }
 
   /** Keeps the shadow map around the player and animates the water. */

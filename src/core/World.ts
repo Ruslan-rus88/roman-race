@@ -15,6 +15,11 @@ import { Trackside } from "../tracks/Trackside";
 import { Antarctica } from "../tracks/Antarctica";
 import { SkidMarks, Sparks, createParticleTexture } from "../graphics/Effects";
 import type { SurfaceId } from "../physics/Surfaces";
+import type { CarVisual } from "../vehicles/CarVisual";
+import type { TransformNode } from "@babylonjs/core";
+
+/** Headlight beam direction in car space: ahead, tilted a little towards the road. */
+const HEAD_DIR = new Vector3(0, -0.11, 1).normalize();
 
 export const PHYSICS_DT = 1 / 120;
 
@@ -109,7 +114,7 @@ export class World {
     w.particleTexture = tex;
     w.skids = new SkidMarks(scene, quality.skidmarkCapacity);
     w.sparks = new Sparks(scene, tex);
-    w.weatherFx = new WeatherFx(scene, weather, quality, tex, env.lighting.skyColor);
+    w.weatherFx = new WeatherFx(scene, weather, quality, tex, env.lighting.skyColor, env.lighting.night ? 0.16 : 1);
     // Wet roads: smoother, darker and more reflective.
     const wet = w.weatherFx.look.wetness;
     if (wet > 0) {
@@ -132,6 +137,12 @@ export class World {
     if (!ready) {
       const waiting = scene.meshes.filter((m) => m.isEnabled() && !m.isReady(true)).map((m) => m.name);
       console.warn(`Shaders not ready after 12 s: ${waiting.slice(0, 12).join(", ")}`);
+    } else {
+      // The scenery's materials never change from here on: freezing them skips
+      // the per-draw readiness checks and uniform uploads (CPU time on every
+      // frame). Cars, pick-ups and everything animated stay live.
+      const animated = new Set([...w.trackside.animatedMaterials, ...env.animatedMaterials, ...w.weatherFx.animatedMaterials]);
+      for (const m of scene.materials) if (!animated.has(m)) m.freeze();
     }
     await progress(1, "Ready");
     return w;
@@ -160,6 +171,21 @@ export class World {
     const cam = this.scene.activeCamera;
     if (cam && this.fauna) this.fauna.update(dt, cam.globalPosition);
     if (cam) this.weatherFx.update(dt, cam.globalPosition, cam.getDirection(Vector3.Forward()));
+  }
+
+  /** Night: moves the real headlight to this car's nose (off when the car's lights are off). */
+  aimHeadlight(visual: CarVisual | null): void {
+    const spot = this.env.headlight;
+    if (!spot) return;
+    if (!visual || !visual.headlightsOn || !visual.root.isEnabled()) {
+      spot.intensity = 0;
+      return;
+    }
+    (visual.root.parent as TransformNode | null)?.computeWorldMatrix(true);
+    const m = visual.root.computeWorldMatrix(true);
+    Vector3.TransformCoordinatesToRef(visual.headlightPos, m, spot.position);
+    Vector3.TransformNormalToRef(HEAD_DIR, m, spot.direction);
+    spot.intensity = 16 * this.env.darkness;
   }
 
   stepPhysics(): void {

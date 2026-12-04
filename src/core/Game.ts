@@ -115,11 +115,18 @@ export class Game {
     this.input.on("pause", () => (this.state === "replay" ? this.exitReplay() : this.togglePause()));
     this.input.on("camera", () => this.cycleCamera());
     this.input.on("reset", () => this.session?.resetPlayer());
+    this.input.on("lights", () => this.toggleHeadlights());
 
     // Audio can only start after a user gesture.
     const unlock = () => {
       this.audio.unlock();
       this.audio.setVolumes(this.save.data.settings.masterVolume, this.save.data.settings.sfxVolume, this.save.data.settings.musicVolume);
+    };
+    // Show the title of each song as it starts in a race (after the countdown, not over it).
+    this.audio.onSong = (title) => {
+      const s = this.session;
+      const wait = s && s.phase === "countdown" ? -s.time * 1000 + 500 : 0;
+      setTimeout(() => this.hud?.message(`♪ ${title}`, 3), Math.max(0, wait));
     };
     window.addEventListener("pointerdown", unlock, { once: false });
     window.addEventListener("keydown", unlock, { once: false });
@@ -188,6 +195,7 @@ export class Game {
     this.input.gamepadLinearity = s.gamepadLinearity;
     this.input.applySteeringMode();
     this.audio.setVolumes(s.masterVolume, s.sfxVolume, s.musicVolume);
+    this.audio.setMusicSource(s.raceMusic);
     if (this.hud) {
       this.hud.units = s.units;
       this.hud.showFps = s.showFps;
@@ -528,6 +536,7 @@ export class Game {
       pause: () => this.togglePause(),
       camera: () => this.cycleCamera(),
       reset: () => this.session?.resetPlayer(),
+      lights: () => this.toggleHeadlights(),
     });
     this.hud.setTrack(this.world.spline);
     this.applySettings(this.save.data.settings);
@@ -715,6 +724,13 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- Replay
+  private toggleHeadlights(): void {
+    if (this.state !== "race" || !this.session || !this.hud) return;
+    const on = this.session.toggleHeadlights();
+    this.hud.setLights(on);
+    this.audio.click();
+  }
+
   private startReplay(): void {
     const s = this.session;
     const w = this.world;
@@ -794,12 +810,14 @@ export class Game {
   private togglePause(): void {
     if (this.state === "race") {
       this.state = "paused";
-      this.audio.ctx?.suspend();
+      // A render scale change queued during the race: now nobody sees the hitch.
+      this.dynRes.applyDeferred();
+      this.audio.setPaused(true);
       this.input.setTouchVisible(false);
       this.menus.showPause({
         resume: () => this.togglePause(),
         restart: () => {
-          this.audio.ctx?.resume();
+          this.audio.setPaused(false);
           if (this.lastConfig) this.beginSession(this.lastConfig);
         },
         settings: () => this.showSettings(() => {
@@ -807,13 +825,13 @@ export class Game {
           this.togglePause();
         }),
         quit: () => {
-          this.audio.ctx?.resume();
+          this.audio.setPaused(false);
           this.quitToMenu();
         },
       });
     } else if (this.state === "paused") {
       this.state = "race";
-      this.audio.ctx?.resume();
+      this.audio.setPaused(false);
       this.menus.hide();
       this.input.setTouchVisible(this.input.usingTouch || isMobileDevice());
     }
@@ -852,6 +870,7 @@ export class Game {
     if (!w || this.building) return;
     if (this.state === "replay" && this.replay) {
       this.replay.update(dt);
+      w.aimHeadlight(this.session?.player.visual ?? null);
       const focus = this.replay.cars[this.replay.focus]?.node.position ?? w.camera.camera.position;
       w.updateEnvironment(dt, focus);
       this.replayTick?.();

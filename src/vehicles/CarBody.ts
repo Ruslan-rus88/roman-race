@@ -366,3 +366,68 @@ export function endFaceZ(frame: BodyFrame, h: number, end: 1 | -1): number {
   }
   return frame.zAt(end === 1 ? 1 : 0);
 }
+
+/** x of the body side at height h (m above the ground) at station t (right half). */
+export function sideXAt(frame: BodyFrame, t: number, h: number): number {
+  const sec = frame.section(t);
+  for (let i = SEC.sill; i < SEC.topEdge; i++) {
+    const a = sec[i];
+    const c = sec[i + 1];
+    if (h >= a.h && h <= c.h) return lerp(a.x, c.x, (h - a.h) / Math.max(1e-6, c.h - a.h));
+  }
+  return h < sec[SEC.sill].h ? sec[SEC.sill].x : sec[SEC.topEdge].x;
+}
+
+/**
+ * A horizontal light that wraps around a rear corner, like a real tail lamp:
+ * across the rear face from `xInner` (fraction of the half width) out to the
+ * corner, then forward along the side to station `tWrap`, between heights h0
+ * and h1 above the ground. u runs inner end → corner → side, v bottom → top.
+ */
+export function buildRearLamp(scene: Scene, frame: BodyFrame, name: string, side: 1 | -1, h0: number, h1: number, xInner: number, tWrap: number, lift = 0.006): Mesh {
+  const z0 = frame.zAt(0);
+  const rows = 4;
+  const nCap = 10;
+  const nSide = 6;
+  const ring = (h: number): Vector3[] => {
+    const pts: Vector3[] = [];
+    const W = sideXAt(frame, 0, h);
+    // Rear face (see buildBodyMesh: full section at z0, 80 % at z0 - 0.018, closed at z0 - 0.03).
+    for (let i = 0; i <= nCap; i++) {
+      const x = W * lerp(xInner, 1, i / nCap);
+      const z = x >= 0.8 * W ? z0 - (0.018 * (W - x)) / (0.2 * W) : z0 - 0.018 - 0.012 * (1 - x / (0.8 * W));
+      const corner = i === nCap ? lift * 0.7 : 0;
+      pts.push(new Vector3(x + corner, h, z - (i === nCap ? lift * 0.7 : lift)));
+    }
+    // Wrapping forward along the side.
+    for (let i = 1; i <= nSide; i++) {
+      const t = (tWrap * i) / nSide;
+      pts.push(new Vector3(sideXAt(frame, t, h) + lift, h, frame.zAt(t)));
+    }
+    return pts;
+  };
+  const grid: Vector3[][] = [];
+  for (let r = 0; r <= rows; r++) grid.push(ring(lerp(h0, h1, r / rows)));
+  // u from the arc length of the middle row, so the texture is not stretched.
+  const mid = grid[rows >> 1];
+  const cum = [0];
+  for (let i = 1; i < mid.length; i++) cum.push(cum[i - 1] + Vector3.Distance(mid[i], mid[i - 1]));
+  const total = cum[cum.length - 1];
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  grid.forEach((row, r) =>
+    row.forEach((p, i) => {
+      positions.push(p.x * side, frame.groundY + p.y, p.z);
+      uvs.push(cum[i] / total, r / rows);
+    }),
+  );
+  const cols = mid.length;
+  for (let r = 0; r < rows; r++) {
+    for (let i = 0; i < cols - 1; i++) {
+      const a = r * cols + i;
+      indices.push(a, a + cols, a + 1, a + 1, a + cols, a + cols + 1);
+    }
+  }
+  return finishMesh(name, scene, positions, uvs, indices, { index: (rows >> 1) * cols + (nCap >> 1), dir: new Vector3(0, 0, -1) });
+}

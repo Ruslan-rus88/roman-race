@@ -1,3 +1,4 @@
+import type { Material } from "@babylonjs/core";
 import {
   Color3,
   DynamicTexture,
@@ -33,6 +34,7 @@ interface Gate {
   road: StandardMaterial;
   roadTex: Texture;
   marquee: Texture;
+  marqueeMat: StandardMaterial;
   ring: Mesh;
   ringMat: StandardMaterial;
   flash: number;
@@ -209,7 +211,7 @@ export class Trackside {
     ring.rotationQuaternion = Quaternion.RotationYawPitchRoll(Math.atan2(t.x, t.z), Math.PI / 2, 0);
     ring.material = ringMat;
     ring.setEnabled(false);
-    this.gates.push({ glow, road, roadTex, marquee, ring, ringMat, flash: 0, ringT: -1 });
+    this.gates.push({ glow, road, roadTex, marquee, marqueeMat, ring, ringMat, flash: 0, ringT: -1 });
   }
 
   /** A quad lying on the road across its full width, `half` metres either side of sample k. */
@@ -240,6 +242,11 @@ export class Trackside {
     g.flash = 1;
     g.ringT = 0;
     g.ring.setEnabled(true);
+  }
+
+  /** Materials changed every frame (pulsing, scrolling): these must not be frozen. */
+  get animatedMaterials(): Material[] {
+    return this.gates.flatMap((g) => [g.glow, g.road, g.marqueeMat, g.ringMat]);
   }
 
   update(dt: number): void {

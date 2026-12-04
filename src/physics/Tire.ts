@@ -22,6 +22,14 @@ export interface PacejkaParams {
 /** Lateral curve: peak around 8-10 degrees, keeps ~90 % of grip at large angles (drift friendly). */
 export const LATERAL_CURVE: PacejkaParams = { B: 12, C: 1.9, D: 1, E: 0.97 };
 
+/**
+ * Cornering grip of every tire relative to its compound's mu (braking and
+ * traction keep the plain mu): arcade-sharp turning, 50 % more than a road
+ * tire would give. The car's lateral force is applied higher up to match (see
+ * Vehicle), so the extra grip does not roll the cars over.
+ */
+export const CORNER_GRIP = 1.5;
+
 /** Magic formula, normalized: returns a value in about [-D, D]. */
 export function pacejka(x: number, p: PacejkaParams): number {
   const bx = p.B * x;

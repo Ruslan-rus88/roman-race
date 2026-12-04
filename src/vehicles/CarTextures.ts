@@ -172,7 +172,11 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
     const lowV = vSideLow + (vSideTop - vSideLow) * 0.15;
     const s1 = SPONSORS[o.seed % SPONSORS.length];
     const s2 = SPONSORS[(o.seed + 3) % SPONSORS.length];
+    // The bat car is a night hunter, not a race car: no number or sponsors.
+    const decals = def.special !== "bat";
     for (const left of [false, true]) {
+      sideText(ctx, def.name.toUpperCase(), X(frame.tFront - archHalf * 0.1), Y(left ? 1 - (vSideTop - 0.02) : vSideTop - 0.02), left, "bold 12px Georgia, serif", ink, sy);
+      if (!decals) continue;
       const cx = X(doorMid);
       const cy = Y(left ? 1 - numV : numV);
       ctx.fillStyle = "#f6f3ec";
@@ -185,9 +189,9 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
       sideText(ctx, String(o.number), cx, cy + 1, left, `bold ${Math.round(rr * 1.25)}px Arial, sans-serif`, "#111", sy);
       sideText(ctx, s1, cx, Y(left ? 1 - lowV : lowV), left, `italic bold ${Math.round(sidePx * 0.2)}px Arial, sans-serif`, ink, sy);
       sideText(ctx, s2, X(frame.tRear + archHalf * 0.2), Y(left ? 1 - (vSideTop - 0.02) : vSideTop - 0.02), left, "bold 13px Arial, sans-serif", ink, sy);
-      sideText(ctx, def.name.toUpperCase(), X(frame.tFront - archHalf * 0.1), Y(left ? 1 - (vSideTop - 0.02) : vSideTop - 0.02), left, "bold 12px Georgia, serif", ink, sy);
     }
     // Small number on the nose (reads from the front).
+    if (decals) {
     ctx.save();
     ctx.translate(X(0.9), Y(0.5));
     ctx.rotate(Math.PI / 2);
@@ -197,6 +201,7 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
     ctx.textBaseline = "middle";
     ctx.fillText(String(o.number), 0, 0);
     ctx.restore();
+    }
 
     // ---- Underside, sills and wheel wells: black (drawn last so nothing spills on them)
     band(0, 1, 0, vr[SEC.sill], "#0b0b0c");
@@ -329,22 +334,65 @@ export function headlightTextures(scene: Scene): { albedo: DynamicTexture; emiss
   };
 }
 
-/** Tail light: red lens with horizontal LED bars. */
+/**
+ * Tail light: a long horizontal smoked-red lens that wraps around the corner
+ * (u: inner end → corner → side, v: bottom → top). Lit, it shows a bright LED
+ * contour line along the top that turns down at the inner end, a lower line,
+ * and three short LED blades; the reversing light and indicator sit at the
+ * inner end and stay dark.
+ */
 export function taillightTextures(scene: Scene): { albedo: DynamicTexture; emissive: DynamicTexture } {
-  const W = 256;
-  const H = 128;
+  const W = 512;
+  const H = 64;
+  const round = (ctx: Ctx, x: number, y: number, w: number, h: number, r: number) => {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  };
   const draw = (ctx: Ctx, lit: boolean) => {
-    ctx.fillStyle = lit ? "#000" : "#2a0505";
+    ctx.fillStyle = lit ? "#000" : "#120707";
     ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = lit ? "#5a0000" : "#6d0b0b";
-    ctx.fillRect(4, 4, W - 8, H - 8);
-    ctx.fillStyle = lit ? "#ff2a1a" : "#c4231a";
-    for (let k = 0; k < 4; k++) ctx.fillRect(W * 0.05, H * (0.18 + k * 0.18), W * 0.8, H * 0.08);
-    // Amber indicator and white reversing light at the inner end.
-    ctx.fillStyle = lit ? "#000" : "#d98a1a";
-    ctx.fillRect(W * 0.88, H * 0.15, W * 0.09, H * 0.32);
-    ctx.fillStyle = lit ? "#000" : "#e8e8e8";
-    ctx.fillRect(W * 0.88, H * 0.55, W * 0.09, H * 0.28);
+    // Lens body: smoked red, a little lighter at the top (reflection).
+    if (lit) {
+      ctx.fillStyle = "#2a0000";
+      round(ctx, 3, 3, W - 6, H - 6, 10);
+      ctx.fill();
+    } else {
+      const g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, "#5a1010");
+      g.addColorStop(0.45, "#3a0707");
+      g.addColorStop(1, "#220404");
+      ctx.fillStyle = g;
+      round(ctx, 3, 3, W - 6, H - 6, 10);
+      ctx.fill();
+    }
+    const led = lit ? "#ff2414" : "#b3261c";
+    ctx.fillStyle = led;
+    // Contour: top line over the whole length, down the inner end, lower line.
+    const x0 = W * 0.12;
+    ctx.fillRect(x0, 9, W - x0 - 10, 7);
+    ctx.fillRect(x0, 9, 7, H - 24);
+    ctx.fillRect(x0, H - 22, W * 0.5, 5);
+    // Three LED blades in the middle of the lens.
+    for (let k = 0; k < 3; k++) ctx.fillRect(W * (0.34 + k * 0.13), 23, W * 0.08, 14);
+    // Soft glow under the LEDs (lit only).
+    if (lit) {
+      ctx.fillStyle = "rgba(255, 40, 20, 0.25)";
+      ctx.fillRect(x0, 16, W - x0 - 10, H - 34);
+    }
+    // Inner end: indicator (amber) above the reversing light (white).
+    ctx.fillStyle = lit ? "#000" : "#c9801e";
+    ctx.fillRect(10, 10, W * 0.085, 20);
+    ctx.fillStyle = lit ? "#000" : "#d9d9d9";
+    ctx.fillRect(10, 34, W * 0.085, 18);
   };
   return {
     albedo: texture(scene, "taillightAlbedo", W, H, (ctx) => draw(ctx, false)),
@@ -410,5 +458,92 @@ export function ventTexture(scene: Scene): DynamicTexture {
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = "#2a2c2e";
     for (let k = 0; k < 7; k++) ctx.fillRect(8 + k * 17, 6, 6, h - 12);
+  });
+}
+
+/**
+ * Tire: dark rubber with raised lettering on both sidewalls and tread
+ * grooves in the middle. The lathe maps u across the profile (the sidewalls
+ * are the two outer bands) and v around the tire.
+ */
+export function tireTexture(scene: Scene): DynamicTexture {
+  return texture(scene, "tireTex", 256, 1024, (ctx, w, h) => {
+    ctx.fillStyle = "#2a2a2c";
+    ctx.fillRect(0, 0, w, h);
+    // Tread: two circumferential grooves and short sipes.
+    ctx.fillStyle = "#141415";
+    for (const u of [0.42, 0.58]) ctx.fillRect(w * u - 3, 0, 6, h);
+    for (let k = 0; k < 96; k++) {
+      const y = (k / 96) * h;
+      ctx.fillRect(w * 0.3, y, w * 0.09, 3);
+      ctx.fillRect(w * 0.61, y + 5, w * 0.09, 3);
+    }
+    // Sidewall lettering, twice around, on both sidewall bands.
+    ctx.fillStyle = "#7a7c80";
+    ctx.font = "bold 22px Arial, sans-serif";
+    ctx.textBaseline = "middle";
+    for (const u of [0.07, 0.93]) {
+      ctx.save();
+      ctx.translate(w * u, 0);
+      ctx.rotate(Math.PI / 2);
+      for (const [y, text] of [
+        [30, "ROMA CORSA"],
+        [300, "CORSA R  245/35 R20"],
+        [542, "ROMA CORSA"],
+        [812, "SPQR RACING"],
+      ] as const) ctx.fillText(text, y, 0);
+      ctx.restore();
+    }
+  });
+}
+
+/** Brake disc face: cross-drilled friction ring around a darker hat with bolt holes. */
+export function brakeDiscTexture(scene: Scene): DynamicTexture {
+  return texture(scene, "brakeDiscTex", 256, 256, (ctx, w) => {
+    const c = w / 2;
+    ctx.fillStyle = "#2a2b2d";
+    ctx.fillRect(0, 0, w, w);
+    const ring = ctx.createRadialGradient(c, c, c * 0.5, c, c, c);
+    ring.addColorStop(0, "#8e9194");
+    ring.addColorStop(0.6, "#b4b7ba");
+    ring.addColorStop(1, "#6f7275");
+    ctx.fillStyle = ring;
+    ctx.beginPath();
+    ctx.arc(c, c, c - 1, 0, Math.PI * 2);
+    ctx.fill();
+    // Fine machining lines.
+    ctx.strokeStyle = "rgba(60,60,64,0.35)";
+    ctx.lineWidth = 1;
+    for (let r = c * 0.55; r < c; r += 4) {
+      ctx.beginPath();
+      ctx.arc(c, c, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // Cross-drilled holes: three staggered rows.
+    ctx.fillStyle = "#1a1a1c";
+    for (let k = 0; k < 30; k++) {
+      for (let row = 0; row < 3; row++) {
+        const a = ((k + row * 0.33) / 30) * Math.PI * 2 + row * 0.05;
+        const r = c * (0.62 + row * 0.11);
+        ctx.beginPath();
+        ctx.arc(c + Math.cos(a) * r, c + Math.sin(a) * r, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    // Hat with five bolt holes.
+    ctx.fillStyle = "#3a3c3f";
+    ctx.beginPath();
+    ctx.arc(c, c, c * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#1c1d1f";
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(c + Math.cos(a) * c * 0.3, c + Math.sin(a) * c * 0.3, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(c, c, c * 0.14, 0, Math.PI * 2);
+    ctx.fill();
   });
 }

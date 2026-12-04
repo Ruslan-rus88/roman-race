@@ -1,8 +1,8 @@
-import { BaseTexture, Color3, Matrix, Mesh, MeshBuilder, PBRMaterial, Quaternion, Scene, Texture, TransformNode, Vector3, VertexBuffer, VertexData } from "@babylonjs/core";
+import { BaseTexture, Color3, Constants, DynamicTexture, Matrix, Mesh, MeshBuilder, PBRMaterial, Quaternion, Scene, StandardMaterial, Texture, TransformNode, Vector3, VertexBuffer, VertexData } from "@babylonjs/core";
 import type { CarDef } from "./CarDefinitions";
 import type { Vehicle } from "../physics/Vehicle";
-import { BodyFrame, buildBodyMesh, buildCabinMesh, buildSurfacePatch, endFaceZ } from "./CarBody";
-import { cabinTexture, grilleTexture, headlightTextures, liveryTexture, plateTexture, taillightTextures, ventTexture } from "./CarTextures";
+import { BodyFrame, buildBodyMesh, buildCabinMesh, buildRearLamp, buildSurfacePatch, endFaceZ, sideXAt } from "./CarBody";
+import { brakeDiscTexture, cabinTexture, grilleTexture, headlightTextures, liveryTexture, plateTexture, taillightTextures, tireTexture, ventTexture } from "./CarTextures";
 
 /** Textures shared by every car in a scene. */
 interface SharedTextures {
@@ -10,16 +10,177 @@ interface SharedTextures {
   tail: ReturnType<typeof taillightTextures>;
   grille: Texture;
   vent: Texture;
+  tire: Texture;
+  disc: Texture;
 }
 const shared = new WeakMap<Scene, SharedTextures>();
 function sharedTextures(scene: Scene): SharedTextures {
   let s = shared.get(scene);
   if (!s) {
-    s = { head: headlightTextures(scene), tail: taillightTextures(scene), grille: grilleTexture(scene), vent: ventTexture(scene) };
+    s = { head: headlightTextures(scene), tail: taillightTextures(scene), grille: grilleTexture(scene), vent: ventTexture(scene), tire: tireTexture(scene), disc: brakeDiscTexture(scene) };
     shared.set(scene, s);
     scene.onDisposeObservable.addOnce(() => shared.delete(scene));
   }
   return s;
+}
+
+/**
+ * Light pool of a headlight beam on the road (night): an additive, unlit
+ * quad in front of the car. Shared by every car in a scene.
+ */
+const beamMats = new WeakMap<Scene, StandardMaterial>();
+function beamMaterial(scene: Scene): StandardMaterial {
+  let m = beamMats.get(scene);
+  if (m) return m;
+  const W = 128;
+  const H = 256;
+  const tex = new DynamicTexture("headBeamTex", { width: W, height: H }, scene, true);
+  const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, W, H);
+  // Canvas top = far end of the quad. Two overlapping lobes (left and right
+  // lamp) that fade out with distance, brightest a few metres ahead.
+  ctx.save();
+  ctx.translate(W / 2, H * 0.72);
+  ctx.scale(1, 2.4);
+  const g = ctx.createRadialGradient(0, 0, 2, 0, 0, W * 0.5);
+  g.addColorStop(0, "rgba(255,255,255,1)");
+  g.addColorStop(0.45, "rgba(150,150,150,1)");
+  g.addColorStop(1, "rgba(0,0,0,1)");
+  ctx.fillStyle = g;
+  ctx.fillRect(-W / 2, -H, W, H * 2);
+  ctx.restore();
+  // Fade in from the bumper so the pool does not start with a hard edge.
+  const fade = ctx.createLinearGradient(0, H, 0, H * 0.82);
+  fade.addColorStop(0, "rgba(0,0,0,1)");
+  fade.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, H * 0.82, W, H * 0.18);
+  tex.update(true);
+  tex.wrapU = tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+  m = new StandardMaterial("headBeam", scene);
+  m.disableLighting = true;
+  m.emissiveTexture = tex;
+  m.emissiveColor = new Color3(1, 0.93, 0.8);
+  m.opacityTexture = tex;
+  tex.getAlphaFromRGB = true;
+  m.alphaMode = Constants.ALPHA_ADD;
+  m.fogEnabled = false;
+  m.disableDepthWrite = true;
+  m.zOffset = -2;
+  m.backFaceCulling = true;
+  beamMats.set(scene, m);
+  scene.onDisposeObservable.addOnce(() => beamMats.delete(scene));
+  return m;
+}
+
+/** Rim designs (see wheelRim). */
+type RimStyle = "split" | "mesh" | "five" | "turbine" | "blade";
+const RIM_STYLES: Record<string, RimStyle> = {
+  gladius: "split",
+  aurelia: "mesh",
+  praetor: "five",
+  fiora: "turbine",
+  centurion: "five",
+  vesta: "mesh",
+  lupa: "split",
+  vulcano: "blade",
+  titan: "five",
+  squalo: "turbine",
+  pipistrello: "blade",
+};
+
+/**
+ * A spoke on a wheel face (the wheel axis is x): a tapered block from radius
+ * r0 (angle a0, depth x0) to radius r1 (angle a1, depth x1), w0/w1 wide and t
+ * thick. x0 < x1 makes a concave face (hub set back from the lip); a1 != a0
+ * sweeps the spoke like a turbine blade.
+ */
+function spoke(scene: Scene, r0: number, r1: number, a0: number, a1: number, x0: number, x1: number, w0: number, w1: number, t: number): Mesh {
+  const box = MeshBuilder.CreateBox("spoke", { size: 1 }, scene);
+  const pos = box.getVerticesData(VertexBuffer.PositionKind)!;
+  for (let i = 0; i < pos.length; i += 3) {
+    const sx = Math.sign(pos[i]);
+    const outer = pos[i + 1] > 0;
+    const sz = Math.sign(pos[i + 2]);
+    const r = outer ? r1 : r0;
+    const a = outer ? a1 : a0;
+    const w = outer ? w1 : w0;
+    const x = (outer ? x1 : x0) + (sx * t) / 2;
+    // Radial (cos, sin) and tangential (-sin, cos) directions in the y-z plane.
+    pos[i] = x;
+    pos[i + 1] = r * Math.cos(a) - (Math.sin(a) * sz * w) / 2;
+    pos[i + 2] = r * Math.sin(a) + (Math.cos(a) * sz * w) / 2;
+  }
+  box.setVerticesData(VertexBuffer.PositionKind, pos);
+  const normals: number[] = [];
+  VertexData.ComputeNormals(pos, box.getIndices()!, normals);
+  box.setVerticesData(VertexBuffer.NormalKind, normals);
+  return box;
+}
+
+/**
+ * The spokes of a rim (right-hand wheel, face towards +x): faceX is the
+ * depth of the lip, hubX of the hub (set back for a concave face).
+ */
+function wheelSpokes(scene: Scene, style: RimStyle, rimR: number, faceX: number, hubX: number): Mesh[] {
+  const parts: Mesh[] = [];
+  const hubR = 0.075;
+  const edge = rimR - 0.006;
+  const at = (r: number) => hubX + (faceX - hubX) * ((r - hubR) / (edge - hubR));
+  switch (style) {
+    case "split": {
+      // Seven Y-spokes: a stem that splits in two before the lip.
+      const split = hubR + (edge - hubR) * 0.42;
+      for (let k = 0; k < 7; k++) {
+        const a = (k / 7) * Math.PI * 2;
+        parts.push(spoke(scene, hubR - 0.01, split, a, a, hubX, at(split), 0.046, 0.04, 0.034));
+        for (const d of [-1, 1]) parts.push(spoke(scene, split - 0.012, edge, a + d * 0.03, a + d * 0.2, at(split), faceX, 0.026, 0.034, 0.03));
+      }
+      break;
+    }
+    case "mesh": {
+      // Cross-laced mesh: two layers of thin spokes leaning opposite ways, and an inner ring.
+      for (let k = 0; k < 10; k++) {
+        const a = (k / 10) * Math.PI * 2;
+        for (const d of [-1, 1]) parts.push(spoke(scene, hubR + 0.01, edge, a, a + d * 0.42, hubX + (d > 0 ? 0.004 : 0), faceX - (d > 0 ? 0 : 0.006), 0.016, 0.02, 0.016));
+        parts.push(spoke(scene, hubR - 0.01, hubR + 0.03, a, a, hubX, hubX + 0.006, 0.05, 0.05, 0.03));
+      }
+      const ring = MeshBuilder.CreateTorus("meshRing", { diameter: (hubR + 0.03) * 2, thickness: 0.016, tessellation: 24 }, scene);
+      ring.bakeTransformIntoVertices(Matrix.RotationZ(Math.PI / 2).multiply(Matrix.Translation(hubX + 0.008, 0, 0)));
+      parts.push(ring);
+      break;
+    }
+    case "five": {
+      // Five broad spokes that flare towards the lip, with a groove-like split.
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2;
+        for (const d of [-1, 1]) parts.push(spoke(scene, hubR - 0.012, edge, a + d * 0.05, a + d * 0.13, hubX, faceX, 0.04, 0.07, 0.04));
+      }
+      break;
+    }
+    case "turbine": {
+      // Fourteen swept blades, curved in two segments.
+      for (let k = 0; k < 14; k++) {
+        const a = (k / 14) * Math.PI * 2;
+        const mid = hubR + (edge - hubR) * 0.5;
+        parts.push(spoke(scene, hubR - 0.008, mid, a, a + 0.14, hubX, at(mid), 0.018, 0.026, 0.026));
+        parts.push(spoke(scene, mid - 0.006, edge, a + 0.14, a + 0.46, at(mid), faceX, 0.026, 0.038, 0.024));
+      }
+      break;
+    }
+    case "blade": {
+      // Six sharp scythe blades, deeply dished.
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        const mid = hubR + (edge - hubR) * 0.45;
+        parts.push(spoke(scene, hubR - 0.012, mid, a, a + 0.12, hubX, at(mid), 0.05, 0.05, 0.034));
+        parts.push(spoke(scene, mid - 0.01, edge, a + 0.12, a + 0.55, at(mid), faceX, 0.05, 0.012, 0.03));
+      }
+      break;
+    }
+  }
+  return parts;
 }
 
 function pbr(scene: Scene, name: string, color: Color3 | string, metallic: number, roughness: number, clearCoat = false): PBRMaterial {
@@ -74,6 +235,43 @@ function finMesh(scene: Scene, name: string, pts: [number, number][], thickness:
   return mesh;
 }
 
+/**
+ * A thin bat-wing membrane in the z-y plane: a straight leading edge from
+ * `front` to `tip`, and a trailing edge from `rear` to `tip` cut into
+ * `scallops` arcs (the gaps between a bat's finger bones). Drawn two-sided.
+ */
+function batWingMesh(scene: Scene, name: string, front: [number, number], rear: [number, number], tip: [number, number], scallops: number, depth: number): Mesh {
+  const n = scallops * 8;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let i = 0; i <= n; i++) {
+    const s = i / n;
+    const lz = front[0] + (tip[0] - front[0]) * s;
+    const ly = front[1] + (tip[1] - front[1]) * s;
+    // Trailing edge: straight line rear → tip, pulled towards the leading
+    // edge in arcs that vanish at the root and at the tip.
+    let tz = rear[0] + (tip[0] - rear[0]) * s;
+    let ty = rear[1] + (tip[1] - rear[1]) * s;
+    const cut = Math.abs(Math.sin(s * scallops * Math.PI)) * depth * Math.sin(s * Math.PI);
+    tz += (lz - tz) * cut;
+    ty += (ly - ty) * cut;
+    positions.push(0, ly, lz, 0, ty, tz);
+    if (i < n) {
+      const a = i * 2;
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  }
+  const normals: number[] = [];
+  VertexData.ComputeNormals(positions, indices, normals);
+  const vd = new VertexData();
+  vd.positions = positions;
+  vd.indices = indices;
+  vd.normals = normals;
+  const mesh = new Mesh(name, scene);
+  vd.applyToMesh(mesh);
+  return mesh;
+}
+
 export interface CarVisualOptions {
   /** Race number on the doors */
   number?: number;
@@ -95,6 +293,11 @@ export class CarVisual {
   private readonly paintMat: PBRMaterial;
   private readonly cabinMat: PBRMaterial;
   private readonly tailMat: PBRMaterial;
+  private readonly headMat: PBRMaterial;
+  private lightsOn = true;
+  private beam: Mesh | null = null;
+  /** Car-local point in front of the nose, between the headlights (where the beam starts) */
+  readonly headlightPos: Vector3;
   /** Plain paint for parts without livery UVs (shark fins) */
   private readonly skinMat: PBRMaterial;
   private readonly number: number;
@@ -102,6 +305,8 @@ export class CarVisual {
   private braking = false;
   /** Textures made for this car only (shared light/grille textures are not listed). */
   private readonly ownTextures: BaseTexture[] = [];
+  /** Small parts dropped at a distance: [mesh, 1 = tiny (hidden first), 2 = small] */
+  private readonly detailParts: [Mesh, 1 | 2][] = [];
 
   constructor(
     readonly scene: Scene,
@@ -135,16 +340,16 @@ export class CarVisual {
     const chrome = pbr(scene, `chrome_${id}`, new Color3(0.8, 0.8, 0.82), 1, 0.18);
     const grille = pbr(scene, `grille_${id}`, Color3.White(), 0.2, 0.5);
     grille.albedoTexture = tex.grille;
-    const head = pbr(scene, `head_${id}`, Color3.White(), 0.4, 0.12, true);
+    const head = (this.headMat = pbr(scene, `head_${id}`, Color3.White(), 0.4, 0.12, true));
     head.albedoTexture = tex.head.albedo;
     head.emissiveTexture = tex.head.emissive;
     head.emissiveColor = new Color3(1, 1, 1);
-    head.emissiveIntensity = 1.6;
+    head.emissiveIntensity = 2.2;
     const tail = (this.tailMat = pbr(scene, `tail_${id}`, Color3.White(), 0.1, 0.2, true));
     tail.albedoTexture = tex.tail.albedo;
     tail.emissiveTexture = tex.tail.emissive;
     tail.emissiveColor = new Color3(1, 1, 1);
-    tail.emissiveIntensity = 0.7;
+    tail.emissiveIntensity = 0.85;
     const plate = pbr(scene, `plate_${id}`, Color3.White(), 0, 0.5);
     plate.albedoTexture = plateTexture(scene, `SPQR ${String(100 + ((this.number * 37) % 900)).padStart(3, "0")}`);
     this.ownTextures.push(plate.albedoTexture);
@@ -156,6 +361,8 @@ export class CarVisual {
     this.paintSkin();
     const special = def.special;
     const sporty = !special;
+    /** Smooth show-car bodies: no handles, mirrors, plates or antenna */
+    const sleek = special === "shark" || special === "bat";
 
     // ---- Body and glass house
     this.body = add(buildBodyMesh(scene, f, `body_${id}`), this.paintMat);
@@ -181,12 +388,11 @@ export class CarVisual {
     // ---- Lights (follow the body surface), side intakes, door handles
     for (const side of [1, -1] as const) {
       part(buildSurfacePatch(scene, f, `headlight_${id}`, 0.925, 0.993, 8.25, 11.3, side, 0.005), head);
-      part(buildSurfacePatch(scene, f, `taillight_${id}`, 0.008, 0.075, 7.7, 10.7, side, 0.005), tail);
       if (b.hoodVents) part(buildSurfacePatch(scene, f, `vent_${id}`, b.cabin.end + 0.05, b.cabin.end + 0.13, 12.3, 13.5, side, 0.004, 4, 3), vent);
       // Air intake ahead of the rear wheel.
       const it0 = f.tRear + archHalf + 0.025;
       if (sporty) part(buildSurfacePatch(scene, f, `sideIntake_${id}`, it0, it0 + 0.085, 4.8, 6.7, side, 0.004, 4, 3), vent);
-      if (special === "shark") continue;
+      if (sleek) continue;
       // Flush door handle.
       const ht = b.cabin.start + (b.cabin.end - b.cabin.start) * 0.42;
       const hp = f.surface(ht, 7.4);
@@ -194,16 +400,25 @@ export class CarVisual {
       handle.position.set(side * (Math.abs(hp.x) + 0.004), hp.y, hp.z);
       part(handle, dark);
     }
-    const rearTopH = f.top(0) - 0.07;
-    const rz = endFaceZ(f, rearTopH, -1);
-    const bar = MeshBuilder.CreateBox(`lightbar_${id}`, { width: f.halfWidth(0.02) * 1.2, height: 0.035, depth: 0.02 }, scene);
-    bar.position.set(0, f.groundY + rearTopH, rz - 0.004);
-    part(bar, tail);
+    // Tail lamps: long horizontal lenses just under the rear shoulder that
+    // wrap around the corners onto the sides, joined by a thin light bar.
+    const lampTop = f.topAt(0, 1) - 0.08;
+    const lampBottom = Math.max(f.bottom(0) + 0.12, lampTop - 0.085);
+    const lampInner = 0.4;
+    for (const side of [1, -1] as const) part(buildRearLamp(scene, f, `taillight_${id}`, side, lampBottom, lampTop, lampInner, 0.05), tail);
+    const barH = lampTop - 0.022;
+    if (special !== "bat") {
+      const bar = MeshBuilder.CreateBox(`lightbar_${id}`, { width: sideXAt(f, 0, barH) * lampInner * 2 + 0.02, height: 0.016, depth: 0.012 }, scene);
+      bar.position.set(0, f.groundY + barH, endFaceZ(f, barH, -1) - 0.003);
+      part(bar, tail);
+    }
     // Full-width LED light bar across the nose.
     const noseH = f.top(1) - 0.035;
     const ledBar = MeshBuilder.CreateBox(`ledBar_${id}`, { width: f.halfWidth(0.99) * 1.25, height: 0.014, depth: 0.02 }, scene);
     ledBar.position.set(0, f.groundY + noseH, endFaceZ(f, noseH, 1) + 0.002);
     part(ledBar, led);
+    const lampP = f.surface(0.96, 9.5);
+    this.headlightPos = new Vector3(0, lampP.y, f.zAt(1) + 0.25);
 
     // ---- Front face: intake, grille, plate, splitter, canards
     const fb = f.bottom(1);
@@ -215,14 +430,14 @@ export class CarVisual {
     if (special !== "shark") part(intake, grille);
     else intake.dispose();
     const upperH = f.top(1) - 0.08;
-    if (upperH - intakeH > 0.16 && special !== "shark") {
+    if (upperH - intakeH > 0.16 && !sleek) {
       const upper = MeshBuilder.CreateBox(`grilleUp_${id}`, { width: frontW * 0.36, height: 0.05, depth: 0.03 }, scene);
       upper.position.set(0, f.groundY + upperH - 0.02, fz(upperH - 0.02) - 0.006);
       part(upper, grille);
     }
     const plateF = MeshBuilder.CreateBox(`plateF_${id}`, { width: 0.46, height: 0.1, depth: 0.012 }, scene);
     plateF.position.set(0, f.groundY + intakeH + 0.005, fz(intakeH) + 0.012);
-    if (special === "shark") plateF.dispose();
+    if (sleek) plateF.dispose();
     else part(plateF, plate);
     if (sporty) {
       const splitter = MeshBuilder.CreateBox(`splitter_${id}`, { width: frontW * 0.96, height: 0.025, depth: 0.16 }, scene);
@@ -244,7 +459,8 @@ export class CarVisual {
     const plateR = MeshBuilder.CreateBox(`plateR_${id}`, { width: 0.46, height: 0.1, depth: 0.012 }, scene);
     plateR.position.set(0, f.groundY + plateH, endFaceZ(f, plateH, -1) - 0.012);
     plateR.rotation.y = Math.PI;
-    part(plateR, plate);
+    if (special === "bat") plateR.dispose(); // the turbine sits there
+    else part(plateR, plate);
     const rearW = f.halfWidth(0.01) * 2;
     const diffZ = endFaceZ(f, rb + 0.04, -1) + 0.07;
     if (sporty) {
@@ -291,7 +507,7 @@ export class CarVisual {
       const line = MeshBuilder.CreateBox(`skirtLine_${id}`, { width: 0.008, height: 0.016, depth: (zs1 - zs0) * 0.9 }, scene);
       line.position.set(side * (sx + 0.027), f.groundY + b.rideHeight + 0.03, (zs0 + zs1) / 2);
       part(line, accent);
-      if (special === "shark") continue; // no mirrors on a fish
+      if (sleek) continue; // no mirrors on a fish (or a bat)
       const mt = b.cabin.end - 0.05;
       const mx = f.edgeX(mt) * b.cabin.width;
       const mh = f.topAt(mt, b.cabin.width);
@@ -304,7 +520,7 @@ export class CarVisual {
       part(stalk, dark);
     }
     // Shark-fin antenna at the back of the roof.
-    if (special !== "shark") {
+    if (!sleek) {
       const c = b.cabin;
       const fin = MeshBuilder.CreateCylinder(`antenna_${id}`, { diameterTop: 0.01, diameterBottom: 0.05, height: 0.07, tessellation: 6 }, scene);
       fin.scaling.z = 2.6;
@@ -346,11 +562,21 @@ export class CarVisual {
 
     if (special === "monster") this.monsterParts(part, { dark, chrome, accent, led });
     if (special === "shark") this.sharkParts(part, { dark, led });
+    if (special === "bat") this.batParts(part, { dark, chrome });
 
+    const detailLevel = new Map<PBRMaterial, 1 | 2>([
+      [plate, 1],
+      [vent, 1],
+      [grille, 2],
+      [chrome, 2],
+      [led, 2],
+    ]);
     for (const [mat, list] of groups) {
       const merged = list.length === 1 ? list[0] : Mesh.MergeMeshes(list, true, true)!;
       merged.name = `${mat.name}_parts`;
       add(merged, mat);
+      const level = detailLevel.get(mat);
+      if (level) this.detailParts.push([merged, level]);
     }
 
     // ---- Wheels: large multi-spoke rims on low-profile tires. One set of
@@ -359,10 +585,12 @@ export class CarVisual {
     const r = def.wheelRadius;
     const rimR = r * (special === "monster" ? 0.52 : 0.76);
     const wheelW = def.wheelWidth;
-    const tireMat = pbr(scene, `tire_${id}`, new Color3(0.03, 0.03, 0.032), 0, 0.88);
+    const tireMat = pbr(scene, `tire_${id}`, Color3.White(), 0, 0.93);
+    tireMat.albedoTexture = tex.tire;
     const rimMat = pbr(scene, `rim_${id}`, def.colors.rim, 0.95, 0.22);
     const capMat = pbr(scene, `rimCap_${id}`, def.colors.accent, 0.6, 0.25, true);
-    const discMat = pbr(scene, `disc_${id}`, new Color3(0.42, 0.42, 0.43), 1, 0.42);
+    const discMat = pbr(scene, `disc_${id}`, Color3.White(), 0.9, 0.38);
+    discMat.albedoTexture = tex.disc;
     const caliperMat = pbr(scene, `caliper_${id}`, def.colors.caliper, 0.2, 0.3, true);
     const tireProfile = [
       new Vector3(rimR, -wheelW / 2, 0),
@@ -393,39 +621,44 @@ export class CarVisual {
       tireSrc = Mesh.MergeMeshes(lugs, true, true)!;
       tireSrc.name = `tire_${id}`;
     }
-    // Rim: barrel, lip and seven Y-spokes (a stem that splits in two).
+    // Rim: barrel, a stepped lip, spokes of this car's design on a concave
+    // face, the hub with five lug nuts and a centre cap.
     const rimParts: Mesh[] = [];
-    const barrel = MeshBuilder.CreateCylinder("barrel", { diameter: rimR * 2, height: wheelW * 0.92, tessellation: 28, cap: Mesh.NO_CAP, sideOrientation: Mesh.DOUBLESIDE }, scene);
+    const barrel = MeshBuilder.CreateCylinder("barrel", { diameter: rimR * 2, height: wheelW * 0.92, tessellation: 32, cap: Mesh.NO_CAP, sideOrientation: Mesh.DOUBLESIDE }, scene);
     barrel.bakeTransformIntoVertices(Matrix.RotationZ(Math.PI / 2));
     rimParts.push(barrel);
-    const lipRing = MeshBuilder.CreateTorus("lip", { diameter: rimR * 2, thickness: 0.016, tessellation: 28 }, scene);
-    lipRing.bakeTransformIntoVertices(Matrix.RotationZ(Math.PI / 2).multiply(Matrix.Translation(wheelW * 0.44, 0, 0)));
+    const faceX = wheelW * 0.42;
+    const lipRing = MeshBuilder.CreateTorus("lip", { diameter: rimR * 2 - 0.01, thickness: 0.022, tessellation: 36 }, scene);
+    lipRing.bakeTransformIntoVertices(Matrix.RotationZ(Math.PI / 2).multiply(Matrix.Translation(faceX + 0.006, 0, 0)));
     rimParts.push(lipRing);
-    const faceX = wheelW * 0.38;
-    const split = rimR * 0.45;
-    for (let s = 0; s < 7; s++) {
-      const a = (s / 7) * Math.PI * 2;
-      const stem = MeshBuilder.CreateBox("stem", { width: 0.028, height: split - 0.05, depth: 0.04 }, scene);
-      stem.bakeTransformIntoVertices(Matrix.Translation(faceX - 0.01, 0.05 + (split - 0.05) / 2, 0).multiply(Matrix.RotationX(a)));
-      rimParts.push(stem);
-      const len = rimR - split;
-      for (const d of [-0.1, 0.1]) {
-        const branch = MeshBuilder.CreateBox("branch", { width: 0.024, height: len, depth: 0.026 }, scene);
-        branch.bakeTransformIntoVertices(Matrix.RotationX(d * 1.6).multiply(Matrix.Translation(faceX, split + len / 2 - 0.01, 0)).multiply(Matrix.RotationX(a + d * 0.5)));
-        rimParts.push(branch);
-      }
-    }
-    const hub = MeshBuilder.CreateCylinder("hub", { diameter: 0.12, height: 0.05, tessellation: 16 }, scene);
-    hub.bakeTransformIntoVertices(Matrix.RotationZ(Math.PI / 2).multiply(Matrix.Translation(faceX - 0.01, 0, 0)));
+    const step = MeshBuilder.CreateTorus("lipStep", { diameter: rimR * 2 - 0.05, thickness: 0.012, tessellation: 36 }, scene);
+    step.bakeTransformIntoVertices(Matrix.RotationZ(Math.PI / 2).multiply(Matrix.Translation(faceX - 0.012, 0, 0)));
+    rimParts.push(step);
+    const style = RIM_STYLES[def.id] ?? "split";
+    const hubX = faceX - (style === "turbine" ? 0.03 : style === "mesh" ? 0.045 : 0.06);
+    rimParts.push(...wheelSpokes(scene, style, rimR, faceX, hubX));
+    const hub = MeshBuilder.CreateCylinder("hub", { diameter: 0.17, height: 0.04, tessellation: 20 }, scene);
+    hub.bakeTransformIntoVertices(Matrix.RotationZ(Math.PI / 2).multiply(Matrix.Translation(hubX, 0, 0)));
     rimParts.push(hub);
     const rimSrc = Mesh.MergeMeshes(rimParts, true, true)!;
     rimSrc.name = `rim_${id}`;
-    const capSrc = MeshBuilder.CreateCylinder(`rimCap_${id}`, { diameter: 0.065, height: 0.012, tessellation: 16 }, scene);
-    capSrc.bakeTransformIntoVertices(Matrix.RotationZ(Math.PI / 2).multiply(Matrix.Translation(faceX + 0.02, 0, 0)));
+    // Centre cap and lug nuts (one small mesh, hidden at a distance).
+    const capParts: Mesh[] = [];
+    const cap = MeshBuilder.CreateCylinder("cap", { diameterTop: 0.05, diameterBottom: 0.066, height: 0.016, tessellation: 20 }, scene);
+    cap.bakeTransformIntoVertices(Matrix.RotationZ(-Math.PI / 2).multiply(Matrix.Translation(hubX + 0.028, 0, 0)));
+    capParts.push(cap);
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2 + 0.3;
+      const nut = MeshBuilder.CreateCylinder("lugNut", { diameter: 0.019, height: 0.022, tessellation: 6 }, scene);
+      nut.bakeTransformIntoVertices(Matrix.RotationZ(Math.PI / 2).multiply(Matrix.Translation(hubX + 0.026, Math.cos(a) * 0.052, Math.sin(a) * 0.052)));
+      capParts.push(nut);
+    }
+    const capSrc = Mesh.MergeMeshes(capParts, true, true)!;
+    capSrc.name = `rimCap_${id}`;
     const discSrc = MeshBuilder.CreateCylinder(`disc_${id}`, { diameter: rimR * 1.72, height: 0.028, tessellation: 24 }, scene);
     discSrc.bakeTransformIntoVertices(Matrix.RotationZ(Math.PI / 2));
     // The caliper does not spin: it hangs on the steering knuckle.
-    const caliperSrc = MeshBuilder.CreateBox(`caliper_${id}`, { width: 0.07, height: 0.15, depth: 0.1 }, scene);
+    const caliperSrc = MeshBuilder.CreateBox(`caliper_${id}`, { width: 0.06, height: 0.16, depth: 0.1 }, scene);
     const sources: [Mesh, PBRMaterial][] = [
       [tireSrc, tireMat],
       [rimSrc, rimMat],
@@ -438,6 +671,8 @@ export class CarVisual {
       m.isPickable = false;
       this.meshes.push(m);
     }
+    // Hub caps, brake discs and calipers: the wheel instances follow their source's LOD.
+    for (const m of [capSrc, discSrc, caliperSrc]) this.detailParts.push([m, 1]);
     for (let i = 0; i < 4; i++) {
       const out = i % 2 === 0 ? -1 : 1;
       const steerNode = new TransformNode(`wheelSteer_${id}_${i}`, scene);
@@ -459,10 +694,10 @@ export class CarVisual {
       }
       const disc = inst(discSrc);
       disc.parent = spin;
-      disc.position.x = out * wheelW * 0.08;
+      disc.position.x = out * wheelW * 0.04;
       const caliper = inst(caliperSrc);
       caliper.parent = steerNode;
-      caliper.position.set(out * wheelW * 0.12, rimR * 0.6, i < 2 ? -rimR * 0.3 : rimR * 0.3);
+      caliper.position.set(out * wheelW * 0.04, rimR * 0.6, i < 2 ? -rimR * 0.3 : rimR * 0.3);
       caliper.rotation.x = i < 2 ? -0.5 : 0.5;
       this.wheels.push(steerNode);
       this.wheelSpin.push(spin);
@@ -610,6 +845,81 @@ export class CarVisual {
     }
   }
 
+  /**
+   * Bat parts: scalloped wing fins rising from the rear fenders, a turbine with
+   * an afterburner glow in the tail, a blade under the nose with slanted amber
+   * eyes, a spine along the rear deck and armour blades on the doors.
+   */
+  private batParts(part: (m: Mesh, mat: PBRMaterial) => Mesh, m: { dark: PBRMaterial; chrome: PBRMaterial }): void {
+    const { scene, id } = this;
+    const f = this.frame;
+    const b = this.def.body;
+    const g = f.groundY;
+    const glow = pbr(scene, `afterburner_${id}`, new Color3(1, 0.42, 0.06), 0, 0.5);
+    glow.emissiveColor = new Color3(1, 0.45, 0.08);
+    glow.emissiveIntensity = 2.6;
+    const amber = pbr(scene, `batEyes_${id}`, new Color3(1, 0.6, 0.1), 0, 0.3);
+    amber.emissiveColor = new Color3(1, 0.55, 0.08);
+    amber.emissiveIntensity = 2.2;
+
+    // Wing fins: from the rear fenders, swept up and back past the tail.
+    const tw = 0.24;
+    for (const side of [1, -1] as const) {
+      const wing = batWingMesh(scene, `batWing_${id}`, [0.55, 0], [-0.75, 0], [-1.05, 0.62], 3, 0.32);
+      wing.position.set(side * f.edgeX(tw) * 0.9, g + f.topAt(tw, 0.9) - 0.03, f.zAt(tw));
+      wing.rotation.z = -side * 0.28; // leaning outwards
+      part(wing, this.skinMat);
+    }
+
+    // Spine along the rear deck, from the canopy to the tail.
+    const s0 = 0.03;
+    const s1 = b.cabin.start;
+    const spine = MeshBuilder.CreateBox(`batSpine_${id}`, { width: 0.05, height: 0.07, depth: f.zAt(s1) - f.zAt(s0) }, scene);
+    spine.position.set(0, g + f.top((s0 + s1) / 2) + 0.03, (f.zAt(s0) + f.zAt(s1)) / 2);
+    part(spine, m.dark);
+
+    // Turbine in the tail: chrome ring, dark duct, glowing core, centre cone.
+    const th = (f.bottom(0) + f.top(0)) / 2;
+    const tz = endFaceZ(f, th, -1);
+    const ring = MeshBuilder.CreateTorus(`turbine_${id}`, { diameter: 0.42, thickness: 0.08, tessellation: 28 }, scene);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(0, g + th, tz - 0.02);
+    part(ring, m.chrome);
+    // The glowing core sits just outside the rear face, inside the ring.
+    const fire = MeshBuilder.CreateDisc(`turbineFire_${id}`, { radius: 0.175, tessellation: 24 }, scene);
+    fire.position.set(0, g + th, tz - 0.012);
+    part(fire, glow);
+    const cone = MeshBuilder.CreateCylinder(`turbineCone_${id}`, { diameterTop: 0, diameterBottom: 0.12, height: 0.12, tessellation: 16 }, scene);
+    cone.rotation.x = -Math.PI / 2;
+    cone.position.set(0, g + th, tz - 0.07);
+    part(cone, m.dark);
+
+    // Blade under the nose, wider than the body.
+    const fb = f.bottom(1);
+    const blade = MeshBuilder.CreateBox(`batBlade_${id}`, { width: f.halfWidth(0.97) * 2.15, height: 0.03, depth: 0.45 }, scene);
+    blade.position.set(0, g + fb + 0.015, endFaceZ(f, fb + 0.03, 1) - 0.12);
+    part(blade, m.dark);
+
+    for (const side of [1, -1] as const) {
+      // Slanted amber eyes on the nose, angled down towards the centre.
+      const te = 0.93;
+      const ep = f.surface(te, 12.6);
+      const eye = MeshBuilder.CreateBox(`batEye_${id}`, { width: 0.34, height: 0.022, depth: 0.05 }, scene);
+      eye.position.set(side * Math.abs(ep.x) * 0.85, ep.y + 0.012, ep.z);
+      eye.rotation.y = side * 0.38;
+      eye.rotation.z = -side * 0.12;
+      part(eye, amber);
+      // Two armour blades on each door, raked back.
+      for (const ta of [0.47, 0.58]) {
+        const ap = f.surface(ta, 6);
+        const armour = MeshBuilder.CreateBox(`batArmour_${id}`, { width: 0.025, height: 0.16, depth: 0.42 }, scene);
+        armour.position.set(side * (Math.abs(ap.x) + 0.012), ap.y, ap.z);
+        armour.rotation.x = 0.4;
+        part(armour, m.dark);
+      }
+    }
+  }
+
   private paintSkin(): void {
     this.skinMat.albedoColor = Color3.FromHexString(this.paintHex).toLinearSpace();
   }
@@ -624,7 +934,7 @@ export class CarVisual {
     }
     if (braking !== this.braking) {
       this.braking = braking;
-      this.tailMat.emissiveIntensity = braking ? 2.6 : 0.7;
+      this.updateLamps();
     }
   }
 
@@ -698,6 +1008,19 @@ export class CarVisual {
     old?.dispose();
   }
 
+  /**
+   * Level of detail: beyond `near` metres from the camera the tiny parts (plate,
+   * vents, hub caps, brake discs, calipers) are not drawn, beyond twice that
+   * the grille, chrome and LED strips too. A far car is a few dozen pixels
+   * wide, and every part is one draw call: 8 fewer per distant car.
+   */
+  setDetailDistance(near: number): void {
+    for (const [m, level] of this.detailParts) {
+      for (const l of [...m.getLODLevels()]) m.removeLODLevel(l.mesh);
+      m.addLODLevel(near * level, null);
+    }
+  }
+
   /** Moves wheels with the suspension and updates lights. Call every frame. */
   sync(vehicle: Vehicle, dt: number): void {
     for (let i = 0; i < 4; i++) {
@@ -711,8 +1034,48 @@ export class CarVisual {
     const braking = vehicle.appliedBrake > 0.05 && vehicle.gear > 0;
     if (braking !== this.braking) {
       this.braking = braking;
-      this.tailMat.emissiveIntensity = braking ? 2.6 : 0.7;
+      this.updateLamps();
     }
+  }
+
+  get headlightsOn(): boolean {
+    return this.lightsOn;
+  }
+
+  /** Headlights and tail position lights on or off (brake lights work either way). */
+  setHeadlights(on: boolean): void {
+    if (on === this.lightsOn) return;
+    this.lightsOn = on;
+    this.updateLamps();
+  }
+
+  /**
+   * Light pool on the road in front of the car (0 = none): used at night for
+   * the cars that have no real light of their own.
+   */
+  setBeam(strength: number): void {
+    if (strength <= 0) {
+      this.beam?.setEnabled(false);
+      return;
+    }
+    if (!this.beam) {
+      const len = 17;
+      const beam = MeshBuilder.CreateGround(`beam_${this.id}`, { width: 7.5, height: len }, this.scene);
+      beam.material = beamMaterial(this.scene);
+      beam.parent = this.root;
+      beam.position.set(0, this.frame.groundY + 0.06, this.frame.zAt(1) + len / 2 - 0.3);
+      beam.isPickable = false;
+      beam.addLODLevel(140, null);
+      this.beam = beam;
+    }
+    this.beam.setEnabled(this.lightsOn);
+    this.beam.visibility = Math.min(1, strength);
+  }
+
+  private updateLamps(): void {
+    this.tailMat.emissiveIntensity = this.braking ? 2.6 : this.lightsOn ? 0.85 : 0.25;
+    this.headMat.emissiveIntensity = this.lightsOn ? 2.2 : 0.06;
+    this.beam?.setEnabled(this.lightsOn && this.beam.visibility > 0);
   }
 
   setPaint(hex: string): void {
