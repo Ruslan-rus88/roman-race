@@ -35,6 +35,11 @@ export class Hud {
   private readonly drift: HTMLElement;
   private readonly target: HTMLElement;
   private targets: [number, number, number] | null = null;
+  private readonly coins: HTMLElement;
+  private readonly coinPop: HTMLElement;
+  private readonly boostEl: HTMLElement;
+  private popTimer = 0;
+  private popValue = 0;
 
   constructor(
     parent: HTMLElement,
@@ -45,6 +50,7 @@ export class Hud {
       <div class="hud-top">
         <div class="hud-box hud-pos"><span class="label">POS</span><span class="val pos">1/1</span></div>
         <div class="hud-box hud-lap"><span class="label">LAP</span><span class="val lap">1/3</span></div>
+        <div class="hud-box hud-coins"><span class="label">COINS</span><span class="val coins">0</span></div>
         <div class="hud-box hud-times">
           <div><span class="label">TIME</span> <span class="time">0:00.000</span></div>
           <div><span class="label">BEST</span> <span class="best">--:--.---</span></div>
@@ -65,6 +71,8 @@ export class Hud {
       <div class="hud-wrong">WRONG WAY</div>
       <div class="hud-drift"><div class="drift-score">0</div><div class="drift-chain"></div><div class="drift-angle"></div></div>
       <div class="hud-fps"></div>
+      <div class="hud-coin-pop"></div>
+      <div class="hud-boost">BOOST</div>
       <div class="hud-speedo">
         <div class="rpm"><div class="rpm-bar"></div></div>
         <div class="speed-row"><span class="speed">0</span><span class="unit">KM/H</span></div>
@@ -91,6 +99,9 @@ export class Hud {
     this.fps = q(".hud-fps");
     this.drift = q(".hud-drift");
     this.target = q(".target");
+    this.coins = q(".coins");
+    this.coinPop = q(".hud-coin-pop");
+    this.boostEl = q(".hud-boost");
     this.map = this.root.querySelector(".minimap") as HTMLCanvasElement;
     this.mapCtx = this.map.getContext("2d")!;
     q(".btn-pause").addEventListener("click", actions.pause);
@@ -162,6 +173,19 @@ export class Hud {
     this.cpTimer = 2.5;
   }
 
+  /** "+25" pop-up; quick pick-ups add up while it is showing. */
+  coinPickup(value: number, gem: boolean): void {
+    this.popValue = this.popTimer > 0 ? this.popValue + value : value;
+    this.coinPop.textContent = `+${this.popValue} ¢`;
+    this.coinPop.className = "hud-coin-pop";
+    void this.coinPop.offsetWidth;
+    this.coinPop.className = `hud-coin-pop show${gem ? " gem" : ""}`;
+    this.popTimer = 1.1;
+    this.coins.parentElement!.classList.remove("bump");
+    void this.coins.offsetWidth;
+    this.coins.parentElement!.classList.add("bump");
+  }
+
   update(r: RaceSession, dt: number, fps: number): void {
     const v = r.player.vehicle;
     const kmh = Math.abs(v.speed) * 3.6;
@@ -181,6 +205,14 @@ export class Hud {
     this.pos.textContent = `${r.playerPosition}/${total}`;
     this.pos.parentElement!.style.display = total > 1 ? "" : "none";
     this.lap.textContent = `${Math.min(r.laps, r.player.lapsDone + 1)}/${r.laps}`;
+    this.coins.textContent = r.pickups.collectedValue.toLocaleString();
+    const boosting = v.boostTime > 0;
+    this.boostEl.classList.toggle("show", boosting);
+    this.speedo.classList.toggle("boosting", boosting);
+    if (this.popTimer > 0) {
+      this.popTimer -= dt;
+      if (this.popTimer <= 0) this.coinPop.classList.remove("show");
+    }
     this.target.parentElement!.style.display = this.targets ? "" : "none";
     if (this.targets) {
       const best = r.player.bestLap;

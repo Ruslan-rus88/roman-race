@@ -320,6 +320,36 @@ export class AudioManager {
     o.stop(t + duration + 0.05);
   }
 
+  /** Coin pick-up: a bright two-note chime, higher and longer for richer coins. */
+  coin(kind: number): void {
+    const base = [988, 1175, 1319, 1568][kind] ?? 988;
+    this.beep(base, 0.08, 0.16);
+    const notes = kind === 3 ? [1.26, 1.5, 2] : [1.335];
+    notes.forEach((m, i) => setTimeout(() => this.beep(base * m, 0.18 + i * 0.04, 0.15), 60 + i * 70));
+  }
+
+  /** Boost pad: a rising whoosh. */
+  boost(): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(180, t);
+    o.frequency.exponentialRampToValueAtTime(900, t + 0.45);
+    const f = ctx.createBiquadFilter();
+    f.type = "lowpass";
+    f.frequency.setValueAtTime(600, t);
+    f.frequency.exponentialRampToValueAtTime(3500, t + 0.45);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.22, t + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+    o.connect(f).connect(g).connect(this.sfx);
+    o.start(t);
+    o.stop(t + 0.75);
+  }
+
   click(): void {
     this.beep(880, 0.05, 0.12);
   }

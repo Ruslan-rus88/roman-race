@@ -6,6 +6,7 @@ import { PHYSICS_DT, type World } from "../core/World";
 import { Vehicle, emptyInput, type VehicleInput } from "../physics/Vehicle";
 import { CarVisual } from "../vehicles/CarVisual";
 import { CARS, classIndex, getCar, type CarDef } from "../vehicles/CarDefinitions";
+import { BOOST_TIME, Pickups, type CoinKind } from "./Pickups";
 import type { DifficultyDef } from "./Difficulty";
 import { AIDriver, AI_NAMES, type RaceCarState } from "../ai/AIDriver";
 import { aiSpeedOptions } from "../ai/RacingLine";
@@ -140,6 +141,12 @@ export class RaceSession {
   private eliminatedOrder: RaceCar[] = [];
   private eliminationLap = 0;
   onEliminated: (name: string, isPlayer: boolean) => void = () => undefined;
+  /** Player picked up coins (kinds, see COIN_KINDS) */
+  onCoins: (kinds: CoinKind[]) => void = () => undefined;
+  /** Player drove over a boost pad */
+  onBoost: () => void = () => undefined;
+  /** Boost pads and coins on the road */
+  readonly pickups: Pickups;
   readonly replay: ReplayRecorder;
   /** Physics steps since the start (for sampling) */
   private steps = 0;
@@ -158,6 +165,7 @@ export class RaceSession {
   ) {
     const spline = world.spline;
     const solo = config.mode === "timetrial" || config.mode === "drift";
+    this.pickups = new Pickups(world.scene, spline, config.track.key);
     const opponents = solo ? 0 : Math.min(config.opponents, world.quality.opponentsCap, world.track.grid.length - 1);
     // The player starts at the back of the grid in a race, on pole when alone.
     const playerSlot = solo ? 0 : opponents;
@@ -335,6 +343,7 @@ export class RaceSession {
     }
     this.world.stepPhysics();
     for (const car of active) this.track(car, dt);
+    if (this.phase === "racing") this.checkPickups(active);
     if (this.config.mode === "elimination") this.checkElimination();
     if (this.config.mode === "drift" && this.phase === "racing" && !this.player.finished) this.scoreDrift(dt);
     this.rubberBand();
@@ -412,6 +421,24 @@ export class RaceSession {
     }
   }
 
+  /** Boost pads for every car, coins for the player. */
+  private checkPickups(active: RaceCar[]): void {
+    for (const car of active) {
+      if (car.finished) continue;
+      const pad = this.pickups.padAt(car.state.trackIndex, car.state.lateral);
+      if (!pad) continue;
+      const v = car.vehicle;
+      const fresh = v.boostTime < BOOST_TIME - 0.3;
+      v.startBoost(BOOST_TIME);
+      if (car.isPlayer && fresh) this.onBoost();
+    }
+    const p = this.player;
+    if (p.finished || p.eliminated) return;
+    const radius = 1.15 + p.def.body.width / 2;
+    const got = this.pickups.collect(p.vehicle.node.position, p.state.trackIndex, radius, this.time);
+    if (got.length) this.onCoins(got);
+  }
+
   private track(car: RaceCar, dt: number): void {
     const spline = this.world.spline;
     const p = car.vehicle.node.position;
@@ -447,6 +474,7 @@ export class RaceSession {
       const best = car.bestLap === 0 || lapTime < car.bestLap;
       if (best) car.bestLap = lapTime;
       if (car.isPlayer) {
+        this.pickups.respawn();
         if (best && this.lapSplits.length) this.bestSplits = this.lapSplits.slice();
         this.lapSplits = [];
         this.cpNext = 0;
@@ -690,6 +718,7 @@ export class RaceSession {
     for (const wh of pv.wheels) if (wh.grounded && SURFACES[wh.surface].roughness > 0.03) offroad += 0.25;
     this.audio.updateRaceLayers(pv.absSpeed, pv.slideAmount, offroad);
     this.ghost?.update(this.time - this.ghostLapStart);
+    this.pickups.update(dt, this.time);
     this.guide?.update(this.player.state.trackIndex, pv.absSpeed, this.phase !== "finished" && !this.player.ai);
   }
 
@@ -717,6 +746,7 @@ export class RaceSession {
     }
     this.ghost?.dispose();
     this.guide?.dispose();
+    this.pickups.dispose();
     this.audio.stopRaceLayers();
   }
 }

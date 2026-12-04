@@ -65,6 +65,8 @@ const LIMITER_SLIP = 0.14;
 const WALL_ESCAPE_SLIP = 0.16;
 /** Sideways shove off a wall while steering away (m/s²) */
 const WALL_ESCAPE_PUSH = 5;
+/** Boost pad push (m/s²) */
+const BOOST_ACCEL = 8.5;
 /** How long (s) a wall contact is remembered; the help fades over the last part */
 const WALL_MEMORY = 1.5;
 /** How hard the limiter takes lock off when the car yaws faster than its grip allows */
@@ -117,6 +119,8 @@ export class Vehicle {
    * nudges the car off, so it never stays glued to a barrier.
    */
   wallEscape = 0;
+  /** Boost pad: seconds of extra push left */
+  boostTime = 0;
   private wallTimer = 0;
   /** Seconds spent steering off a wall without getting clear: the help grows with it */
   private escapeTime = 0;
@@ -286,6 +290,11 @@ export class Vehicle {
   inputForSteerAngle(angle: number): number {
     const k = this.def.maxSteer * this.steerSpeedFactor();
     return Math.max(-1, Math.min(1, (angle - this.steerAssistHelp()) / k));
+  }
+
+  /** Drove over a boost pad. */
+  startBoost(seconds: number): void {
+    this.boostTime = Math.max(this.boostTime, seconds);
   }
 
   teleport(position: Vector3, rotation: Quaternion): void {
@@ -565,6 +574,16 @@ export class Vehicle {
       w.rollSpeed = wheelSpeed;
     }
     this.absActive = absActive;
+
+    // ---- Boost pad: a strong forward push that fades out at the end
+    if (this.boostTime > 0) {
+      this.boostTime = Math.max(0, this.boostTime - dt);
+      if (vLongBody > 0 && this.wheels.some((w) => w.grounded)) {
+        const k = Math.min(1, this.boostTime / 0.5);
+        const f = Vector3.TransformNormal(Vector3.Forward(), this.world).normalize();
+        this.body.applyImpulse(f.scaleInPlace(def.mass * BOOST_ACCEL * k * dt), com);
+      }
+    }
 
     // ---- Aerodynamics: drag at the CoG, downforce split between axles
     const v = this.absSpeed;

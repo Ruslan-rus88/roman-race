@@ -22,6 +22,7 @@ import { beginBoot, bootStage, finishBoot } from "./BootGuard";
 import { showBanner } from "../ui/Banner";
 import { formatTime } from "../ui/dom";
 import { shapeAxis } from "../input/Filters";
+import { COIN_KINDS } from "../game/Pickups";
 
 type State = "boot" | "menu" | "loading" | "race" | "paused" | "results" | "replay";
 
@@ -516,6 +517,7 @@ export class Game {
     if (!this.world) return;
     this.exitReplayState();
     this.disposeShowcase();
+    this.bankCoins(); // a restart mid-race keeps the coins picked up so far
     this.session?.dispose();
     this.endRaceUi();
     const ghost = config.mode === "timetrial" ? this.save.loadGhost<GhostData>(config.track.key) : null;
@@ -551,6 +553,17 @@ export class Game {
       }
     };
     session.onCheckpoint = (i, total, split, delta) => this.hud?.checkpoint(i, total, split, delta);
+    session.onCoins = (kinds) => {
+      const value = kinds.reduce<number>((s, k) => s + COIN_KINDS[k].value, 0);
+      const best = Math.max(...kinds) as number;
+      this.hud?.coinPickup(value, best === 3);
+      this.audio.coin(best);
+      this.input.rumble(0.15, 40);
+    };
+    session.onBoost = () => {
+      this.audio.boost();
+      this.input.rumble(0.35, 180);
+    };
     session.onEliminated = (name, isPlayer) => {
       this.hud?.message(isPlayer ? "You are eliminated!" : `${name} is eliminated`, 2.6);
       if (session.activeCars.length === 2) this.audio.setMusicIntensity(1);
@@ -657,6 +670,13 @@ export class Game {
       xp = (100 + 300 * placeFactor) * diff.rewardMultiplier * lapFactor;
     }
 
+    // Coins picked up on the road are paid on top.
+    const coins = s.pickups.bank();
+    if (coins > 0) {
+      credits += coins;
+      lines.push(`Coins collected: ${s.pickups.collectedCount} (+${coins.toLocaleString()} ¢)`);
+    }
+
     if ((cfg.mode === "race" || cfg.mode === "elimination") && me.position === 1) p.wins++;
     const newRecord = this.save.recordRace(cfg.track.key, cfg.carId, s.player.bestLap, cfg.mode === "race" && me.finished ? me.time : 0);
     const { levelUp } = this.save.addRewards(credits, xp);
@@ -753,7 +773,17 @@ export class Game {
     if (this.lastResults) this.menus.showResults(this.lastResults.info, this.lastResults.actions);
   }
 
+  /** Coins of a race left before the finish are still paid out. */
+  private bankCoins(): void {
+    const v = this.session?.pickups.bank() ?? 0;
+    if (v > 0) {
+      this.save.addRewards(v, 0);
+      this.save.save();
+    }
+  }
+
   private quitToMenu(): void {
+    this.bankCoins();
     this.exitReplayState();
     this.session?.dispose();
     this.session = null;
