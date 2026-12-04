@@ -13,12 +13,15 @@ export const SAVE_VERSION = 2;
 export type QualityTier = "auto" | "low" | "medium" | "high" | "ultra";
 export type SteeringMode = "buttons" | "tilt" | "slider";
 export type CameraMode = "chase" | "far" | "heli" | "hood" | "bumper";
+/** Background music (menus and races): the song files (src/audio/songs), the synth music, or none */
+export type RaceMusic = "songs" | "synth" | "off";
 
 export interface Settings {
   quality: QualityTier;
   masterVolume: number;
   musicVolume: number;
   sfxVolume: number;
+  raceMusic: RaceMusic;
   steeringMode: SteeringMode;
   steeringSensitivity: number;
   units: "kmh" | "mph";
@@ -107,6 +110,7 @@ export function defaultSettings(isMobile: boolean): Settings {
     masterVolume: 0.8,
     musicVolume: 0.5,
     sfxVolume: 0.9,
+    raceMusic: "songs",
     steeringMode: isMobile ? "buttons" : "buttons",
     steeringSensitivity: 1,
     units: "kmh",
@@ -129,7 +133,7 @@ export function defaultSettings(isMobile: boolean): Settings {
 }
 
 /** Fun cars every player gets from the start (player-only). */
-const FREE_SPECIALS = ["titan", "squalo"];
+const FREE_SPECIALS = ["titan", "squalo", "pipistrello"];
 
 export function newSave(isMobile = false): SaveData {
   const now = new Date().toISOString();

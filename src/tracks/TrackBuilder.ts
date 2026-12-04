@@ -284,8 +284,10 @@ export function buildTrack(scene: Scene, def: TrackDef, spline: TrackSpline, q: 
     14,
   );
   let trapIndex = 0;
+  // Room between the curb and the barrier: a narrow verge has none for sand.
+  const trapWidth = runoff - curbWidth - 1.2;
   for (const run of runs(n, (k) => trapFlags[k])) {
-    if (run.length < 10) continue;
+    if (run.length < 10 || trapWidth < 0.6) continue;
     const mid = S[run[Math.floor(run.length / 2)]];
     const outside = mid.curvature < 0 ? 1 : -1; // left turn -> outside is right
     const trap = buildStrip(
@@ -298,7 +300,7 @@ export function buildTrack(scene: Scene, def: TrackDef, spline: TrackSpline, q: 
         const idx = run.indexOf(k);
         const t = Math.min(1, Math.min(idx, run.length - 1 - idx) / 6);
         const inner = w + curbWidth + 0.4;
-        const outer = inner + (runoff - curbWidth - 1.2) * t;
+        const outer = inner + trapWidth * t;
         const pts: ProfilePoint[] = [
           { lat: inner, h: -0.02, u: 0 },
           { lat: (inner + outer) / 2, h: -0.035, u: 0.5 },

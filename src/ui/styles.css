@@ -405,6 +405,9 @@ input[type="range"] { accent-color: var(--gold); }
 /* ---------- Camera view button */
 .icon-btn.view-btn { width: auto; border-radius: 23px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; font-weight: 800; letter-spacing: 0.08em; font-size: 14px; }
 .view-btn .cam-ico { font-size: 17px; }
+.btn-lights { display: inline-flex; align-items: center; justify-content: center; color: rgba(255, 255, 255, 0.45); }
+.btn-lights.on { color: #9fd3ff; border-color: rgba(159, 211, 255, 0.7); box-shadow: 0 0 12px rgba(120, 190, 255, 0.45); }
+.btn-lights:active { transform: scale(0.94); }
 .view-btn:active { transform: scale(0.94); background: rgba(227, 176, 75, 0.3); }
 @media (pointer: coarse) {
   .icon-btn { width: 54px; height: 54px; }

@@ -1,6 +1,7 @@
 import { Vector3 } from "@babylonjs/core";
 import type { Vehicle, VehicleInput } from "../physics/Vehicle";
 import { emptyInput } from "../physics/Vehicle";
+import { CORNER_GRIP } from "../physics/Tire";
 import type { RacingLine } from "./RacingLine";
 import type { DifficultyDef } from "../game/Difficulty";
 import type { TrackSpline } from "../tracks/TrackSpline";
@@ -148,7 +149,7 @@ export class AIDriver {
     // kinematic angle for the grip limit plus the peak slip angle the front
     // just scrubs (understeer) and the car stops turning.
     // Extra lock is allowed only for counter-steering (toward the slide).
-    const maxAngle = (L * v.def.tires.mu * 9.81) / Math.max(1, speed * speed) + 0.09;
+    const maxAngle = (L * v.def.tires.mu * CORNER_GRIP * 9.81) / Math.max(1, speed * speed) + 0.09;
     const slideRoom = Math.abs(v.bodySlip);
     steerAngle = Math.max(-maxAngle - (v.bodySlip < 0 ? slideRoom : 0), Math.min(maxAngle + (v.bodySlip > 0 ? slideRoom : 0), steerAngle));
 
@@ -179,7 +180,7 @@ export class AIDriver {
     } else {
       this.input.throttle = 0;
       // Friction circle: hard cornering leaves less grip for braking (trail braking).
-      const latUse = (speed * speed) / Math.max(1, this.line.radius[idx]) / (v.def.tires.mu * 9.81);
+      const latUse = (speed * speed) / Math.max(1, this.line.radius[idx]) / (v.def.tires.mu * CORNER_GRIP * 9.81);
       this.input.brake = Math.min(1, -err * 0.25) * Math.max(0.3, Math.min(1, 1.25 - latUse)) * (1 - recover);
     }
     // Feed the throttle in progressively when the car slides (avoids power oversteer).

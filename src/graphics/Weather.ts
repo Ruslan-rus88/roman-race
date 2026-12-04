@@ -1,3 +1,4 @@
+import type { Material } from "@babylonjs/core";
 import { Color4, DynamicTexture, VertexBuffer, Mesh, MeshBuilder, ParticleSystem, Scene, StandardMaterial, Texture, Vector3, Color3 } from "@babylonjs/core";
 import { fbm } from "../core/Noise";
 import type { Weather } from "../tracks/TrackDefinitions";
@@ -94,6 +95,8 @@ export class WeatherFx {
     quality: QualityPreset,
     particleTexture: Texture,
     skyTint: Color3,
+    /** Cloud brightness (dark at night) */
+    cloudLight = 1,
   ) {
     const look = (this.look = WEATHER[weather]);
     // ---- Cloud dome (drawn right after the sky, never fogged)
@@ -101,7 +104,7 @@ export class WeatherFx {
     const mat = new StandardMaterial("cloudMat", scene);
     mat.diffuseTexture = this.cloudTex;
     mat.opacityTexture = this.cloudTex;
-    mat.emissiveColor = new Color3(0.92, 0.92, 0.95).multiply(skyTint.scale(0.35).add(new Color3(0.65, 0.65, 0.65)));
+    mat.emissiveColor = new Color3(0.92, 0.92, 0.95).multiply(skyTint.scale(0.35).add(new Color3(0.65, 0.65, 0.65))).scale(cloudLight);
     mat.disableLighting = true;
     mat.backFaceCulling = false;
     mat.fogEnabled = false;
@@ -168,6 +171,11 @@ export class WeatherFx {
       ps.start();
       this.particles = ps;
     }
+  }
+
+  /** Materials changed every frame (drifting clouds): these must not be frozen. */
+  get animatedMaterials(): Material[] {
+    return this.dome.material ? [this.dome.material] : [];
   }
 
   /** Keeps the rain/snow around the viewer and drifts the clouds. */

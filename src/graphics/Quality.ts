@@ -23,28 +23,30 @@ export interface QualityPreset {
   skidmarkCapacity: number;
   viewDistance: number;
   opponentsCap: number;
+  /** Metres beyond which cars drop their tiny parts (twice that: small parts too) */
+  carDetailDistance: number;
 }
 
 export const PRESETS: Record<Tier, QualityPreset> = {
   low: {
     tier: "low", maxPixelRatio: 1, minRenderScale: 0.5, shadows: "off", shadowMapSize: 512, terrainResolution: 110,
     vegetationScale: 0.3, textureSize: 256, bloom: false, fxaa: true, ssao: false, motionBlur: false, seaReflections: false,
-    particles: 0.4, skidmarkCapacity: 600, viewDistance: 900, opponentsCap: 4,
+    particles: 0.4, skidmarkCapacity: 600, viewDistance: 900, opponentsCap: 4, carDetailDistance: 20,
   },
   medium: {
     tier: "medium", maxPixelRatio: 1.5, minRenderScale: 0.6, shadows: "basic", shadowMapSize: 1024, terrainResolution: 160,
     vegetationScale: 0.6, textureSize: 512, bloom: true, fxaa: true, ssao: false, motionBlur: false, seaReflections: false,
-    particles: 0.7, skidmarkCapacity: 1200, viewDistance: 1300, opponentsCap: 6,
+    particles: 0.7, skidmarkCapacity: 1200, viewDistance: 1300, opponentsCap: 6, carDetailDistance: 30,
   },
   high: {
     tier: "high", maxPixelRatio: 2, minRenderScale: 0.7, shadows: "cascaded", shadowMapSize: 2048, terrainResolution: 220,
     vegetationScale: 1, textureSize: 1024, bloom: true, fxaa: true, ssao: false, motionBlur: false, seaReflections: true,
-    particles: 1, skidmarkCapacity: 2400, viewDistance: 1800, opponentsCap: 7,
+    particles: 1, skidmarkCapacity: 2400, viewDistance: 1800, opponentsCap: 7, carDetailDistance: 45,
   },
   ultra: {
     tier: "ultra", maxPixelRatio: 2, minRenderScale: 0.8, shadows: "cascaded", shadowMapSize: 4096, terrainResolution: 280,
     vegetationScale: 1.4, textureSize: 1024, bloom: true, fxaa: true, ssao: true, motionBlur: true, seaReflections: true,
-    particles: 1.2, skidmarkCapacity: 4000, viewDistance: 2200, opponentsCap: 7,
+    particles: 1.2, skidmarkCapacity: 4000, viewDistance: 2200, opponentsCap: 7, carDetailDistance: 70,
   },
 };
 
@@ -83,9 +85,10 @@ export function detectTier(engine: AbstractEngine): Tier {
  * Dynamic resolution: picks the render scale that holds 60 fps.
  *
  * Changing the scale reallocates every post-processing buffer, a freeze of
- * 0.1-0.7 s on integrated GPUs. So the scale is chosen once per race while
- * the countdown runs (nothing moves yet), from the median frame time; during
- * the race it only steps down when the frame rate stays low, and never up.
+ * up to a second on integrated GPUs. So the scale only changes while the
+ * countdown runs (nothing moves yet) or the game is paused. During the race a
+ * frame rate that stays low only queues a lower scale for the next of those
+ * moments.
  */
 export class DynamicResolution {
   scale = 1;
@@ -93,6 +96,8 @@ export class DynamicResolution {
   private settle = 0;
   private calibrating = 0;
   private strikes = 0;
+  /** Lower scale wanted during the race, applied at the next safe moment */
+  private deferred: number | null = null;
   enabled = true;
 
   constructor(
@@ -105,15 +110,28 @@ export class DynamicResolution {
   setPreset(p: QualityPreset): void {
     this.preset = p;
     this.scale = 1;
+    this.deferred = null;
     this.apply();
   }
 
   /** Start of a race: measure for a couple of seconds, then set the scale once. */
   calibrate(): void {
+    this.applyDeferred();
     this.samples = [];
     this.settle = 20;
     this.calibrating = 140;
     this.strikes = 0;
+  }
+
+  /** A moment when a freeze goes unnoticed (pause menu): apply a queued change. */
+  applyDeferred(): void {
+    if (this.deferred === null) return;
+    const next = this.deferred;
+    this.deferred = null;
+    if (Math.abs(next - this.scale) > 0.01) {
+      this.scale = next;
+      this.apply();
+    }
   }
 
   private apply(): void {
@@ -151,11 +169,11 @@ export class DynamicResolution {
     if (this.samples.length < 90) return;
     const median = this.median();
     this.samples = [];
-    if (median > 21 && this.scale > this.preset.minRenderScale + 1e-6) {
+    const current = this.deferred ?? this.scale;
+    if (median > 21 && current > this.preset.minRenderScale + 1e-6) {
       if (++this.strikes < 2) return;
       this.strikes = 0;
-      this.scale = Math.max(this.preset.minRenderScale, Math.round((this.scale - 0.1) * 10) / 10);
-      this.apply();
+      this.deferred = Math.max(this.preset.minRenderScale, Math.round((current - 0.1) * 10) / 10);
     } else this.strikes = 0;
   }
 

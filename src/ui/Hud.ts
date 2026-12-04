@@ -2,6 +2,21 @@ import type { RaceSession } from "../game/RaceSession";
 import type { TrackSpline } from "../tracks/TrackSpline";
 import { formatTime, el } from "./dom";
 
+// The HUD updates every frame: write to the DOM only when a value changes
+// (each write invalidates style and layout, even with the same value).
+const setText = (e: HTMLElement, v: string) => {
+  if (e.textContent !== v) e.textContent = v;
+};
+const setStyle = (e: HTMLElement, k: "display" | "width", v: string) => {
+  if (e.style[k] !== v) e.style[k] = v;
+};
+const setVar = (e: HTMLElement, k: string, v: string) => {
+  if (e.style.getPropertyValue(k) !== v) e.style.setProperty(k, v);
+};
+const setClass = (e: HTMLElement, v: string) => {
+  if (e.className !== v) e.className = v;
+};
+
 /** In-race heads-up display: speed, gear, rpm, position, laps, timing, minimap. */
 export class Hud {
   readonly root: HTMLElement;
@@ -22,7 +37,7 @@ export class Hud {
   private readonly fps: HTMLElement;
   private readonly map: HTMLCanvasElement;
   private readonly mapCtx: CanvasRenderingContext2D;
-  private mapPath: Path2D | null = null;
+  private mapBg: HTMLCanvasElement | null = null;
   private mapXf = { s: 1, ox: 0, oz: 0 };
   private toastTimer = 0;
   private readonly cp: HTMLElement;
@@ -43,7 +58,7 @@ export class Hud {
 
   constructor(
     parent: HTMLElement,
-    actions: { pause: () => void; camera: () => void; reset: () => void },
+    actions: { pause: () => void; camera: () => void; reset: () => void; lights: () => void },
   ) {
     this.root = el("div", "hud");
     this.root.innerHTML = `
@@ -59,6 +74,7 @@ export class Hud {
           <div class="target-row"><span class="label">TARGET</span> <span class="target"></span></div>
         </div>
         <div class="hud-buttons">
+          <button class="icon-btn btn-lights on" title="Headlights on / off (L)" aria-label="Headlights on or off" aria-pressed="true"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M10 5c-4 0-6.5 3-6.5 7s2.5 7 6.5 7c1.4 0 2-.9 2-2V7c0-1.1-.6-2-2-2z" fill="currentColor"/><path d="M14.5 7.5h7M14.5 10.5h7M14.5 13.5h7M14.5 16.5h7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
           <button class="icon-btn btn-reset" title="Reset to track (R)" aria-label="Reset to track">⟲</button>
           <button class="icon-btn btn-camera view-btn" title="Change camera view (C or V)" aria-label="Change camera view"><span class="cam-ico">🎥</span><span class="cam-txt">VIEW</span></button>
           <button class="icon-btn btn-pause" title="Pause (Esc)" aria-label="Pause">❚❚</button>
@@ -107,6 +123,14 @@ export class Hud {
     q(".btn-pause").addEventListener("click", actions.pause);
     q(".btn-camera").addEventListener("click", actions.camera);
     q(".btn-reset").addEventListener("click", actions.reset);
+    q(".btn-lights").addEventListener("click", actions.lights);
+  }
+
+  /** Shows the headlight button lit or not. */
+  setLights(on: boolean): void {
+    const b = this.root.querySelector(".btn-lights") as HTMLElement;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", String(on));
   }
 
   setTrack(spline: TrackSpline): void {
@@ -130,7 +154,35 @@ export class Hud {
       else p.lineTo(x, y);
     });
     p.closePath();
-    this.mapPath = p;
+    // The track outline never changes: draw it once, then copy it each frame.
+    const bg = document.createElement("canvas");
+    bg.width = this.map.width;
+    bg.height = this.map.height;
+    const c = bg.getContext("2d")!;
+    c.lineJoin = "round";
+    c.strokeStyle = "rgba(0,0,0,0.55)";
+    c.lineWidth = 9;
+    c.stroke(p);
+    c.strokeStyle = "rgba(240,230,210,0.9)";
+    c.lineWidth = 4;
+    c.stroke(p);
+    // Start/finish line: a small chequered bar across the track (lap start = sample 0).
+    const s0 = spline.samples[0];
+    const [fx, fy] = this.toMap(s0.pos.x, s0.pos.z);
+    c.save();
+    c.translate(fx, fy);
+    c.rotate(Math.atan2(-s0.tangent.z, s0.tangent.x));
+    const sq = 4.5;
+    c.fillStyle = "rgba(0,0,0,0.85)";
+    c.fillRect(-sq - 1.5, -4 * sq - 1.5, 2 * sq + 3, 8 * sq + 3);
+    for (let i = 0; i < 2; i++) {
+      for (let j = 0; j < 8; j++) {
+        c.fillStyle = (i + j) % 2 === 0 ? "#fff" : "#111";
+        c.fillRect(-sq + i * sq, -4 * sq + j * sq, sq, sq);
+      }
+    }
+    c.restore();
+    this.mapBg = bg;
   }
 
   private toMap(x: number, z: number): [number, number] {
@@ -190,22 +242,22 @@ export class Hud {
     const v = r.player.vehicle;
     const kmh = Math.abs(v.speed) * 3.6;
     const shown = this.units === "kmh" ? kmh : kmh * 0.621371;
-    this.speed.textContent = String(Math.round(shown));
-    this.unit.textContent = this.units === "kmh" ? "KM/H" : "MPH";
+    setText(this.speed, String(Math.round(shown)));
+    setText(this.unit, this.units === "kmh" ? "KM/H" : "MPH");
     const g = v.gear;
-    this.gear.textContent = g < 0 ? "R" : Math.abs(v.speed) < 0.3 && v.appliedThrottle < 0.05 ? "N" : String(g);
+    setText(this.gear, g < 0 ? "R" : Math.abs(v.speed) < 0.3 && v.appliedThrottle < 0.05 ? "N" : String(g));
     const e = v.def.engine;
     const frac = Math.min(1, Math.max(0, (v.rpm - e.idleRpm * 0.5) / (e.redlineRpm - e.idleRpm * 0.5)));
-    this.rpmBar.style.width = `${frac * 100}%`;
-    this.speedo.style.setProperty("--rpm", frac.toFixed(3));
+    setStyle(this.rpmBar, "width", `${(frac * 100).toFixed(1)}%`);
+    setVar(this.speedo, "--rpm", frac.toFixed(2));
     this.rpmBar.classList.toggle("red", v.rpm > e.redlineRpm * 0.9);
-    this.assists.textContent = `${v.absActive ? " ABS" : ""}${v.tcsActive ? " TCS" : ""}${r.brakeAssistActive ? " BRK" : ""}`;
+    setText(this.assists, `${v.absActive ? " ABS" : ""}${v.tcsActive ? " TCS" : ""}${r.brakeAssistActive ? " BRK" : ""}`);
 
     const total = r.mode === "elimination" ? r.activeCars.length + (r.player.eliminated ? 1 : 0) : r.cars.length;
-    this.pos.textContent = `${r.playerPosition}/${total}`;
-    this.pos.parentElement!.style.display = total > 1 ? "" : "none";
-    this.lap.textContent = `${Math.min(r.laps, r.player.lapsDone + 1)}/${r.laps}`;
-    this.coins.textContent = r.pickups.collectedValue.toLocaleString();
+    setText(this.pos, `${r.playerPosition}/${total}`);
+    setStyle(this.pos.parentElement!, "display", total > 1 ? "" : "none");
+    setText(this.lap, `${Math.min(r.laps, r.player.lapsDone + 1)}/${r.laps}`);
+    setText(this.coins, r.pickups.collectedValue.toLocaleString());
     const boosting = v.boostTime > 0;
     this.boostEl.classList.toggle("show", boosting);
     this.speedo.classList.toggle("boosting", boosting);
@@ -213,36 +265,36 @@ export class Hud {
       this.popTimer -= dt;
       if (this.popTimer <= 0) this.coinPop.classList.remove("show");
     }
-    this.target.parentElement!.style.display = this.targets ? "" : "none";
+    setStyle(this.target.parentElement!, "display", this.targets ? "" : "none");
     if (this.targets) {
       const best = r.player.bestLap;
       const next = this.targets.find((t) => !best || best > t) ?? this.targets[0];
       const medal = ["GOLD", "SILVER", "BRONZE"][this.targets.indexOf(next)];
       const got = best && best <= this.targets[0];
-      this.target.textContent = got ? "GOLD ✓" : `${medal} ${formatTime(next)}`;
+      setText(this.target, got ? "GOLD ✓" : `${medal} ${formatTime(next)}`);
     }
-    this.drift.style.display = r.mode === "drift" ? "" : "none";
+    setStyle(this.drift, "display", r.mode === "drift" ? "" : "none");
     if (r.mode === "drift") {
       const d = r.drift;
-      (this.drift.querySelector(".drift-score") as HTMLElement).textContent = (d.score + Math.round(d.chain)).toLocaleString();
+      setText(this.drift.querySelector(".drift-score") as HTMLElement, (d.score + Math.round(d.chain)).toLocaleString());
       const chain = this.drift.querySelector(".drift-chain") as HTMLElement;
-      if (d.active) chain.textContent = `+${Math.round(d.chain).toLocaleString()}  ×${d.combo.toFixed(1)}`;
-      else if (r.time - d.lastFail < 1.5) chain.textContent = "LOST!";
-      else if (r.time - d.lastBankTime < 1.5) chain.textContent = `BANKED +${d.lastBank.toLocaleString()}`;
-      else chain.textContent = "";
-      chain.className = `drift-chain${r.time - d.lastFail < 1.5 ? " lost" : ""}`;
-      (this.drift.querySelector(".drift-angle") as HTMLElement).textContent = d.active ? `${Math.round(d.angle)}°` : "";
+      if (d.active) setText(chain, `+${Math.round(d.chain).toLocaleString()}  ×${d.combo.toFixed(1)}`);
+      else if (r.time - d.lastFail < 1.5) setText(chain, "LOST!");
+      else if (r.time - d.lastBankTime < 1.5) setText(chain, `BANKED +${d.lastBank.toLocaleString()}`);
+      else setText(chain, "");
+      setClass(chain, `drift-chain${r.time - d.lastFail < 1.5 ? " lost" : ""}`);
+      setText(this.drift.querySelector(".drift-angle") as HTMLElement, d.active ? `${Math.round(d.angle)}°` : "");
     }
-    this.time.textContent = formatTime(r.currentLapTime);
-    this.best.textContent = r.player.bestLap ? formatTime(r.player.bestLap) : "--:--.---";
+    setText(this.time, formatTime(r.currentLapTime));
+    setText(this.best, r.player.bestLap ? formatTime(r.player.bestLap) : "--:--.---");
     const last = r.player.lapTimes[r.player.lapTimes.length - 1];
-    this.last.textContent = last ? formatTime(last) : "--:--.---";
+    setText(this.last, last ? formatTime(last) : "--:--.---");
     this.wrong.classList.toggle("show", r.wrongWay);
     const gd = r.ghostDelta;
-    this.ghostDelta.parentElement!.style.display = gd === null ? "none" : "";
+    setStyle(this.ghostDelta.parentElement!, "display", gd === null ? "none" : "");
     if (gd !== null) {
-      this.ghostDelta.textContent = `${gd < 0 ? "▲ −" : "▼ +"}${Math.abs(gd).toFixed(2)}`;
-      this.ghostDelta.className = `ghost-delta ${gd < 0 ? "ahead" : "behind"}${this.colorblind ? " cb" : ""}`;
+      setText(this.ghostDelta, `${gd < 0 ? "▲ −" : "▼ +"}${Math.abs(gd).toFixed(2)}`);
+      setClass(this.ghostDelta, `ghost-delta ${gd < 0 ? "ahead" : "behind"}${this.colorblind ? " cb" : ""}`);
     }
 
     if (this.centerTimer > 0) {
@@ -257,21 +309,13 @@ export class Hud {
       this.cpTimer -= dt;
       if (this.cpTimer <= 0) this.cp.classList.remove("show");
     }
-    this.fps.style.display = this.showFps ? "" : "none";
-    if (this.showFps) this.fps.textContent = `${Math.round(fps)} FPS`;
+    setStyle(this.fps, "display", this.showFps ? "" : "none");
+    if (this.showFps) setText(this.fps, `${Math.round(fps)} FPS`);
 
     // Minimap
     const c = this.mapCtx;
     c.clearRect(0, 0, this.map.width, this.map.height);
-    if (this.mapPath) {
-      c.lineJoin = "round";
-      c.strokeStyle = "rgba(0,0,0,0.55)";
-      c.lineWidth = 9;
-      c.stroke(this.mapPath);
-      c.strokeStyle = "rgba(240,230,210,0.9)";
-      c.lineWidth = 4;
-      c.stroke(this.mapPath);
-    }
+    if (this.mapBg) c.drawImage(this.mapBg, 0, 0);
     for (const car of r.runningCars) {
       const [x, y] = this.toMap(car.vehicle.position.x, car.vehicle.position.z);
       c.beginPath();

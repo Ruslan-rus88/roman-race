@@ -83,7 +83,7 @@ export interface CarDef {
   price: number;
   unlockLevel: number;
   /** Special bodies with their own extra parts */
-  special?: "monster" | "shark";
+  special?: "monster" | "shark" | "bat";
   /** Only the player can drive it: never on the AI grid, outside the class balance */
   playerOnly?: boolean;
   /** Monster truck: cars it hits are thrown away (extra impulse, m/s per m/s of closing speed) */
@@ -557,6 +557,55 @@ export const CARS: CarDef[] = [
     price: 0,
     unlockLevel: 1,
     special: "shark",
+    playerOnly: true,
+  },
+  {
+    id: "pipistrello",
+    name: "Pipistrello",
+    tagline: "Matte-black night hunter with bat-wing fins and a turbine heart: the fastest, strongest, sharpest car in Rome.",
+    carClass: "S",
+    drive: "AWD",
+    mass: 1250,
+    frontWeight: 0.46,
+    cogHeight: 0.38,
+    wheelbase: 2.9,
+    track: 1.74,
+    wheelRadius: 0.36,
+    wheelWidth: 0.33,
+    maxSteer: 0.6,
+    suspension: { restLength: 0.26, springFront: 90000, springRear: 96000, damperBump: 5000, damperRebound: 6600, antiRollFront: 26000, antiRollRear: 19000 },
+    tires: { mu: 1.5, rearLateral: 1.0 },
+    aero: { cdA: 0.5, clA: 2.0, frontBalance: 0.45 },
+    brakes: { torque: 3400, frontBias: 0.6, handbrakeTorque: 3400 },
+    engine: {
+      idleRpm: 600,
+      redlineRpm: 16500,
+      torqueCurve: [[600, 1300], [9000, 1300], [12500, 1000], [16800, 740]],
+      engineBrakeNm: 130,
+      electric: true,
+    },
+    gearbox: { ratios: [2.5, 1.7, 1.28, 1.02], reverse: 2.5, finalDrive: 4.05, shiftTime: 0.04, efficiency: 0.94 },
+    body: {
+      length: 5.0,
+      width: 2.0,
+      rideHeight: 0.1,
+      top: [[0, 0.62], [0.04, 0.8], [0.15, 0.86], [0.3, 0.88], [0.45, 0.84], [0.6, 0.7], [0.75, 0.6], [0.9, 0.52], [0.97, 0.44], [1, 0.36]],
+      plan: [[0, 0.8], [0.05, 0.95], [0.2, 1], [0.45, 0.94], [0.7, 0.92], [0.88, 0.82], [0.96, 0.62], [1, 0.4]],
+      flare: 0.08,
+      fenderRise: 0.09,
+      tumblehome: 0.18,
+      cabin: { start: 0.36, end: 0.6, roofStart: 0.44, roofEnd: 0.52, roofHeight: 1.08, width: 0.62 },
+      wing: "none",
+      hoodVents: true,
+      exhausts: 0,
+      livery: "slash",
+    },
+    colors: { paint: "#141518", accent: "#2b2e34", rim: "#151517", caliper: "#ff8f00" },
+    stats: { topSpeedKmh: 540, zeroTo100: 1.9 },
+    cylinders: 0,
+    price: 0,
+    unlockLevel: 1,
+    special: "bat",
     playerOnly: true,
   },
 ];

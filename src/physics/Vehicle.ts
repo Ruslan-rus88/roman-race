@@ -14,7 +14,7 @@ import {
 import type { CarDef } from "../vehicles/CarDefinitions";
 import type { Assists } from "../game/Difficulty";
 import { Drivetrain } from "./Drivetrain";
-import { computeTireForces, loadSensitiveMu, type TireForceOutput } from "./Tire";
+import { CORNER_GRIP, computeTireForces, loadSensitiveMu, type TireForceOutput } from "./Tire";
 import { dragForce, downforce, GRAVITY } from "./Aero";
 import { SURFACES, surfaceGrip, type SurfaceId } from "./Surfaces";
 
@@ -69,6 +69,8 @@ const WALL_ESCAPE_PUSH = 5;
 const BOOST_ACCEL = 8.5;
 /** How long (s) a wall contact is remembered; the help fades over the last part */
 const WALL_MEMORY = 1.5;
+/** Height (× CoG height) of the tires side force: the roll arm of a road tire (1 − 0.35) shrunk by CORNER_GRIP */
+const LATERAL_FORCE_HEIGHT = 1 - 0.65 / CORNER_GRIP;
 /** How hard the limiter takes lock off when the car yaws faster than its grip allows */
 const LIMITER_YAW_GAIN = 3;
 
@@ -276,7 +278,7 @@ export class Vehicle {
 
   /** Highest yaw rate the tires can hold at this speed (a = mu·g → yaw = mu·g / v), rad/s. */
   private gripYawRate(): number {
-    const mu = this.def.tires.mu * this.gripScale * surfaceGrip(this.roadSurface, this.wetness);
+    const mu = this.def.tires.mu * CORNER_GRIP * this.gripScale * surfaceGrip(this.roadSurface, this.wetness);
     return (mu * 9.81) / Math.max(5, this.absSpeed);
   }
 
@@ -528,7 +530,7 @@ export class Vehicle {
       // lateral force the tire is producing; otherwise the car can't steer and
       // the (unloaded) rear lets go when braking in a curve.
       if (this.assists.abs && Math.abs(vLong) > 2) {
-        const latUse = Math.min(0.85, Math.abs(w.tire.fy) / Math.max(1, grip));
+        const latUse = Math.min(0.85, Math.abs(w.tire.fy) / Math.max(1, grip * CORNER_GRIP));
         const cap = grip * 0.95 * Math.sqrt(1 - latUse * latUse);
         if (brakeForce > cap) {
           brakeForce = cap;
@@ -552,7 +554,7 @@ export class Vehicle {
           mu,
           fxDemand,
           handbrake,
-          lateralScale: w.front ? 1 : def.tires.rearLateral,
+          lateralScale: (w.front ? 1 : def.tires.rearLateral) * CORNER_GRIP,
           cornerMass,
           dt,
         },
@@ -562,10 +564,14 @@ export class Vehicle {
       // Apply: suspension along the chassis up axis, tire forces in the ground plane.
       const force = tmpV[11].copyFrom(up).scaleInPlace(fz);
       force.addInPlace(wFwd.scaleInPlace(w.tire.fx));
-      force.addInPlace(wRight.scaleInPlace(w.tire.fy));
-      // Apply at the contact point, lifted toward the CoG a little to tame body roll (anti-roll geometry).
+      // At the contact point, lifted toward the CoG a little to tame body roll (anti-roll geometry).
       const at = w.contactPoint.add(up.scale(def.cogHeight * 0.35));
       this.body.applyImpulse(force.scaleInPlace(dt), at);
+      // The side force goes higher still, by as much as the extra cornering
+      // grip: the roll moment stays that of a road tire, so the cars do not
+      // tip over in the sharper corners.
+      const latAt = w.contactPoint.add(up.scale(def.cogHeight * LATERAL_FORCE_HEIGHT));
+      this.body.applyImpulse(wRight.scaleInPlace(w.tire.fy * dt), latAt);
 
       // Visual wheel spin
       let wheelSpeed = vLong;

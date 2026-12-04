@@ -1,5 +1,6 @@
 import type { TrackSpline, V3 } from "../tracks/TrackSpline";
 import { GRAVITY } from "../physics/Aero";
+import { CORNER_GRIP } from "../physics/Tire";
 
 export interface RacingLineOptions {
   /** Distance kept from the road edge (m) */
@@ -165,5 +166,6 @@ export class RacingLine {
  * AI plans with 88 % of it; braking uses a similar margin.
  */
 export function aiSpeedOptions(mu: number): RacingLineOptions {
-  return { margin: 1.6, mu: mu * 0.88, maxSpeed: 95, brakeDecel: 8.2 * mu };
+  // Corners use the tires cornering grip; braking the plain mu.
+  return { margin: 1.6, mu: mu * CORNER_GRIP * 0.88, maxSpeed: 95, brakeDecel: 8.2 * mu };
 }

@@ -1,6 +1,6 @@
 import type { TrackControlPoint } from "./TrackSpline";
 
-export type TimeOfDay = "morning" | "noon" | "sunset";
+export type TimeOfDay = "morning" | "noon" | "sunset" | "night";
 export type Weather = "clear" | "cloudy" | "rain" | "fog" | "snow";
 
 /** Relative density of each plant species and of rocks (1 = the coastal default). */
@@ -261,8 +261,14 @@ const POLO_SUD: TrackControlPoint[] = [
 
 const reverse = (pts: TrackControlPoint[]) => [pts[0], ...pts.slice(1).reverse()];
 
+/** Every road is this much wider than its layout says (more room to overtake) */
+const ROAD_WIDTH_SCALE = 1.44;
+/** Every grass run-off is scaled by this (walls closer to the road) */
+const RUNOFF_SCALE = 0.25;
+
 function track(id: string, key: string, name: string, layout: string, description: string, environment: EnvironmentDef, points: TrackControlPoint[], defaultTime: TimeOfDay, width = 12, runoff = 7): TrackDef {
-  return { id, key, name, layout, description, environment, width, runoff, points, defaultTime };
+  const scaled = points.map((p) => (p.width === undefined ? p : { ...p, width: p.width * ROAD_WIDTH_SCALE }));
+  return { id, key, name, layout, description, environment, width: width * ROAD_WIDTH_SCALE, runoff: runoff * RUNOFF_SCALE, points: scaled, defaultTime };
 }
 
 export const TRACKS: TrackDef[] = [

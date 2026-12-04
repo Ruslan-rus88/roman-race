@@ -200,6 +200,10 @@ export class RaceSession {
       pose.position.copyFrom(node.position);
       pose.rotationQuaternion = node.rotationQuaternion.clone();
       const visual = new CarVisual(world.scene, def, pose, paint, id);
+      visual.setDetailDistance(world.quality.carDetailDistance);
+      // Night: a light pool on the road ahead, except for the player when the
+      // scene has a real headlight for them.
+      if (world.env.darkness >= 0.5 && !(isPlayer && world.env.headlight)) visual.setBeam(isPlayer ? 0.55 : 0.32);
       world.env.addShadowCaster(visual.body, false);
       const particles = new CarParticles(world.scene, world.particleTexture, world.quality, isPlayer ? [2, 3] : [3]);
       const engine = audio.createEngine(def.cylinders, !isPlayer);
@@ -642,6 +646,13 @@ export class RaceSession {
     return sorted.indexOf(this.player) + 1;
   }
 
+  /** Switches the player's headlights; returns whether they are now on. */
+  toggleHeadlights(): boolean {
+    const v = this.player.visual;
+    v.setHeadlights(!v.headlightsOn);
+    return v.headlightsOn;
+  }
+
   get currentLapTime(): number {
     return this.phase === "countdown" ? 0 : this.time - this.player.lapStart;
   }
@@ -669,6 +680,7 @@ export class RaceSession {
       Vector3.LerpToRef(car.prevPos, n.position, alpha, car.pose.position);
       Quaternion.SlerpToRef(car.prevRot, n.rotationQuaternion!, alpha, car.pose.rotationQuaternion!);
     }
+    w.aimHeadlight(this.player.visual);
     for (const car of this.runningCars) {
       car.visual.sync(car.vehicle, dt);
       const v = car.vehicle;
