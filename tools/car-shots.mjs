@@ -1,0 +1,73 @@
+// Photographs every car from several angles on the menu scene (for checking
+// the car models). Usage: node tools/car-shots.mjs [carId] [--trees]
+// Screenshots go to .playwright/car-<id>-<view>.png
+import { createServer } from "vite";
+import { chromium } from "playwright-core";
+import path from "node:path";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+
+let root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+if (process.platform === "win32") root = root[0].toUpperCase() + root.slice(1);
+const out = path.join(root, ".playwright");
+const only = process.argv.find((a, i) => i >= 2 && !a.startsWith("--"));
+const trees = process.argv.includes("--trees");
+const exe = ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find((p) => fs.existsSync(p));
+
+const server = await createServer({ root, server: { port: 5193 }, logLevel: "error" });
+await server.listen();
+const browser = await chromium.launch({ executablePath: exe, headless: true, args: ["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist"] });
+const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
+page.on("pageerror", (e) => console.log("pageerror:", e.message));
+page.on("console", (m) => m.type() === "error" && console.log("console:", m.text()));
+await page.goto(server.resolvedUrls.local[0] + "?quality=high");
+await page.waitForSelector(".main-menu", { timeout: 120000 });
+await page.evaluate(() => {
+  document.getElementById("ui").style.display = "none";
+  document.querySelectorAll(".banner-box").forEach((b) => b.remove());
+});
+
+const views = trees
+  ? { trees1: [6, 2.2, -14, 0, 3, 20], trees2: [-20, 6, 10, 10, 4, 40] }
+  : {
+      front34: [3.4, 1.25, 4.4, 0, 0.45, 0],
+      rear34: [-3.6, 1.4, -4.6, 0, 0.45, 0],
+      side: [6.2, 0.9, 0, 0, 0.5, 0],
+      front: [0, 0.9, 6, 0, 0.5, 0],
+      rear: [0, 1.1, -6, 0, 0.55, 0],
+      wheel: [2.2, 0.55, 2.6, 0.8, 0.35, 1.3],
+    };
+const cars = only ? [only] : ["gladius", "aurelia", "praetor"];
+for (const id of cars) {
+  await page.evaluate((carId) => {
+    const g = window.romanRace;
+    g.setup.carId = carId;
+    g.setup.paint = undefined;
+    g.createShowcase();
+    g.showcase = null;
+  }, id);
+  await page.waitForTimeout(1500);
+  for (const [name, [x, y, z, tx, ty, tz]] of Object.entries(views)) {
+    await page.evaluate(
+      ([x, y, z, tx, ty, tz]) => {
+        const g = window.romanRace;
+        const node = g.showcaseNode;
+        const m = node.getWorldMatrix();
+        const V = node.position.constructor;
+        const pos = V.TransformCoordinates(new V(x, y, z), m);
+        const target = V.TransformCoordinates(new V(tx, ty, tz), m);
+        const cam = g.world.camera.camera;
+        cam.position.copyFrom(pos);
+        cam.setTarget(target);
+        cam.fov = 0.75;
+      },
+      [x, y, z, tx, ty, tz],
+    );
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: path.join(out, `car-${id}-${name}.png`) });
+    console.log("shot", id, name);
+  }
+  if (trees) break;
+}
+await browser.close();
+await server.close();

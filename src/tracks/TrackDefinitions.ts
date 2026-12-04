@@ -1,0 +1,238 @@
+import type { TrackControlPoint } from "./TrackSpline";
+
+export type TimeOfDay = "morning" | "noon" | "sunset";
+export type Weather = "clear" | "cloudy" | "rain" | "fog" | "snow";
+
+/** Relative density of each plant species and of rocks (1 = the coastal default). */
+export interface FloraDef {
+  pine?: number;
+  cypress?: number;
+  olive?: number;
+  shrub?: number;
+  oleander?: number;
+  grass?: number;
+  fir?: number;
+  palm?: number;
+  rock?: number;
+}
+
+export interface EnvironmentDef {
+  id: string;
+  name: string;
+  /** Sea level (m), or null for no water */
+  seaLevel: number | null;
+  /** Terrain style */
+  terrain: "coastal" | "alpine" | "desert" | "hills";
+  description: string;
+  grassColor: [number, number, number];
+  rockColor: [number, number, number];
+  sandColor: [number, number, number];
+  fogDensity: number;
+  /** Vegetation density 0..1 */
+  vegetation: number;
+  /** Roman ruins scattered along the track */
+  ruins: boolean;
+  flora: FloraDef;
+  /** 0 = lush, 1 = parched (bleaches shrubs) */
+  dryness: number;
+  /** Height above which the ground is snow-covered (m) */
+  snowLine: number;
+  /** Weather that can happen here */
+  weathers: Weather[];
+}
+
+export interface TrackDef {
+  id: string;
+  /** Unique key for records and ghosts (track + layout) */
+  key: string;
+  name: string;
+  layout: string;
+  description: string;
+  environment: EnvironmentDef;
+  width: number;
+  /** Width of the grass/sand run-off beyond the curbs (m) */
+  runoff: number;
+  points: TrackControlPoint[];
+  defaultTime: TimeOfDay;
+}
+
+export const COASTAL: EnvironmentDef = {
+  id: "coastal",
+  name: "Coastal Cliffs",
+  description: "Sea cliffs, stone pines and olive groves on the Tyrrhenian coast.",
+  seaLevel: 0,
+  terrain: "coastal",
+  grassColor: [0.36, 0.42, 0.2],
+  rockColor: [0.62, 0.56, 0.48],
+  sandColor: [0.86, 0.78, 0.6],
+  fogDensity: 0.0009,
+  vegetation: 1,
+  ruins: true,
+  flora: { pine: 1, cypress: 1, olive: 1, shrub: 1, oleander: 1, grass: 1, rock: 1 },
+  dryness: 0,
+  snowLine: 230,
+  weathers: ["clear", "cloudy", "rain", "fog"],
+};
+
+export const ALPINE: EnvironmentDef = {
+  id: "alpine",
+  name: "Alpine Pass",
+  description: "Hairpins under snowy peaks, fir forests and cold mountain air.",
+  seaLevel: null,
+  terrain: "alpine",
+  grassColor: [0.28, 0.4, 0.2],
+  rockColor: [0.52, 0.52, 0.54],
+  sandColor: [0.6, 0.58, 0.55],
+  fogDensity: 0.0008,
+  vegetation: 1,
+  ruins: false,
+  flora: { fir: 1.3, shrub: 0.5, grass: 1, rock: 1.4 },
+  dryness: 0,
+  snowLine: 135,
+  weathers: ["clear", "cloudy", "fog", "snow"],
+};
+
+export const DESERT: EnvironmentDef = {
+  id: "desert",
+  name: "Desert Canyon",
+  description: "Red mesas, palm oases and the ruins of a forgotten frontier town.",
+  seaLevel: null,
+  terrain: "desert",
+  grassColor: [0.66, 0.56, 0.34],
+  rockColor: [0.66, 0.36, 0.22],
+  sandColor: [0.86, 0.7, 0.48],
+  fogDensity: 0.0007,
+  vegetation: 0.6,
+  ruins: true,
+  flora: { palm: 1, shrub: 0.5, grass: 0.45, olive: 0.08, rock: 2.2 },
+  dryness: 1,
+  snowLine: 9999,
+  weathers: ["clear", "cloudy"],
+};
+
+export const HILLS: EnvironmentDef = {
+  id: "hills",
+  name: "Tuscan Hills",
+  description: "Rolling farmland, cypress avenues and hilltop villas.",
+  seaLevel: null,
+  terrain: "hills",
+  grassColor: [0.4, 0.45, 0.2],
+  rockColor: [0.6, 0.55, 0.46],
+  sandColor: [0.8, 0.72, 0.55],
+  fogDensity: 0.0008,
+  vegetation: 1,
+  ruins: true,
+  flora: { cypress: 1.8, olive: 1.2, pine: 0.5, shrub: 0.8, oleander: 0.5, grass: 1.2, rock: 0.4 },
+  dryness: 0.25,
+  snowLine: 9999,
+  weathers: ["clear", "cloudy", "rain", "fog"],
+};
+
+/** Via Marina: start on the seafront, climb into the hills, sweep back down. ~3.1 km. */
+const VIA_MARINA: TrackControlPoint[] = [
+  { x: -200, z: -300, y: 12 },
+  { x: 50, z: -322, y: 12 },
+  { x: 250, z: -305, y: 13 },
+  { x: 360, z: -240, y: 16, width: 14 },
+  { x: 400, z: -120, y: 22 },
+  { x: 360, z: -10, y: 28 },
+  { x: 270, z: 40, y: 33 },
+  { x: 190, z: 110, y: 38, width: 13 },
+  { x: 220, z: 210, y: 42 },
+  { x: 140, z: 290, y: 45 },
+  { x: 20, z: 260, y: 44 },
+  { x: -60, z: 180, y: 40 },
+  { x: -150, z: 220, y: 36 },
+  { x: -260, z: 250, y: 32 },
+  { x: -360, z: 180, y: 28 },
+  { x: -385, z: 60, y: 24 },
+  { x: -320, z: -40, y: 20 },
+  { x: -375, z: -150, y: 16 },
+  { x: -330, z: -260, y: 13, width: 14 },
+];
+
+/** Passo Aquila: a valley straight, then switchbacks up to a crest and a fast descent. */
+const PASSO_AQUILA: TrackControlPoint[] = [
+  { x: -250, z: -250, y: 40 },
+  { x: 0, z: -272, y: 42 },
+  { x: 200, z: -250, y: 46 },
+  { x: 300, z: -170, y: 50, width: 13 },
+  { x: 265, z: -80, y: 55 },
+  { x: 130, z: -62, y: 61 },
+  { x: 35, z: -25, y: 65, width: 14 },
+  { x: 90, z: 50, y: 69 },
+  { x: 245, z: 62, y: 75 },
+  { x: 330, z: 140, y: 80, width: 13 },
+  { x: 285, z: 250, y: 84 },
+  { x: 140, z: 292, y: 86 },
+  { x: -20, z: 250, y: 82 },
+  { x: -120, z: 170, y: 74 },
+  { x: -240, z: 200, y: 67 },
+  { x: -350, z: 120, y: 60, width: 13 },
+  { x: -330, z: 0, y: 53 },
+  { x: -385, z: -130, y: 46 },
+  { x: -335, z: -232, y: 42 },
+];
+
+/** Canyon Rosso: long straights and fast sweepers between the mesas. */
+const CANYON_ROSSO: TrackControlPoint[] = [
+  { x: -300, z: -200, y: 12 },
+  { x: -50, z: -262, y: 12 },
+  { x: 200, z: -232, y: 13 },
+  { x: 380, z: -120, y: 15, width: 14 },
+  { x: 402, z: 40, y: 18 },
+  { x: 300, z: 125, y: 20 },
+  { x: 180, z: 82, y: 21 },
+  { x: 60, z: 140, y: 22 },
+  { x: 100, z: 262, y: 24, width: 13 },
+  { x: -40, z: 332, y: 25 },
+  { x: -200, z: 282, y: 24 },
+  { x: -252, z: 160, y: 22 },
+  { x: -150, z: 62, y: 20 },
+  { x: -262, z: -20, y: 17 },
+  { x: -382, z: -62, y: 15, width: 14 },
+  { x: -402, z: -162, y: 13 },
+];
+
+/** Colli Toscani: rolling crests and blind brows through cypress-lined farmland. */
+const COLLI_TOSCANI: TrackControlPoint[] = [
+  { x: -200, z: -300, y: 30 },
+  { x: 100, z: -302, y: 31 },
+  { x: 300, z: -232, y: 35 },
+  { x: 332, z: -92, y: 42, width: 13 },
+  { x: 220, z: -10, y: 48 },
+  { x: 282, z: 100, y: 52 },
+  { x: 202, z: 232, y: 56 },
+  { x: 50, z: 202, y: 58, width: 13 },
+  { x: -20, z: 92, y: 54 },
+  { x: -120, z: 150, y: 50 },
+  { x: -180, z: 290, y: 46 },
+  { x: -322, z: 252, y: 42 },
+  { x: -362, z: 102, y: 38, width: 13 },
+  { x: -262, z: 2, y: 36 },
+  { x: -352, z: -120, y: 33 },
+  { x: -322, z: -252, y: 31 },
+];
+
+const reverse = (pts: TrackControlPoint[]) => [pts[0], ...pts.slice(1).reverse()];
+
+function track(id: string, key: string, name: string, layout: string, description: string, environment: EnvironmentDef, points: TrackControlPoint[], defaultTime: TimeOfDay, width = 12, runoff = 7): TrackDef {
+  return { id, key, name, layout, description, environment, width, runoff, points, defaultTime };
+}
+
+export const TRACKS: TrackDef[] = [
+  track("coastal", "coastal_marina", "Via Marina", "Grand Prix", "A seaside sprint past ancient ruins, up into the olive hills and back down to the cliffs.", COASTAL, VIA_MARINA, "noon"),
+  track("coastal", "coastal_marina_rev", "Via Marina", "Reverse", "The same coast run the other way: new braking points, new lines.", COASTAL, reverse(VIA_MARINA), "sunset"),
+  track("hills", "hills_colli", "Colli Toscani", "Grand Prix", "Blind crests and flowing bends between cypress avenues.", HILLS, COLLI_TOSCANI, "morning"),
+  track("hills", "hills_colli_rev", "Colli Toscani", "Reverse", "Downhill braking zones and late apexes through the vineyards.", HILLS, reverse(COLLI_TOSCANI), "sunset"),
+  track("desert", "desert_rosso", "Canyon Rosso", "Grand Prix", "Flat-out straights and fast sweepers between towering red mesas.", DESERT, CANYON_ROSSO, "noon", 13, 9),
+  track("desert", "desert_rosso_rev", "Canyon Rosso", "Reverse", "The canyon in reverse: the fastest lap in the game.", DESERT, reverse(CANYON_ROSSO), "sunset", 13, 9),
+  track("alpine", "alpine_aquila", "Passo Aquila", "Grand Prix", "Switchbacks up to the eagle's pass and a daring descent.", ALPINE, PASSO_AQUILA, "morning", 12, 6),
+  track("alpine", "alpine_aquila_rev", "Passo Aquila", "Reverse", "Climb the descent, dive down the hairpins.", ALPINE, reverse(PASSO_AQUILA), "noon", 12, 6),
+];
+
+export const ENVIRONMENTS: EnvironmentDef[] = [COASTAL, HILLS, DESERT, ALPINE];
+
+export function getTrack(key: string): TrackDef {
+  return TRACKS.find((t) => t.key === key) ?? TRACKS[0];
+}

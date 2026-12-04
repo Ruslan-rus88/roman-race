@@ -1,0 +1,326 @@
+import { Music, type MusicStyle } from "./Music";
+/**
+ * Procedural audio with the Web Audio API: no sound files needed.
+ * - Engine: oscillators at the engine firing frequency, shaped by a waveshaper
+ *   and a filter that opens with throttle (load) and rpm.
+ * - Tires: band-passed noise that rises with sliding.
+ * - Wind and surface rumble: filtered noise rising with speed.
+ */
+
+function noiseBuffer(ctx: AudioContext, seconds = 2): AudioBuffer {
+  const buf = ctx.createBuffer(1, ctx.sampleRate * seconds, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < d.length; i++) {
+    // Slightly pinkish noise
+    const white = Math.random() * 2 - 1;
+    last = 0.97 * last + 0.03 * white;
+    d[i] = white * 0.5 + last * 3;
+  }
+  return buf;
+}
+
+function distortionCurve(amount: number): Float32Array<ArrayBuffer> {
+  const n = 1024;
+  const curve = new Float32Array(new ArrayBuffer(n * 4));
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / n - 1;
+    curve[i] = ((1 + amount) * x) / (1 + amount * Math.abs(x));
+  }
+  return curve;
+}
+
+export class EngineVoice {
+  private readonly osc1: OscillatorNode;
+  private readonly osc2: OscillatorNode;
+  private readonly sub: OscillatorNode;
+  private readonly filter: BiquadFilterNode;
+  private readonly gain: GainNode;
+  private readonly intakeGain: GainNode;
+  private readonly intakeFilter: BiquadFilterNode;
+  readonly output: GainNode;
+  readonly panner: PannerNode | null;
+
+  constructor(
+    private readonly ctx: AudioContext,
+    destination: AudioNode,
+    noise: AudioBuffer,
+    private readonly cylinders: number,
+    positional: boolean,
+  ) {
+    this.output = ctx.createGain();
+    this.output.gain.value = 0;
+    if (positional) {
+      this.panner = ctx.createPanner();
+      this.panner.panningModel = "equalpower";
+      this.panner.distanceModel = "inverse";
+      this.panner.refDistance = 6;
+      this.panner.rolloffFactor = 1.3;
+      this.output.connect(this.panner).connect(destination);
+    } else {
+      this.panner = null;
+      this.output.connect(destination);
+    }
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = distortionCurve(cylinders === 0 ? 0.5 : 6);
+    this.filter = ctx.createBiquadFilter();
+    this.filter.type = "lowpass";
+    this.filter.Q.value = 3;
+    this.gain = ctx.createGain();
+    this.gain.gain.value = 0.25;
+
+    this.osc1 = ctx.createOscillator();
+    this.osc1.type = cylinders === 0 ? "sine" : "sawtooth";
+    this.osc2 = ctx.createOscillator();
+    this.osc2.type = cylinders === 0 ? "triangle" : "square";
+    this.sub = ctx.createOscillator();
+    this.sub.type = "triangle";
+    const g1 = ctx.createGain();
+    g1.gain.value = 0.5;
+    const g2 = ctx.createGain();
+    g2.gain.value = 0.22;
+    const g3 = ctx.createGain();
+    g3.gain.value = 0.6;
+    this.osc1.connect(g1).connect(shaper);
+    this.osc2.connect(g2).connect(shaper);
+    this.sub.connect(g3).connect(this.filter);
+    shaper.connect(this.filter).connect(this.gain).connect(this.output);
+
+    // Intake / mechanical noise layer
+    const src = ctx.createBufferSource();
+    src.buffer = noise;
+    src.loop = true;
+    this.intakeFilter = ctx.createBiquadFilter();
+    this.intakeFilter.type = "bandpass";
+    this.intakeFilter.Q.value = 1.2;
+    this.intakeGain = ctx.createGain();
+    this.intakeGain.gain.value = 0;
+    src.connect(this.intakeFilter).connect(this.intakeGain).connect(this.output);
+    src.start();
+
+    this.osc1.start();
+    this.osc2.start();
+    this.sub.start();
+  }
+
+  update(rpm: number, throttle: number, volume: number, limiter: boolean): void {
+    const t = this.ctx.currentTime;
+    if (this.cylinders === 0) {
+      // Electric motor: a clean whine rising with speed, inverter buzz under load.
+      const whine = 120 + rpm * 0.11;
+      this.osc1.frequency.setTargetAtTime(whine, t, 0.03);
+      this.osc2.frequency.setTargetAtTime(whine * 1.5, t, 0.03);
+      this.sub.frequency.setTargetAtTime(whine * 0.5, t, 0.03);
+      this.filter.frequency.setTargetAtTime(1800 + rpm * 0.2, t, 0.05);
+      this.intakeFilter.frequency.setTargetAtTime(3000 + rpm * 0.3, t, 0.05);
+      this.intakeGain.gain.setTargetAtTime(0.02 + throttle * 0.05, t, 0.05);
+      this.gain.gain.setTargetAtTime(0.05 + 0.09 * throttle + rpm / 150000, t, 0.05);
+      this.output.gain.setTargetAtTime(volume, t, 0.08);
+      return;
+    }
+    const fire = (rpm / 60) * (this.cylinders / 2);
+    const wobble = limiter ? (Math.random() - 0.5) * 12 : 0;
+    this.osc1.frequency.setTargetAtTime(fire + wobble, t, 0.02);
+    this.osc2.frequency.setTargetAtTime(fire * 0.5 + 0.7, t, 0.02);
+    this.sub.frequency.setTargetAtTime(fire * 0.25, t, 0.02);
+    const load = 0.35 + throttle * 0.65;
+    this.filter.frequency.setTargetAtTime(250 + rpm * 0.18 * load + throttle * 900, t, 0.04);
+    this.intakeFilter.frequency.setTargetAtTime(600 + rpm * 0.4, t, 0.05);
+    this.intakeGain.gain.setTargetAtTime(throttle * 0.08 * (rpm / 7000), t, 0.05);
+    this.gain.gain.setTargetAtTime(0.16 + 0.14 * load, t, 0.05);
+    this.output.gain.setTargetAtTime(volume, t, 0.08);
+  }
+
+  setPosition(x: number, y: number, z: number): void {
+    if (!this.panner) return;
+    const t = this.ctx.currentTime;
+    this.panner.positionX.setTargetAtTime(x, t, 0.05);
+    this.panner.positionY.setTargetAtTime(y, t, 0.05);
+    this.panner.positionZ.setTargetAtTime(z, t, 0.05);
+  }
+
+  stop(): void {
+    const t = this.ctx.currentTime;
+    this.output.gain.setTargetAtTime(0, t, 0.05);
+    setTimeout(() => {
+      for (const o of [this.osc1, this.osc2, this.sub]) {
+        try {
+          o.stop();
+        } catch {
+          /* already stopped */
+        }
+      }
+      this.output.disconnect();
+    }, 400);
+  }
+}
+
+class NoiseLayer {
+  readonly gain: GainNode;
+  readonly filter: BiquadFilterNode;
+
+  constructor(ctx: AudioContext, dest: AudioNode, noise: AudioBuffer, type: BiquadFilterType, freq: number, q: number) {
+    const src = ctx.createBufferSource();
+    src.buffer = noise;
+    src.loop = true;
+    src.playbackRate.value = 0.9 + Math.random() * 0.2;
+    this.filter = ctx.createBiquadFilter();
+    this.filter.type = type;
+    this.filter.frequency.value = freq;
+    this.filter.Q.value = q;
+    this.gain = ctx.createGain();
+    this.gain.gain.value = 0;
+    src.connect(this.filter).connect(this.gain).connect(dest);
+    src.start();
+  }
+}
+
+export class AudioManager {
+  ctx: AudioContext | null = null;
+  private master!: GainNode;
+  private sfx!: GainNode;
+  private noise!: AudioBuffer;
+  private squeal: NoiseLayer | null = null;
+  private wind: NoiseLayer | null = null;
+  private rumble: NoiseLayer | null = null;
+  private volumes = { master: 0.8, sfx: 0.9, music: 0.5 };
+  private musicBus!: GainNode;
+  private music: Music | null = null;
+  /** Wanted music style (remembered until audio is unlocked) */
+  private musicStyle: MusicStyle = "off";
+
+  /** Must be called from a user gesture (browsers block audio until then). */
+  unlock(): void {
+    if (this.ctx) {
+      if (this.ctx.state === "suspended") void this.ctx.resume();
+      return;
+    }
+    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return;
+    this.ctx = new AC();
+    this.master = this.ctx.createGain();
+    const comp = this.ctx.createDynamicsCompressor();
+    comp.threshold.value = -14;
+    comp.ratio.value = 4;
+    this.master.connect(comp).connect(this.ctx.destination);
+    this.sfx = this.ctx.createGain();
+    this.sfx.connect(this.master);
+    this.noise = noiseBuffer(this.ctx);
+    this.musicBus = this.ctx.createGain();
+    this.musicBus.connect(this.master);
+    this.music = new Music(this.ctx, this.musicBus, this.noise);
+    this.applyVolumes();
+    this.music.play(this.musicStyle);
+    document.addEventListener("visibilitychange", () => {
+      if (!this.ctx) return;
+      if (document.hidden) void this.ctx.suspend();
+      else void this.ctx.resume();
+    });
+  }
+
+  setVolumes(master: number, sfx: number, music: number): void {
+    this.volumes = { master, sfx, music };
+    this.applyVolumes();
+  }
+
+  private applyVolumes(): void {
+    if (!this.ctx) return;
+    this.master.gain.value = this.volumes.master;
+    this.sfx.gain.value = this.volumes.sfx;
+    this.musicBus.gain.value = this.volumes.music;
+  }
+
+  /** Switches the background music (menu, race or off). */
+  playMusic(style: MusicStyle): void {
+    this.musicStyle = style;
+    this.music?.play(style);
+  }
+
+  /** 0..1: more layers in the race music (final lap). */
+  setMusicIntensity(v: number): void {
+    if (this.music) this.music.intensity = v;
+  }
+
+  createEngine(cylinders: number, positional: boolean): EngineVoice | null {
+    if (!this.ctx) return null;
+    return new EngineVoice(this.ctx, this.sfx, this.noise, cylinders, positional);
+  }
+
+  /** Starts the continuous player-car layers (tires, wind, rumble). */
+  startRaceLayers(): void {
+    if (!this.ctx || this.squeal) return;
+    this.squeal = new NoiseLayer(this.ctx, this.sfx, this.noise, "bandpass", 1150, 6);
+    this.wind = new NoiseLayer(this.ctx, this.sfx, this.noise, "lowpass", 500, 0.5);
+    this.rumble = new NoiseLayer(this.ctx, this.sfx, this.noise, "lowpass", 160, 1);
+  }
+
+  stopRaceLayers(): void {
+    for (const l of [this.squeal, this.wind, this.rumble]) l?.gain.gain.setTargetAtTime(0, this.ctx!.currentTime, 0.05);
+    this.squeal = this.wind = this.rumble = null;
+  }
+
+  updateRaceLayers(speed: number, sliding: number, offroad: number): void {
+    if (!this.ctx || !this.squeal || !this.wind || !this.rumble) return;
+    const t = this.ctx.currentTime;
+    this.squeal.gain.gain.setTargetAtTime(Math.min(0.35, Math.max(0, sliding - 0.2) * 0.45), t, 0.05);
+    this.squeal.filter.frequency.setTargetAtTime(950 + sliding * 300 + Math.sin(t * 13) * 40, t, 0.05);
+    this.wind.gain.gain.setTargetAtTime(Math.min(0.25, (speed / 80) ** 2 * 0.25), t, 0.1);
+    this.wind.filter.frequency.setTargetAtTime(300 + speed * 12, t, 0.1);
+    this.rumble.gain.gain.setTargetAtTime(Math.min(0.5, offroad * Math.min(1, speed / 15) * 0.5), t, 0.05);
+  }
+
+  setListener(px: number, py: number, pz: number, fx: number, fy: number, fz: number): void {
+    if (!this.ctx) return;
+    const l = this.ctx.listener;
+    const t = this.ctx.currentTime;
+    if (l.positionX) {
+      l.positionX.setTargetAtTime(px, t, 0.05);
+      l.positionY.setTargetAtTime(py, t, 0.05);
+      l.positionZ.setTargetAtTime(pz, t, 0.05);
+      l.forwardX.setTargetAtTime(fx, t, 0.05);
+      l.forwardY.setTargetAtTime(fy, t, 0.05);
+      l.forwardZ.setTargetAtTime(fz, t, 0.05);
+      l.upX.value = 0;
+      l.upY.value = 1;
+      l.upZ.value = 0;
+    }
+  }
+
+  impact(strength: number): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const f = ctx.createBiquadFilter();
+    f.type = "lowpass";
+    f.frequency.value = 400 + Math.min(1, strength) * 1800;
+    const g = ctx.createGain();
+    const t = ctx.currentTime;
+    g.gain.setValueAtTime(Math.min(0.9, 0.2 + strength * 0.7), t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+    src.connect(f).connect(g).connect(this.sfx);
+    src.start(t, Math.random());
+    src.stop(t + 0.4);
+  }
+
+  beep(freq: number, duration = 0.15, volume = 0.3): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const o = ctx.createOscillator();
+    o.type = "sine";
+    o.frequency.value = freq;
+    const g = ctx.createGain();
+    const t = ctx.currentTime;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(volume, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, t + duration);
+    o.connect(g).connect(this.master);
+    o.start(t);
+    o.stop(t + duration + 0.05);
+  }
+
+  click(): void {
+    this.beep(880, 0.05, 0.12);
+  }
+}

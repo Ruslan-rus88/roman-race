@@ -1,0 +1,364 @@
+import type { Assists, DifficultyId } from "../game/Difficulty";
+import { addNewDefaults, defaultBindings, normalizeBindings, type KeyBindings } from "../input/Bindings";
+
+const BINDINGS_REVISION = 2;
+import type { SteerResponseId } from "../input/Filters";
+import type { UpgradeLevels } from "../vehicles/Upgrades";
+
+export const SAVE_KEY = "romanRace.save.v1";
+export const BACKUP_KEY = SAVE_KEY + ".bak";
+export const GHOST_PREFIX = "romanRace.ghost.";
+export const SAVE_VERSION = 2;
+
+export type QualityTier = "auto" | "low" | "medium" | "high" | "ultra";
+export type SteeringMode = "buttons" | "tilt" | "slider";
+export type CameraMode = "chase" | "far" | "heli" | "hood" | "bumper";
+
+export interface Settings {
+  quality: QualityTier;
+  masterVolume: number;
+  musicVolume: number;
+  sfxVolume: number;
+  steeringMode: SteeringMode;
+  steeringSensitivity: number;
+  units: "kmh" | "mph";
+  camera: CameraMode;
+  manualGearbox: boolean;
+  showFps: boolean;
+  vibration: boolean;
+  /** No camera shake, speed FOV or motion blur */
+  reducedMotion: boolean;
+  /** Blue/orange instead of green/red, plus symbols */
+  colorblind: boolean;
+  hudScale: "small" | "normal" | "large";
+  /** Keyboard controls (two keys per action) */
+  keyBindings: KeyBindings;
+  /** Version of the default key set the bindings were last upgraded to */
+  bindingsRevision: number;
+  /** How quickly keys/buttons turn the wheel */
+  steerResponse: SteerResponseId;
+  /** Steering limiter: keeps the front tires at peak grip. Auto = on for keys and touch buttons. */
+  steeringLimiter: "auto" | "on" | "off";
+  /** Gamepad stick dead zone (0.02–0.3) and steering curve (1 = linear, 2.5 = very fine centre) */
+  gamepadDeadzone: number;
+  gamepadLinearity: number;
+  /** Driving aids: from the difficulty, or the player's own choice */
+  assistMode: "difficulty" | "custom";
+  customAssists: Omit<Assists, "autoGearbox">;
+}
+
+/** Result of one career event. */
+export interface EventResult {
+  stars: number;
+  /** Best position, lap time (s) or drift score, depending on the event type */
+  best: number;
+}
+
+/** A championship in progress. */
+export interface ChampionshipState {
+  id: string;
+  round: number;
+  carId: string;
+  difficulty: DifficultyId;
+  /** Points per driver name ("You" for the player) */
+  points: Record<string, number>;
+  /** Finishing positions of the player per round */
+  results: number[];
+}
+
+export interface LapRecord {
+  bestLap: number;
+  bestRace: number;
+  carId: string;
+  date: string;
+}
+
+export interface SaveData {
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  profile: { name: string; level: number; xp: number; credits: number; races: number; wins: number };
+  garage: { owned: string[]; selected: string; paint: Record<string, string>; upgrades: Record<string, UpgradeLevels> };
+  progress: {
+    unlockedTracks: string[];
+    lastDifficulty: DifficultyId;
+    lastLaps: number;
+    lastOpponents: number;
+    career: Record<string, EventResult>;
+    championship: ChampionshipState | null;
+    championshipsWon: string[];
+  };
+  records: Record<string, LapRecord>;
+  settings: Settings;
+}
+
+/** Minimal Storage interface so tests can pass an in-memory fake. */
+export interface KeyValueStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+  readonly length: number;
+  key(index: number): string | null;
+}
+
+export function defaultSettings(isMobile: boolean): Settings {
+  return {
+    quality: "auto",
+    masterVolume: 0.8,
+    musicVolume: 0.5,
+    sfxVolume: 0.9,
+    steeringMode: isMobile ? "buttons" : "buttons",
+    steeringSensitivity: 1,
+    units: "kmh",
+    camera: "chase",
+    manualGearbox: false,
+    showFps: false,
+    vibration: true,
+    reducedMotion: false,
+    colorblind: false,
+    hudScale: isMobile ? "large" : "normal",
+    keyBindings: defaultBindings(),
+    bindingsRevision: BINDINGS_REVISION,
+    steerResponse: "normal",
+    steeringLimiter: "auto",
+    gamepadDeadzone: 0.08,
+    gamepadLinearity: 1.4,
+    assistMode: "difficulty",
+    customAssists: { abs: true, tcs: true, stability: 0.5, steering: 0.3, braking: 0, racingLine: true },
+  };
+}
+
+export function newSave(isMobile = false): SaveData {
+  const now = new Date().toISOString();
+  return {
+    version: SAVE_VERSION,
+    createdAt: now,
+    updatedAt: now,
+    profile: { name: "Driver", level: 1, xp: 0, credits: 5000, races: 0, wins: 0 },
+    garage: { owned: ["gladius", "fiora"], selected: "gladius", paint: {}, upgrades: {} },
+    progress: {
+      unlockedTracks: ["coastal", "hills", "desert", "alpine"],
+      lastDifficulty: "amateur",
+      lastLaps: 3,
+      lastOpponents: 5,
+      career: {},
+      championship: null,
+      championshipsWon: [],
+    },
+    records: {},
+    settings: defaultSettings(isMobile),
+  };
+}
+
+/** FNV-1a hash, enough to detect corruption (not tampering). */
+export function checksum(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+interface Envelope {
+  checksum: string;
+  data: SaveData;
+}
+
+/** Upgrades older save formats. Add a case per version bump. */
+export function migrate(raw: Record<string, unknown>, isMobile: boolean): SaveData {
+  const base = newSave(isMobile);
+  const data = raw as Partial<SaveData>;
+  // v1 → v2: upgrades, career, championships and accessibility settings are
+  // new; v1 players keep the three cars they already had.
+  // Anything missing is filled in with defaults.
+  const merged: SaveData = {
+    ...base,
+    ...data,
+    profile: { ...base.profile, ...(data.profile ?? {}) },
+    garage: { ...base.garage, ...(data.garage ?? {}), upgrades: { ...(data.garage?.upgrades ?? {}) } },
+    progress: { ...base.progress, ...(data.progress ?? {}), career: { ...(data.progress?.career ?? {}) } },
+    records: { ...(data.records ?? {}) },
+    settings: { ...base.settings, ...(data.settings ?? {}), customAssists: { ...base.settings.customAssists, ...(data.settings?.customAssists ?? {}) } },
+    version: SAVE_VERSION,
+  };
+  merged.settings.keyBindings = normalizeBindings(merged.settings.keyBindings);
+  // Once per save: new default keys (2 = V changes the camera).
+  if ((data.settings?.bindingsRevision ?? 1) < BINDINGS_REVISION) merged.settings.keyBindings = addNewDefaults(merged.settings.keyBindings);
+  merged.settings.bindingsRevision = BINDINGS_REVISION;
+  if (!merged.garage.owned.includes("fiora")) merged.garage.owned.push("fiora");
+  for (const t of base.progress.unlockedTracks) if (!merged.progress.unlockedTracks.includes(t)) merged.progress.unlockedTracks.push(t);
+  return merged;
+}
+
+export class SaveManager {
+  data: SaveData;
+  /** Set when the main save was corrupted and the backup (or a new save) was used */
+  recoveredFrom: "none" | "backup" | "new" = "none";
+
+  constructor(
+    private readonly store: KeyValueStore,
+    private readonly isMobile = false,
+  ) {
+    this.data = this.load();
+  }
+
+  private read(key: string): SaveData | null {
+    const text = this.store.getItem(key);
+    if (!text) return null;
+    try {
+      const env = JSON.parse(text) as Envelope;
+      if (!env || typeof env !== "object" || !env.data) return null;
+      if (checksum(JSON.stringify(env.data)) !== env.checksum) return null;
+      return migrate(env.data as unknown as Record<string, unknown>, this.isMobile);
+    } catch {
+      return null;
+    }
+  }
+
+  load(): SaveData {
+    const main = this.read(SAVE_KEY);
+    if (main) return main;
+    const hadMain = this.store.getItem(SAVE_KEY) !== null;
+    const backup = this.read(BACKUP_KEY);
+    if (backup) {
+      this.recoveredFrom = hadMain ? "backup" : "none";
+      return backup;
+    }
+    this.recoveredFrom = hadMain ? "new" : "none";
+    return newSave(this.isMobile);
+  }
+
+  save(): boolean {
+    this.data.updatedAt = new Date().toISOString();
+    const env: Envelope = { checksum: checksum(JSON.stringify(this.data)), data: this.data };
+    const text = JSON.stringify(env);
+    const prev = this.store.getItem(SAVE_KEY);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        if (prev) this.store.setItem(BACKUP_KEY, prev);
+        this.store.setItem(SAVE_KEY, text);
+        return true;
+      } catch (e) {
+        // Storage full: drop the oldest ghost laps and try again.
+        if (!this.freeSpace()) {
+          console.warn("Save failed", e);
+          return false;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Removes the oldest ghost. Returns false if there was nothing to remove. */
+  freeSpace(): boolean {
+    const ghosts: { key: string; date: number }[] = [];
+    for (let i = 0; i < this.store.length; i++) {
+      const key = this.store.key(i);
+      if (!key || !key.startsWith(GHOST_PREFIX)) continue;
+      try {
+        const g = JSON.parse(this.store.getItem(key) ?? "{}") as { date?: number };
+        ghosts.push({ key, date: g.date ?? 0 });
+      } catch {
+        ghosts.push({ key, date: 0 });
+      }
+    }
+    if (ghosts.length === 0) return false;
+    ghosts.sort((a, b) => a.date - b.date);
+    this.store.removeItem(ghosts[0].key);
+    return true;
+  }
+
+  saveGhost(trackKey: string, payload: object): void {
+    const text = JSON.stringify({ ...payload, date: Date.now() });
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        this.store.setItem(GHOST_PREFIX + trackKey, text);
+        return;
+      } catch {
+        if (!this.freeSpace()) return;
+      }
+    }
+  }
+
+  loadGhost<T>(trackKey: string): T | null {
+    try {
+      const text = this.store.getItem(GHOST_PREFIX + trackKey);
+      return text ? (JSON.parse(text) as T) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  exportJson(): string {
+    return JSON.stringify({ game: "roman-race", exportedAt: new Date().toISOString(), save: this.data }, null, 2);
+  }
+
+  /** Replaces the current progress with an exported file. Throws on invalid input. */
+  importJson(text: string): void {
+    const parsed = JSON.parse(text) as { game?: string; save?: Record<string, unknown> };
+    if (parsed.game !== "roman-race" || !parsed.save || typeof parsed.save !== "object") {
+      throw new Error("This file is not a Roman Race save.");
+    }
+    this.data = migrate(parsed.save, this.isMobile);
+    this.save();
+  }
+
+  reset(): void {
+    const settings = this.data.settings;
+    this.data = newSave(this.isMobile);
+    this.data.settings = settings;
+    this.save();
+  }
+
+  /** Records a finished race. Returns true if the lap was a new record. */
+  recordRace(trackKey: string, carId: string, bestLap: number, raceTime: number): boolean {
+    const rec = this.data.records[trackKey];
+    const valid = (t: number | undefined): t is number => typeof t === "number" && t > 0 && Number.isFinite(t);
+    const newRecord = valid(bestLap) && (!rec || !valid(rec.bestLap) || bestLap < rec.bestLap);
+    const newRace = valid(raceTime) && (!rec || !valid(rec.bestRace) || raceTime < rec.bestRace);
+    this.data.records[trackKey] = {
+      bestLap: newRecord ? bestLap : rec?.bestLap ?? 0,
+      bestRace: newRace ? raceTime : rec?.bestRace ?? 0,
+      carId: newRecord ? carId : rec?.carId ?? carId,
+      date: newRecord ? new Date().toISOString() : rec?.date ?? new Date().toISOString(),
+    };
+    return newRecord;
+  }
+
+  /** Spends credits if there are enough. */
+  spend(amount: number): boolean {
+    if (this.data.profile.credits < amount) return false;
+    this.data.profile.credits -= amount;
+    return true;
+  }
+
+  /** Stores a career result if it is better than the previous one. Returns the stars gained. */
+  recordEvent(eventId: string, stars: number, best: number, lowerIsBetter: boolean): number {
+    const prev = this.data.progress.career[eventId];
+    const gained = Math.max(0, stars - (prev?.stars ?? 0));
+    const better = !prev || (lowerIsBetter ? best < prev.best : best > prev.best);
+    this.data.progress.career[eventId] = { stars: Math.max(stars, prev?.stars ?? 0), best: better ? best : prev.best };
+    return gained;
+  }
+
+  get totalStars(): number {
+    return Object.values(this.data.progress.career).reduce((a, r) => a + r.stars, 0);
+  }
+
+  addRewards(credits: number, xp: number): { levelUp: boolean } {
+    const p = this.data.profile;
+    p.credits += Math.round(credits);
+    p.xp += Math.round(xp);
+    let levelUp = false;
+    while (p.xp >= xpForLevel(p.level + 1)) {
+      p.level++;
+      levelUp = true;
+    }
+    return { levelUp };
+  }
+}
+
+export function xpForLevel(level: number): number {
+  return Math.round(500 * (level - 1) ** 1.6);
+}

@@ -1,0 +1,546 @@
+import {
+  Matrix,
+  PhysicsBody,
+  PhysicsMotionType,
+  PhysicsPrestepType,
+  PhysicsRaycastResult,
+  PhysicsShapeBox,
+  Quaternion,
+  Scene,
+  TransformNode,
+  Vector3,
+  type PhysicsEngineV2 as PhysicsEngine,
+} from "@babylonjs/core";
+import type { CarDef } from "../vehicles/CarDefinitions";
+import type { Assists } from "../game/Difficulty";
+import { Drivetrain } from "./Drivetrain";
+import { computeTireForces, loadSensitiveMu, type TireForceOutput } from "./Tire";
+import { dragForce, downforce, GRAVITY } from "./Aero";
+import { SURFACES, surfaceGrip, type SurfaceId } from "./Surfaces";
+
+export interface VehicleInput {
+  /** -1 (left) .. 1 (right) */
+  steer: number;
+  throttle: number;
+  brake: number;
+  handbrake: boolean;
+  shiftUp: boolean;
+  shiftDown: boolean;
+}
+
+export function emptyInput(): VehicleInput {
+  return { steer: 0, throttle: 0, brake: 0, handbrake: false, shiftUp: false, shiftDown: false };
+}
+
+export interface WheelState {
+  front: boolean;
+  left: boolean;
+  driven: boolean;
+  mountLocal: Vector3;
+  /** Suspension compression (m), 0 = fully extended */
+  compression: number;
+  prevCompression: number;
+  grounded: boolean;
+  contactPoint: Vector3;
+  contactNormal: Vector3;
+  surface: SurfaceId;
+  fz: number;
+  /** Distance from mount to wheel center (for visuals) */
+  hubOffset: number;
+  /** Rim surface speed (m/s), drives the visual wheel rotation */
+  rollSpeed: number;
+  steerAngle: number;
+  tire: TireForceOutput;
+  springRate: number;
+}
+
+/** Returns the surface type of whatever a wheel ray hit. */
+export type SurfaceLookup = (body: PhysicsBody | undefined) => SurfaceId;
+
+const UP = Vector3.Up();
+const tmpV = Array.from({ length: 12 }, () => new Vector3());
+/** Front slip angle the steering limiter allows: just past the lateral peak (0.15 rad, see LATERAL_CURVE). */
+const LIMITER_SLIP = 0.14;
+/** How hard the limiter takes lock off when the car yaws faster than its grip allows */
+const LIMITER_YAW_GAIN = 3;
+
+export class Vehicle {
+  readonly body: PhysicsBody;
+  readonly wheels: WheelState[] = [];
+  readonly drivetrain: Drivetrain;
+  readonly ray = new PhysicsRaycastResult();
+
+  /** Current smoothed steering angle (rad) */
+  steerAngle = 0;
+  /** Forward speed (m/s, negative when reversing) */
+  speed = 0;
+  /** Absolute speed (m/s) */
+  absSpeed = 0;
+  /** Sideways body slip angle (rad) */
+  bodySlip = 0;
+  wetness = 0;
+  /** Extra grip multiplier (rubber banding, damage, ...) */
+  gripScale = 1;
+  powerScale = 1;
+  /** Steering misalignment from crash damage (rad) */
+  steerBias = 0;
+  /** Player aid for keys and touch buttons: steering held near peak front grip, throttle feathered on wheelspin */
+  keyAssist = false;
+  private featherFactor = 1;
+  /** How fast the front wheels follow the input (steering response setting) */
+  steerRateScale = 1;
+  assists: Assists;
+  /** Last applied inputs, after assists */
+  appliedThrottle = 0;
+  appliedBrake = 0;
+  absActive = false;
+  tcsActive = false;
+  /** Last collision impulse magnitude, read and cleared by effects/audio */
+  lastImpactImpulse = 0;
+  lastImpactPoint = new Vector3();
+  /** Parked (start grid): brakes fully on, no gear changes, throttle only revs the engine */
+  parked = false;
+
+  private tcsFactor = 1;
+  private readonly world = new Matrix();
+  private readonly linVel = new Vector3();
+  private readonly angVel = new Vector3();
+  private readonly fzNominal: number;
+  private teleportSteps = 0;
+  private prevShiftUp = false;
+  private prevShiftDown = false;
+
+  constructor(
+    readonly scene: Scene,
+    readonly node: TransformNode,
+    readonly def: CarDef,
+    readonly physics: PhysicsEngine,
+    assists: Assists,
+    private readonly surfaceOf: SurfaceLookup,
+  ) {
+    this.assists = { ...assists };
+    this.drivetrain = new Drivetrain(def.engine, def.gearbox);
+    this.drivetrain.automatic = assists.autoGearbox;
+    this.fzNominal = (def.mass * GRAVITY) / 4;
+
+    // Chassis rigid body. The node origin is the center of mass.
+    const b = def.body;
+    const bottom = -def.cogHeight + b.rideHeight + 0.05;
+    // Up to the shoulders plus most of the cabin (heights in the body data are above the ground).
+    const bodyTop = Math.max(...b.top.map((k) => k[1]));
+    const top = -def.cogHeight + bodyTop + (b.cabin.roofHeight - bodyTop) * 0.7;
+    const shape = new PhysicsShapeBox(
+      new Vector3(0, (bottom + top) / 2, 0),
+      Quaternion.Identity(),
+      new Vector3(b.width * 0.96, top - bottom, b.length * 0.97),
+      scene,
+    );
+    shape.material = { friction: 0.25, restitution: 0.08 };
+    this.body = new PhysicsBody(node, PhysicsMotionType.DYNAMIC, false, scene);
+    this.body.shape = shape;
+    const m = def.mass;
+    const L = b.length;
+    const W = b.width;
+    const H = 1.3;
+    // Box inertia (pitch, yaw, roll). Havok expects inertia PER UNIT MASS (it multiplies
+    // by the mass itself), so the usual m/12 * (...) is passed without the mass.
+    // Verified in tests/sim.spin.test.ts.
+    this.body.setMassProperties({
+      mass: m,
+      centerOfMass: Vector3.Zero(),
+      inertia: new Vector3((H * H + L * L) / 12, (W * W + L * L) / 12, (W * W + H * H) / 12),
+      inertiaOrientation: Quaternion.Identity(),
+    });
+    this.body.setLinearDamping(0);
+    this.body.setAngularDamping(0.05);
+    this.body.setCollisionCallbackEnabled(true);
+    this.body.getCollisionObservable().add((ev) => {
+      if (ev.impulse > this.lastImpactImpulse) {
+        this.lastImpactImpulse = ev.impulse;
+        if (ev.point) this.lastImpactPoint.copyFrom(ev.point);
+      }
+    });
+    const anyBody = this.body as unknown as { setActivationControl?: (c: number) => void };
+    anyBody.setActivationControl?.(1); // always active: the suspension must keep working
+
+    // Wheels. Front axle at a = L*(1-frontWeight) ahead of the CoG.
+    const a = def.wheelbase * (1 - def.frontWeight);
+    const bb = def.wheelbase * def.frontWeight;
+    const s = def.suspension;
+    for (const front of [true, false]) {
+      const axleLoad = (m * GRAVITY * (front ? def.frontWeight : 1 - def.frontWeight)) / 2;
+      const k = front ? s.springFront : s.springRear;
+      const staticComp = Math.min(s.restLength * 0.8, axleLoad / k);
+      const mountY = -def.cogHeight + def.wheelRadius + s.restLength - staticComp;
+      for (const left of [true, false]) {
+        this.wheels.push({
+          front,
+          left,
+          driven: def.drive === "AWD" || (def.drive === "FWD" ? front : !front),
+          mountLocal: new Vector3((left ? -1 : 1) * def.track * 0.5, mountY, front ? a : -bb),
+          compression: staticComp,
+          prevCompression: staticComp,
+          grounded: false,
+          contactPoint: new Vector3(),
+          contactNormal: new Vector3(0, 1, 0),
+          surface: "asphalt",
+          fz: axleLoad,
+          hubOffset: s.restLength - staticComp,
+          rollSpeed: 0,
+          steerAngle: 0,
+          tire: { fx: 0, fy: 0, longSlip: 0, slipAngle: 0, sliding: 0 },
+          springRate: k,
+        });
+      }
+    }
+  }
+
+  get rpm(): number {
+    return this.drivetrain.rpm;
+  }
+
+  get gear(): number {
+    return this.drivetrain.gear;
+  }
+
+  /** Average "sliding" amount of all grounded wheels (0..1+) */
+  get slideAmount(): number {
+    let s = 0;
+    for (const w of this.wheels) if (w.grounded) s += w.tire.sliding;
+    return s / 4;
+  }
+
+  get position(): Vector3 {
+    return this.node.position;
+  }
+
+  /** Places the car (used at the start grid and for "reset to track"). */
+  /** Steering gets less sensitive with speed; more so with the steering assist. */
+  private steerSpeedFactor(): number {
+    return 1 / (1 + this.absSpeed / (45 - 25 * this.assists.steering));
+  }
+
+  /** Highest yaw rate the tires can hold at this speed (a = mu·g → yaw = mu·g / v), rad/s. */
+  private gripYawRate(): number {
+    const mu = this.def.tires.mu * this.gripScale * surfaceGrip("asphalt", this.wetness);
+    return (mu * 9.81) / Math.max(5, this.absSpeed);
+  }
+
+  /** Counter-steer the steering assist adds when the rear slides (rad). */
+  private steerAssistHelp(): number {
+    const assist = this.assists.steering;
+    return assist > 0 && this.absSpeed > 5 ? this.bodySlip * 0.7 * assist : 0;
+  }
+
+  /** Steering input (-1..1) that turns the front wheels to `angle` rad, whatever the assists. Used by the AI. */
+  inputForSteerAngle(angle: number): number {
+    const k = this.def.maxSteer * this.steerSpeedFactor();
+    return Math.max(-1, Math.min(1, (angle - this.steerAssistHelp()) / k));
+  }
+
+  teleport(position: Vector3, rotation: Quaternion): void {
+    this.node.position.copyFrom(position);
+    if (!this.node.rotationQuaternion) this.node.rotationQuaternion = new Quaternion();
+    this.node.rotationQuaternion.copyFrom(rotation);
+    this.node.computeWorldMatrix(true);
+    this.body.setPrestepType(PhysicsPrestepType.TELEPORT);
+    this.body.setLinearVelocity(Vector3.Zero());
+    this.body.setAngularVelocity(Vector3.Zero());
+    this.teleportSteps = 2;
+    this.drivetrain.gear = 1;
+    this.drivetrain.rpm = this.def.engine.idleRpm;
+    this.steerAngle = 0;
+    for (const w of this.wheels) {
+      w.prevCompression = w.compression;
+      w.tire.sliding = 0;
+      w.tire.longSlip = 0;
+    }
+  }
+
+  /** One fixed physics step. Call before the physics engine steps. */
+  step(dt: number, input: VehicleInput): void {
+    if (this.teleportSteps > 0 && --this.teleportSteps === 0) {
+      this.body.setPrestepType(PhysicsPrestepType.DISABLED);
+    }
+    const def = this.def;
+    const node = this.node;
+    node.computeWorldMatrix(true);
+    this.world.copyFrom(node.getWorldMatrix());
+    const com = node.position;
+    const right = Vector3.TransformNormalToRef(Vector3.Right(), this.world, tmpV[0]).normalize();
+    const up = Vector3.TransformNormalToRef(UP, this.world, tmpV[1]).normalize();
+    const fwd = Vector3.TransformNormalToRef(Vector3.Forward(), this.world, tmpV[2]).normalize();
+    this.body.getLinearVelocityToRef(this.linVel);
+    this.body.getAngularVelocityToRef(this.angVel);
+
+    const vLongBody = Vector3.Dot(this.linVel, fwd);
+    const vLatBody = Vector3.Dot(this.linVel, right);
+    this.speed = vLongBody;
+    this.absSpeed = this.linVel.length();
+    this.bodySlip = this.absSpeed > 3 ? Math.atan2(vLatBody, Math.abs(vLongBody)) : 0;
+
+    // ---- Gears and reverse (automatic mode reverses when braking at standstill)
+    const dtv = this.drivetrain;
+    dtv.automatic = this.assists.autoGearbox;
+    let throttle = input.throttle;
+    let brake = input.brake;
+    if (this.parked) {
+      throttle = 0;
+      brake = 1;
+      dtv.gear = 1;
+    } else if (dtv.automatic) {
+      if (dtv.gear > 0 && brake > 0.1 && throttle < 0.1 && vLongBody < 0.6) dtv.setReverse(true);
+      else if (dtv.gear < 0 && throttle > 0.1 && vLongBody > -0.6) dtv.setReverse(false);
+      if (dtv.gear < 0) {
+        // In reverse the pedals swap roles.
+        const t = throttle;
+        throttle = brake;
+        brake = t;
+      }
+    } else {
+      if (input.shiftUp && !this.prevShiftUp) dtv.shiftUp();
+      if (input.shiftDown && !this.prevShiftDown) {
+        if (dtv.gear === 1 && Math.abs(vLongBody) < 1) dtv.setReverse(true);
+        else dtv.shiftDown();
+      }
+    }
+    this.prevShiftUp = input.shiftUp;
+    this.prevShiftDown = input.shiftDown;
+
+    // ---- Steering: rate-limited, speed-sensitive, optional counter-steer help
+    let targetSteer = input.steer * def.maxSteer * this.steerSpeedFactor() + this.steerAssistHelp() + this.steerBias;
+    targetSteer = Math.max(-def.maxSteer, Math.min(def.maxSteer, targetSteer));
+    if (this.keyAssist && vLongBody > 4) {
+      // Keep the front tires near their peak slip angle: more lock only
+      // scrubs speed (or snaps the rear). Only ever reduces the angle, so
+      // counter-steering in a slide is never blocked.
+      // When the car already rotates faster than the tires can sustain
+      // (yaw > mu·g/v), take lock off in proportion, as a driver would:
+      // this stops the yaw overshoot that spins the car on a sudden input.
+      const yaw = Vector3.Dot(this.angVel, up);
+      const frontDir = Math.atan2(vLatBody + yaw * def.wheelbase * (1 - def.frontWeight), vLongBody);
+      const dir = Math.sign(targetSteer);
+      const overYaw = Math.max(0, yaw * dir - this.gripYawRate());
+      const cap = frontDir * dir + LIMITER_SLIP - (overYaw * def.wheelbase * LIMITER_YAW_GAIN) / vLongBody;
+      targetSteer = dir * Math.min(Math.abs(targetSteer), Math.max(0, cap));
+    }
+    // Quicker at parking speeds, calmer at speed.
+    const rate = (3.6 - 1.2 * Math.min(1, this.absSpeed / 40)) * this.steerRateScale * dt;
+    this.steerAngle += Math.max(-rate, Math.min(rate, targetSteer - this.steerAngle));
+
+    // ---- Traction control: keeps the throttle just below wheelspin
+    let tcsSpin = 0;
+    for (const w of this.wheels) if (w.driven && w.grounded) tcsSpin = Math.max(tcsSpin, w.tire.longSlip);
+    if (this.assists.tcs && tcsSpin > 0.05 && throttle > 0) this.tcsFactor = Math.max(0.15, this.tcsFactor - dt * 6);
+    else this.tcsFactor = Math.min(1, this.tcsFactor + dt * 2.5);
+    this.tcsActive = this.assists.tcs && this.tcsFactor < 0.95 && throttle > 0.1;
+    if (this.assists.tcs) throttle *= this.tcsFactor;
+    // ---- Key assist, throttle side: a key is all-or-nothing, so feather it
+    // like a foot would when the driven wheels spin up or the car starts to
+    // over-rotate. Allows more slip than traction control (power slides
+    // still work), and only acts on key/button throttle.
+    if (this.keyAssist && throttle > 0 && this.absSpeed > 3) {
+      const overYaw = Math.abs(Vector3.Dot(this.angVel, up)) - this.gripYawRate();
+      const tailOut = Math.abs(this.bodySlip) > 0.1;
+      if (tcsSpin > 0.14 || (overYaw > 0.04 && tailOut)) this.featherFactor = Math.max(0.2, this.featherFactor - dt * 5);
+      else this.featherFactor = Math.min(1, this.featherFactor + dt * 1.8);
+      throttle *= this.featherFactor;
+    } else this.featherFactor = 1;
+    this.appliedThrottle = throttle;
+    this.appliedBrake = brake;
+
+    // ---- Engine
+    let drivenOmega = 0;
+    let drivenCount = 0;
+    let spin = 0;
+    for (const w of this.wheels) {
+      if (!w.driven) continue;
+      drivenOmega += (w.grounded ? Vector3.Dot(this.linVel, fwd) : w.rollSpeed) / def.wheelRadius;
+      spin += w.tire.longSlip;
+      drivenCount++;
+    }
+    drivenOmega /= Math.max(1, drivenCount);
+    spin /= Math.max(1, drivenCount);
+    const anyDrivenGrounded = this.wheels.some((w) => w.driven && w.grounded);
+    const driveTorque = dtv.update(dt, drivenOmega, throttle, anyDrivenGrounded ? spin : 1) * this.powerScale;
+
+    // ---- Suspension raycasts
+    const s = def.suspension;
+    const rayLen = s.restLength + def.wheelRadius;
+    for (const w of this.wheels) {
+      const mount = Vector3.TransformCoordinatesToRef(w.mountLocal, this.world, tmpV[3]);
+      const end = mount.subtractToRef(up.scaleToRef(rayLen, tmpV[4]), tmpV[5]);
+      this.physics.raycastToRef(mount, end, this.ray, { ignoreBody: this.body });
+      w.prevCompression = w.compression;
+      if (this.ray.hasHit) {
+        w.grounded = true;
+        w.compression = Math.max(0, Math.min(s.restLength, rayLen - this.ray.hitDistance));
+        w.contactPoint.copyFrom(this.ray.hitPointWorld);
+        w.contactNormal.copyFrom(this.ray.hitNormalWorld);
+        w.surface = this.surfaceOf(this.ray.body);
+      } else {
+        w.grounded = false;
+        w.compression = 0;
+      }
+      w.hubOffset = s.restLength - w.compression;
+    }
+
+    // ---- Per-wheel forces
+    const driveShare = this.driveShares();
+    const cornerMass = def.mass / 4;
+    let absActive = false;
+    for (let i = 0; i < 4; i++) {
+      const w = this.wheels[i];
+      w.steerAngle = w.front ? this.steerAngle : 0;
+      if (!w.grounded) {
+        w.fz = 0;
+        w.tire.sliding = 0;
+        w.tire.longSlip = 0;
+        // Free wheel keeps spinning, driven wheels spin up under throttle.
+        w.rollSpeed = w.driven ? w.rollSpeed + (driveTorque > 0 ? 40 : -5) * dt : w.rollSpeed * 0.99;
+        continue;
+      }
+      // Spring + damper + anti-roll bar
+      const compVel = (w.compression - w.prevCompression) / dt;
+      const damper = compVel > 0 ? s.damperBump : s.damperRebound;
+      const partner = this.wheels[i ^ 1];
+      const arb = (w.front ? s.antiRollFront : s.antiRollRear) * (w.compression - (partner.grounded ? partner.compression : 0));
+      const surf = SURFACES[w.surface];
+      const rough = surf.roughness > 0 && this.absSpeed > 2 ? (Math.random() - 0.5) * surf.roughness * w.springRate * 0.05 : 0;
+      let fz = w.springRate * w.compression + damper * compVel + arb + rough;
+      // Bump stop when fully compressed.
+      if (w.compression >= s.restLength * 0.98) fz += 60000 * (w.compression - s.restLength * 0.98);
+      fz = Math.max(0, fz);
+      w.fz = fz;
+
+      // Contact frame (wheel heading projected on the ground)
+      const n = w.contactNormal;
+      const cosA = Math.cos(w.steerAngle);
+      const sinA = Math.sin(w.steerAngle);
+      const wFwd = tmpV[6].copyFrom(fwd).scaleInPlace(cosA).addInPlace(tmpV[7].copyFrom(right).scaleInPlace(sinA));
+      wFwd.subtractInPlace(tmpV[7].copyFrom(n).scaleInPlace(Vector3.Dot(wFwd, n))).normalize();
+      const wRight = Vector3.CrossToRef(n, wFwd, tmpV[8]).normalize();
+
+      // Contact point velocity v + w x r
+      const r = w.contactPoint.subtractToRef(com, tmpV[9]);
+      const vPt = Vector3.CrossToRef(this.angVel, r, tmpV[10]).addInPlace(this.linVel);
+      const vLong = Vector3.Dot(vPt, wFwd);
+      const vLat = Vector3.Dot(vPt, wRight);
+
+      // Longitudinal demand: engine + brakes + rolling resistance
+      let fxDemand = (driveTorque * driveShare[i]) / def.wheelRadius;
+      const brakeShare = w.front ? def.brakes.frontBias : 1 - def.brakes.frontBias;
+      let brakeForce = (brake * def.brakes.torque * 2 * brakeShare) / def.wheelRadius;
+      const mu =
+        loadSensitiveMu(def.tires.mu, fz, this.fzNominal) * surfaceGrip(w.surface, this.wetness) * this.gripScale;
+      const grip = mu * fz;
+      // ABS keeps the tire below its limit. Friction circle: grip used for
+      // cornering is not available for braking, so the ABS leaves room for the
+      // lateral force the tire is producing; otherwise the car can't steer and
+      // the (unloaded) rear lets go when braking in a curve.
+      if (this.assists.abs && Math.abs(vLong) > 2) {
+        const latUse = Math.min(0.85, Math.abs(w.tire.fy) / Math.max(1, grip));
+        const cap = grip * 0.95 * Math.sqrt(1 - latUse * latUse);
+        if (brakeForce > cap) {
+          brakeForce = cap;
+          absActive = true;
+        }
+      }
+      if (Math.abs(vLong) < 0.4) {
+        // Holding still: brakes act like static friction.
+        fxDemand += Math.max(-brakeForce, Math.min(brakeForce, (-vLong * cornerMass) / dt));
+      } else {
+        fxDemand -= Math.sign(vLong) * brakeForce;
+      }
+      fxDemand -= Math.sign(vLong) * Math.min(Math.abs(vLong) * cornerMass / dt, surf.crr * fz * (Math.abs(vLong) > 0.2 ? 1 : 0));
+
+      const handbrake = input.handbrake && !w.front && Math.abs(vLong) > 0.5;
+      computeTireForces(
+        {
+          vLong,
+          vLat,
+          fz,
+          mu,
+          fxDemand,
+          handbrake,
+          lateralScale: w.front ? 1 : def.tires.rearLateral,
+          cornerMass,
+          dt,
+        },
+        w.tire,
+      );
+
+      // Apply: suspension along the chassis up axis, tire forces in the ground plane.
+      const force = tmpV[11].copyFrom(up).scaleInPlace(fz);
+      force.addInPlace(wFwd.scaleInPlace(w.tire.fx));
+      force.addInPlace(wRight.scaleInPlace(w.tire.fy));
+      // Apply at the contact point, lifted toward the CoG a little to tame body roll (anti-roll geometry).
+      const at = w.contactPoint.add(up.scale(def.cogHeight * 0.35));
+      this.body.applyImpulse(force.scaleInPlace(dt), at);
+
+      // Visual wheel spin
+      let wheelSpeed = vLong;
+      if (handbrake || (w.tire.longSlip > 0 && brakeForce > 0 && !w.driven)) wheelSpeed = 0;
+      else if (w.driven && w.tire.longSlip > 0) wheelSpeed = vLong + Math.sign(driveTorque || 1) * Math.min(15, w.tire.longSlip * 12);
+      w.rollSpeed = wheelSpeed;
+    }
+    this.absActive = absActive;
+
+    // ---- Aerodynamics: drag at the CoG, downforce split between axles
+    const v = this.absSpeed;
+    if (v > 0.5) {
+      const drag = dragForce(def.aero.cdA, v);
+      const dragVec = this.linVel.scaleToRef(-drag / v, tmpV[3]);
+      this.body.applyImpulse(dragVec.scaleInPlace(dt), com);
+      const dfTotal = downforce(def.aero.clA, Math.max(0, vLongBody));
+      if (dfTotal > 1) {
+        const a = def.wheelbase * (1 - def.frontWeight);
+        const bb = def.wheelbase * def.frontWeight;
+        const frontPt = com.add(fwd.scale(a));
+        const rearPt = com.subtract(fwd.scale(bb));
+        this.body.applyImpulse(up.scale(-dfTotal * def.aero.frontBalance * dt), frontPt);
+        this.body.applyImpulse(up.scale(-dfTotal * (1 - def.aero.frontBalance) * dt), rearPt);
+      }
+    }
+
+    // ---- Stability control: damps yaw that goes beyond what the steering asks for
+    const stab = this.assists.stability;
+    if (stab > 0 && v > 6) {
+      const yawRate = Vector3.Dot(this.angVel, up);
+      const L = def.wheelbase;
+      // What the driver asks for (kinematic yaw rate), capped at what the
+      // tires can hold (a = mu·g, so yaw = mu·g / v). Earlier versions used a
+      // fixed understeer factor that halved the yaw at 100 km/h: the car
+      // refused to turn on the easy difficulties.
+      const kinematic = (vLongBody * Math.tan(this.steerAngle)) / L;
+      const gripYaw = this.gripYawRate() * 1.08;
+      const target = Math.sign(kinematic) * Math.min(Math.abs(kinematic), gripYaw);
+      const excess = yawRate - target;
+      // Oversteer (yawing more than asked, or the wrong way) is corrected
+      // firmly; understeer only gets a gentle nudge.
+      const over = Math.sign(excess) === Math.sign(yawRate) || Math.abs(target) < 0.02;
+      if (Math.abs(excess) > 0.06) {
+        const iy = (def.mass / 12) * (def.body.width ** 2 + def.body.length ** 2);
+        const corr = -excess * iy * (over ? 3.5 : 1.2) * stab;
+        this.body.applyAngularImpulse(up.scale(corr * dt));
+      }
+    }
+
+    // ---- Air control: keep the car from tumbling when airborne
+    if (!this.wheels.some((w) => w.grounded)) {
+      this.body.applyAngularImpulse(this.angVel.scale(-def.mass * 0.6 * dt));
+    }
+  }
+
+  private driveShares(): number[] {
+    // Order: front-left, front-right, rear-left, rear-right
+    switch (this.def.drive) {
+      case "FWD":
+        return [0.5, 0.5, 0, 0];
+      case "RWD":
+        return [0, 0, 0.5, 0.5];
+      default:
+        return [0.2, 0.2, 0.3, 0.3];
+    }
+  }
+}

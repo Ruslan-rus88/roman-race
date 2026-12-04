@@ -1,0 +1,832 @@
+import { Engine, TransformNode, Vector3 } from "@babylonjs/core";
+import HavokPhysics from "@babylonjs/havok";
+import havokWasmUrl from "@babylonjs/havok/lib/esm/HavokPhysics.wasm?url";
+import { World } from "./World";
+import { SaveManager, type ChampionshipState, type Settings } from "../save/SaveManager";
+import { Input } from "../input/Input";
+import { AudioManager } from "../audio/AudioManager";
+import { DynamicResolution, PRESETS, detectTier, isMobileDevice, type QualityPreset, type Tier } from "../graphics/Quality";
+import { Menus, ordinal, type ResultsInfo, type SetupChoice, type SetupKind } from "../ui/Menus";
+import { Hud } from "../ui/Hud";
+import { RaceSession, type RaceConfig, type RaceMode } from "../game/RaceSession";
+import { getTrack, TRACKS, type TimeOfDay, type Weather } from "../tracks/TrackDefinitions";
+import { DIFFICULTIES } from "../game/Difficulty";
+import { CarVisual } from "../vehicles/CarVisual";
+import { getCar } from "../vehicles/CarDefinitions";
+import { CAMERA_NAMES, OrbitShowcase } from "../graphics/Cameras";
+import type { GhostData } from "../game/Ghost";
+import { ReplayPlayer } from "../game/Replay";
+import { CAREER, CAREER_EVENTS, CHAMPIONSHIPS, CHAMPIONSHIP_POINTS, CHAMPIONSHIP_RIVALS, lapTargets, starsFor, type CareerEvent, type ChampionshipDef } from "../game/Career";
+import { surfaceGrip } from "../physics/Surfaces";
+import { beginBoot, bootStage, finishBoot } from "./BootGuard";
+import { showBanner } from "../ui/Banner";
+import { formatTime } from "../ui/dom";
+import { shapeAxis } from "../input/Filters";
+
+type State = "boot" | "menu" | "loading" | "race" | "paused" | "results" | "replay";
+
+/** What the current race belongs to (decides rewards and what comes next). */
+type Activity =
+  | { kind: "quick" }
+  | { kind: "timetrial" }
+  | { kind: "career"; event: CareerEvent }
+  | { kind: "championship"; def: ChampionshipDef };
+
+const STAR_PAY = [0.15, 0.45, 0.7, 1];
+
+export class Game {
+  private engine!: Engine;
+  private havok: unknown;
+  readonly save: SaveManager;
+  readonly input = new Input();
+  readonly audio = new AudioManager();
+  private menus!: Menus;
+  private hud: Hud | null = null;
+  private world: World | null = null;
+  private worldKey = "";
+  private session: RaceSession | null = null;
+  private state: State = "boot";
+  private quality!: QualityPreset;
+  private dynRes!: DynamicResolution;
+  private showcaseNode: TransformNode | null = null;
+  private showcaseCar: CarVisual | null = null;
+  private showcase: OrbitShowcase | null = null;
+  private setup: SetupChoice;
+  private lastConfig: RaceConfig | null = null;
+  private activity: Activity = { kind: "quick" };
+  private targets: [number, number, number] | null = null;
+  private lastResults: { info: ResultsInfo; actions: Parameters<Menus["showResults"]>[1] } | null = null;
+  private replay: ReplayPlayer | null = null;
+  private replayTick: (() => void) | null = null;
+  private wakeLock: { release: () => Promise<void> } | null = null;
+  private building = false;
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly uiRoot: HTMLElement,
+  ) {
+    const store = window.localStorage;
+    this.save = new SaveManager(store, isMobileDevice());
+    const pr = this.save.data.progress;
+    const g = this.save.data.garage;
+    if (!g.owned.includes(g.selected)) g.selected = g.owned[0];
+    this.setup = {
+      mode: "race",
+      trackKey: TRACKS[0].key,
+      carId: g.selected,
+      paint: g.paint[g.selected] ?? getCar(g.selected).colors.paint,
+      difficulty: pr.lastDifficulty,
+      laps: pr.lastLaps,
+      opponents: pr.lastOpponents,
+      timeOfDay: "noon",
+      weather: "clear",
+    };
+  }
+
+  async start(): Promise<void> {
+    // A previous start that never finished (the phone killed the tab, or it
+    // hung): fall back to the lightest settings this time.
+    const boot = beginBoot();
+    if (boot.crashed && this.save.data.settings.quality !== "low") {
+      this.save.data.settings.quality = "low";
+      this.save.save();
+      showBanner(`The last start did not finish (at “${boot.stage}”), so the graphics quality was set to Low. You can change it in Settings.`);
+    } else if (boot.crashed && boot.attempts >= 3) {
+      showBanner(`Roman Race keeps failing to start on this device (last step: “${boot.stage}”). Close other tabs and apps, then reload.`, "error");
+    }
+    bootStage("graphics");
+    this.engine = new Engine(this.canvas, true, { stencil: true, preserveDrawingBuffer: false, powerPreference: "high-performance", antialias: false }, false);
+    this.engine.enableOfflineSupport = false;
+    this.menus = new Menus(this.uiRoot, this.save, () => this.audio.click());
+    this.menus.showLoading("Starting engines");
+    this.menus.setLoading(0.02, "Loading physics engine");
+    this.engine.onContextLostObservable.add(() => showBanner("The graphics memory was reset by the device. If the screen stays black, reload the page.", "error"));
+    this.startLoadingWatchdog();
+    bootStage("physics engine");
+    this.havok = await HavokPhysics({ locateFile: () => havokWasmUrl });
+
+    this.applyQuality();
+    if (this.save.recoveredFrom === "backup") console.warn("Save was damaged; restored the backup copy.");
+    void (navigator.storage as StorageManager | undefined)?.persist?.().catch(() => false);
+
+    this.input.createTouchControls(this.uiRoot);
+    this.applySettings(this.save.data.settings);
+    this.input.on("pause", () => (this.state === "replay" ? this.exitReplay() : this.togglePause()));
+    this.input.on("camera", () => this.cycleCamera());
+    this.input.on("reset", () => this.session?.resetPlayer());
+
+    // Audio can only start after a user gesture.
+    const unlock = () => {
+      this.audio.unlock();
+      this.audio.setVolumes(this.save.data.settings.masterVolume, this.save.data.settings.sfxVolume, this.save.data.settings.musicVolume);
+    };
+    window.addEventListener("pointerdown", unlock, { once: false });
+    window.addEventListener("keydown", unlock, { once: false });
+
+    window.addEventListener("resize", () => this.engine.resize());
+    window.addEventListener("orientationchange", () => setTimeout(() => this.engine.resize(), 300));
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        this.save.save();
+        if (this.state === "race") this.togglePause();
+      }
+    });
+    window.addEventListener("pagehide", () => this.save.save());
+
+    await this.ensureWorld(this.setup.trackKey, this.setup.timeOfDay);
+    this.showMenu();
+    finishBoot();
+    let last = performance.now();
+    this.engine.runRenderLoop(() => {
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      this.frame(dt);
+    });
+  }
+
+  private loadingStage = "Loading physics engine";
+  private loadingProgressAt = performance.now();
+
+  /** While loading, notice when nothing has happened for a long time and offer a way out. */
+  private startLoadingWatchdog(): void {
+    const timer = setInterval(() => {
+      if (this.state !== "boot" && this.state !== "loading") {
+        if (this.state === "menu") clearInterval(timer);
+        return;
+      }
+      if (performance.now() - this.loadingProgressAt < 20000) return;
+      this.menus.showLoadingStalled(this.loadingStage, {
+        lowQuality: () => {
+          this.save.data.settings.quality = "low";
+          this.save.save();
+          location.reload();
+        },
+        reload: () => location.reload(),
+      });
+    }, 2000);
+  }
+
+  private applyQuality(): void {
+    // ?quality=low|medium|high|ultra in the URL overrides the setting (handy for testing).
+    const urlQ = new URLSearchParams(location.search).get("quality");
+    const setting = urlQ && urlQ in PRESETS ? (urlQ as Tier) : this.save.data.settings.quality;
+    const tier: Tier = setting === "auto" ? detectTier(this.engine) : setting;
+    this.quality = PRESETS[tier];
+    if (!this.dynRes) this.dynRes = new DynamicResolution(this.engine, this.quality);
+    else this.dynRes.setPreset(this.quality);
+  }
+
+  private applySettings(s: Settings): void {
+    this.input.steeringMode = s.steeringMode;
+    this.input.sensitivity = s.steeringSensitivity;
+    this.input.vibration = s.vibration;
+    this.input.bindings = s.keyBindings;
+    this.input.steerResponse = s.steerResponse;
+    this.input.gamepadDeadzone = s.gamepadDeadzone;
+    this.input.gamepadLinearity = s.gamepadLinearity;
+    this.input.applySteeringMode();
+    this.audio.setVolumes(s.masterVolume, s.sfxVolume, s.musicVolume);
+    if (this.hud) {
+      this.hud.units = s.units;
+      this.hud.showFps = s.showFps;
+      this.hud.colorblind = s.colorblind;
+      this.hud.setScale(s.hudScale);
+    }
+    document.body.classList.toggle("colorblind", s.colorblind);
+    document.body.classList.toggle("reduced-motion", s.reducedMotion);
+    if (this.world) {
+      this.world.camera.mode = s.camera;
+      this.world.camera.reducedMotion = s.reducedMotion;
+      this.world.post.setMotionBlur(!s.reducedMotion);
+    }
+  }
+
+  // ---------------------------------------------------------------- World management
+  private async ensureWorld(trackKey: string, tod: TimeOfDay, weather: Weather = "clear"): Promise<void> {
+    const key = `${trackKey}|${tod}|${weather}|${this.quality.tier}`;
+    if (this.world && this.worldKey === key) return;
+    this.building = true;
+    const prevState = this.state;
+    this.state = "loading";
+    this.disposeShowcase();
+    this.session?.dispose();
+    this.session = null;
+    this.world?.dispose();
+    this.world = null;
+    const def = getTrack(trackKey);
+    this.menus.showLoading(`${def.name} · ${def.layout}`);
+    const progress = async (f: number, label: string) => {
+      this.menus.setLoading(f, label);
+      this.loadingStage = label;
+      this.loadingProgressAt = performance.now();
+      bootStage(label);
+      // Let the browser paint the progress bar (with a timer as a fallback:
+      // some browsers pause animation frames, e.g. in a background tab).
+      await new Promise((r) => {
+        requestAnimationFrame(() => r(null));
+        setTimeout(() => r(null), 100);
+      });
+    };
+    this.world = await World.create(this.engine, def, tod, weather, this.quality, this.havok, progress);
+    this.worldKey = key;
+    this.applySettings(this.save.data.settings);
+    this.building = false;
+    this.state = prevState === "boot" ? "menu" : prevState;
+  }
+
+  private createShowcase(): void {
+    if (!this.world) return;
+    this.disposeShowcase();
+    const grid = this.world.track.grid[0];
+    const def = getCar(this.setup.carId);
+    this.showcaseNode = new TransformNode("showcase", this.world.scene);
+    this.showcaseNode.position = grid.pos.add(new Vector3(0, def.cogHeight + 0.012, 0));
+    this.showcaseNode.rotationQuaternion = grid.rot.clone();
+    this.showcaseCar = new CarVisual(this.world.scene, def, this.showcaseNode, this.setup.paint, "showcase");
+    this.world.env.addShadowCaster(this.showcaseCar.body, false);
+    for (let k = 0; k < 4; k++) {
+      const front = k < 2;
+      const left = k % 2 === 0;
+      this.showcaseCar.wheels[k].position = new Vector3(
+        (left ? -1 : 1) * def.track * 0.5,
+        -def.cogHeight + def.wheelRadius,
+        front ? def.wheelbase * (1 - def.frontWeight) : -def.wheelbase * def.frontWeight,
+      );
+    }
+    this.showcase = new OrbitShowcase(this.world.camera.camera);
+    this.world.scene.activeCamera = this.world.camera.camera;
+  }
+
+  private disposeShowcase(): void {
+    this.showcaseCar?.dispose();
+    this.showcaseNode?.dispose();
+    this.showcaseCar = null;
+    this.showcaseNode = null;
+    this.showcase = null;
+  }
+
+  /** Shows another car (or paint) on the menu turntable. */
+  private previewCar(carId: string, paint?: string): void {
+    const p = paint ?? this.save.data.garage.paint[carId] ?? getCar(carId).colors.paint;
+    if (carId !== this.setup.carId || !this.showcaseCar) {
+      this.setup.carId = carId;
+      this.setup.paint = p;
+      this.createShowcase();
+    } else {
+      this.setup.paint = p;
+      this.showcaseCar.setPaint(p);
+    }
+  }
+
+  // ---------------------------------------------------------------- Screens
+  private showMenu(): void {
+    this.state = "menu";
+    this.endRaceUi();
+    // The turntable always shows the selected car (briefings may have previewed others).
+    const g = this.save.data.garage;
+    if (!this.showcaseCar || this.setup.carId !== g.selected) this.previewCar(g.selected);
+    this.input.setTouchVisible(false);
+    this.audio.playMusic("menu");
+    this.menus.showMain({
+      career: () => this.showCareer(),
+      race: () => this.showSetup("quick"),
+      championship: () => this.showChampionships(),
+      trial: () => this.showSetup("timetrial"),
+      garage: () => this.showGarage(),
+      records: () => this.menus.showRecords(() => this.showMenu()),
+      settings: () => this.showSettings(() => this.showMenu()),
+      credits: () => this.menus.showCredits(() => this.showMenu()),
+    });
+  }
+
+  private showSetup(kind: SetupKind): void {
+    this.menus.showSetup(
+      kind,
+      this.setup,
+      (c) => {
+        const carChanged = c.carId !== this.setup.carId;
+        this.setup = c;
+        if (carChanged) this.createShowcase();
+        else this.showcaseCar?.setPaint(c.paint);
+      },
+      (c) => {
+        this.setup = c;
+        void this.startRace(c, kind === "timetrial" ? { kind: "timetrial" } : { kind: "quick" });
+      },
+      () => this.showMenu(),
+    );
+  }
+
+  private showGarage(): void {
+    this.menus.showGarage(this.setup.carId, (id, paint) => this.previewCar(id, paint), () => {
+      const g = this.save.data.garage;
+      this.previewCar(g.selected);
+      this.showMenu();
+    });
+  }
+
+  private showCareer(): void {
+    this.menus.showCareer((e) => this.showBriefing(e), () => this.showMenu());
+  }
+
+  private showBriefing(e: CareerEvent): void {
+    this.menus.showEventBriefing(
+      e,
+      this.save.data.garage.selected,
+      (id) => this.previewCar(id),
+      (id) => this.startCareerEvent(e, id),
+      () => this.showCareer(),
+    );
+  }
+
+  private showChampionships(): void {
+    this.menus.showChampionships(
+      {
+        enter: (def, carId) => {
+          const points: Record<string, number> = { You: 0 };
+          for (const n of CHAMPIONSHIP_RIVALS.slice(0, def.opponents)) points[n] = 0;
+          this.save.data.progress.championship = { id: def.id, round: 0, carId, difficulty: def.difficulty, points, results: [] };
+          this.save.save();
+          this.startChampionshipRound();
+        },
+        resume: () => this.startChampionshipRound(),
+        retire: () => {
+          this.save.data.progress.championship = null;
+          this.save.save();
+          this.showChampionships();
+        },
+        preview: (id) => this.previewCar(id),
+        back: () => this.showMenu(),
+      },
+      this.save.data.garage.selected,
+    );
+  }
+
+  private showSettings(back: () => void): void {
+    this.menus.showSettings(
+      (s) => {
+        const qualityChanged = this.quality.tier !== (s.quality === "auto" ? detectTier(this.engine) : s.quality);
+        this.applySettings(s);
+        this.save.save();
+        if (qualityChanged) {
+          this.applyQuality();
+          if (this.state === "menu") {
+            void this.ensureWorld(this.setup.trackKey, this.setup.timeOfDay).then(() => {
+              this.createShowcase();
+              this.showSettings(back);
+            });
+          }
+        }
+      },
+      back,
+      () => {
+        this.save.reset();
+        const g = this.save.data.garage;
+        this.previewCar(g.selected);
+      },
+      () => this.showControls(() => this.showSettings(back)),
+    );
+  }
+
+  private showControls(back: () => void): void {
+    this.menus.showControls({
+      onChange: (s) => this.applySettings(s),
+      onBack: back,
+      captureKey: (cb) => (this.input.capture = cb),
+      stick: () => {
+        const pad = (navigator.getGamepads?.() ?? []).find((p) => p && p.mapping === "standard");
+        if (!pad) return null;
+        const st = this.save.data.settings;
+        const raw = pad.axes[0] ?? 0;
+        return { raw, shaped: shapeAxis(raw, st.gamepadDeadzone, st.gamepadLinearity, st.steeringSensitivity), name: pad.id.replace(/s*(.*)s*/g, " ").trim() || "Gamepad" };
+      },
+    });
+  }
+
+  // ---------------------------------------------------------------- Race lifecycle
+  private baseConfig(carId: string): Pick<RaceConfig, "carId" | "paint" | "manualGearbox" | "upgrades" | "assists" | "steeringLimiter" | "steerRateScale"> {
+    const g = this.save.data.garage;
+    const st = this.save.data.settings;
+    return {
+      carId,
+      paint: g.paint[carId] ?? getCar(carId).colors.paint,
+      manualGearbox: st.manualGearbox,
+      upgrades: g.upgrades[carId],
+      assists: st.assistMode === "custom" ? st.customAssists : undefined,
+      steeringLimiter: st.steeringLimiter,
+      steerRateScale: { smooth: 0.8, normal: 1, quick: 1.25 }[st.steerResponse] ?? 1,
+    };
+  }
+
+  private async startRace(c: SetupChoice, activity: Activity): Promise<void> {
+    const g = this.save.data.garage;
+    g.selected = c.carId;
+    g.paint[c.carId] = c.paint;
+    const pr = this.save.data.progress;
+    pr.lastDifficulty = c.difficulty;
+    pr.lastLaps = c.laps;
+    pr.lastOpponents = c.opponents;
+    this.save.save();
+    const mode: RaceMode = activity.kind === "timetrial" ? "timetrial" : c.mode;
+    const opponents = Math.min(c.opponents, this.quality.opponentsCap);
+    await this.launch(
+      {
+        ...this.baseConfig(c.carId),
+        mode,
+        track: getTrack(c.trackKey),
+        difficulty: DIFFICULTIES[c.difficulty],
+        // Elimination: one car out per lap until one remains.
+        laps: mode === "elimination" ? opponents : c.laps,
+        opponents,
+        timeOfDay: c.timeOfDay,
+        weather: c.weather,
+      },
+      activity,
+    );
+  }
+
+  private startCareerEvent(e: CareerEvent, carId: string): void {
+    this.save.data.garage.selected = carId;
+    this.save.save();
+    const mode: RaceMode = e.type === "timeattack" ? "timetrial" : e.type === "duel" ? "race" : e.type;
+    const opponents = Math.min(e.opponents, this.quality.opponentsCap);
+    void this.launch(
+      {
+        ...this.baseConfig(carId),
+        mode,
+        track: getTrack(e.trackKey),
+        difficulty: DIFFICULTIES[e.difficulty],
+        laps: mode === "elimination" ? opponents : e.laps,
+        opponents,
+        timeOfDay: e.timeOfDay,
+        weather: e.weather,
+        aiClass: e.maxClass,
+      },
+      { kind: "career", event: e },
+    );
+  }
+
+  private startChampionshipRound(): void {
+    const st = this.save.data.progress.championship;
+    const def = st && CHAMPIONSHIPS.find((c) => c.id === st.id);
+    if (!st || !def) return this.showMenu();
+    const round = def.rounds[st.round];
+    void this.launch(
+      {
+        ...this.baseConfig(st.carId),
+        mode: "race",
+        track: getTrack(round.trackKey),
+        difficulty: DIFFICULTIES[def.difficulty],
+        laps: round.laps,
+        opponents: def.opponents,
+        timeOfDay: round.timeOfDay,
+        weather: round.weather,
+        aiClass: def.maxClass,
+        aiNames: CHAMPIONSHIP_RIVALS,
+      },
+      { kind: "championship", def },
+    );
+  }
+
+  private async launch(config: RaceConfig, activity: Activity): Promise<void> {
+    if (this.building) return;
+    this.audio.unlock();
+    if (isMobileDevice()) {
+      try {
+        await document.documentElement.requestFullscreen?.({ navigationUI: "hide" });
+        await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.("landscape");
+      } catch {
+        /* optional */
+      }
+      if (this.save.data.settings.steeringMode === "tilt") await this.input.requestTiltPermission();
+    }
+    this.activity = activity;
+    this.lastConfig = config;
+    await this.ensureWorld(config.track.key, config.timeOfDay, config.weather);
+    this.beginSession(config);
+  }
+
+  private beginSession(config: RaceConfig): void {
+    if (!this.world) return;
+    this.exitReplayState();
+    this.disposeShowcase();
+    this.session?.dispose();
+    this.endRaceUi();
+    const ghost = config.mode === "timetrial" ? this.save.loadGhost<GhostData>(config.track.key) : null;
+    const session = new RaceSession(this.world, config, this.input, this.audio, ghost);
+    this.session = session;
+    this.menus.hide();
+    this.hud = new Hud(this.uiRoot, {
+      pause: () => this.togglePause(),
+      camera: () => this.cycleCamera(),
+      reset: () => this.session?.resetPlayer(),
+    });
+    this.hud.setTrack(this.world.spline);
+    this.applySettings(this.save.data.settings);
+    // Time-attack targets depend on the car (and its upgrades) and the weather.
+    this.targets = null;
+    if (this.activity.kind === "career" && this.activity.event.type === "timeattack") {
+      const look = this.world.weatherFx.look;
+      this.targets = lapTargets(this.world.line, session.player.def, surfaceGrip("asphalt", look.wetness) * look.grip);
+    }
+    this.hud.setTargets(this.targets);
+    this.input.setTouchVisible(this.input.usingTouch || isMobileDevice());
+    this.audio.playMusic("race");
+    this.audio.setMusicIntensity(0);
+    session.onCountdown = (n) => this.hud?.countdown(n);
+    session.onLap = (lap, time, best) => {
+      if (config.mode === "elimination") return;
+      if (lap < config.laps) this.hud?.message(`${best ? "Best lap! " : ""}Lap ${lap}: ${formatTime(time)}`);
+      if (lap === config.laps - 1) {
+        this.audio.setMusicIntensity(1);
+        setTimeout(() => this.hud?.message("Final lap!"), 2300);
+      }
+    };
+    session.onCheckpoint = (i, total, split, delta) => this.hud?.checkpoint(i, total, split, delta);
+    session.onEliminated = (name, isPlayer) => {
+      this.hud?.message(isPlayer ? "You are eliminated!" : `${name} is eliminated`, 2.6);
+      if (session.activeCars.length === 2) this.audio.setMusicIntensity(1);
+    };
+    session.onFinish = () => setTimeout(() => this.finishRace(), 1800);
+    this.state = "race";
+    this.requestWakeLock();
+  }
+
+  private finishRace(): void {
+    const s = this.session;
+    if (!s || !this.lastConfig || this.session !== s || this.state === "menu") return;
+    const cfg = this.lastConfig;
+    const results = s.results();
+    const me = results.find((r) => r.isPlayer)!;
+    const diff = cfg.difficulty;
+    const field = s.cars.length;
+    const lapFactor = 0.6 + Math.min(cfg.laps, 8) * 0.2;
+    const placeFactor = Math.max(0, (field - me.position + 1) / field);
+    let credits = 0;
+    let xp = 0;
+    let stars: number | null = null;
+    const lines: string[] = [];
+    let title = "";
+    let win = me.position === 1;
+    let next: { label: string; run: () => void } | undefined;
+    let again: (() => void) | undefined = () => this.beginSession(cfg);
+    const p = this.save.data.profile;
+    p.races++;
+
+    // Title by mode.
+    if (cfg.mode === "drift") {
+      title = `Drift score ${s.drift.score.toLocaleString()}`;
+      win = false;
+    } else if (cfg.mode === "timetrial") {
+      title = s.player.bestLap ? `Best lap ${formatTime(s.player.bestLap)}` : "Time Trial";
+      win = false;
+    } else if (cfg.mode === "elimination") {
+      title = me.eliminated ? `Eliminated · ${ordinal(me.position)}` : "Last one standing!";
+    } else {
+      title = me.position === 1 ? "Victory!" : `${ordinal(me.position)} place`;
+    }
+
+    const act = this.activity;
+    if (act.kind === "career") {
+      const e = act.event;
+      const value = e.type === "drift" ? s.drift.score : e.type === "timeattack" ? s.player.bestLap || 0 : me.position;
+      stars = starsFor(e, value, this.targets ?? undefined);
+      const before = this.save.totalStars;
+      const prevStars = this.save.data.progress.career[e.id]?.stars ?? 0;
+      this.save.recordEvent(e.id, stars, e.type === "timeattack" && !value ? 9999 : value, e.type !== "drift");
+      credits = e.reward * STAR_PAY[stars] * (stars > prevStars ? 1 : 0.35);
+      xp = (120 + stars * 110) * (1 + (e.tier - 1) * 0.35);
+      if (this.targets) lines.push(`Targets ★★★ ${formatTime(this.targets[0])} · ★★ ${formatTime(this.targets[1])} · ★ ${formatTime(this.targets[2])}`);
+      if (e.type === "drift" && e.driftTargets) lines.push(`Targets ★ ${e.driftTargets[0].toLocaleString()} · ★★ ${e.driftTargets[1].toLocaleString()} · ★★★ ${e.driftTargets[2].toLocaleString()}`);
+      const after = this.save.totalStars;
+      const unlocked = CAREER.find((t) => before < t.starsToUnlock && after >= t.starsToUnlock);
+      if (unlocked) lines.push(`New career tier unlocked: ${unlocked.name}!`);
+      if (stars === 3) win = true;
+      const i = CAREER_EVENTS.indexOf(e);
+      const n = CAREER_EVENTS[i + 1];
+      const nTier = n && CAREER.find((t) => t.tier === n.tier);
+      if (n && nTier && after >= nTier.starsToUnlock) next = { label: "Next event", run: () => this.goToBriefing(n) };
+    } else if (act.kind === "championship") {
+      const st = this.save.data.progress.championship!;
+      const def = act.def;
+      for (const r of results) {
+        if (r.name in st.points || r.isPlayer) st.points[r.isPlayer ? "You" : r.name] = (st.points[r.isPlayer ? "You" : r.name] ?? 0) + (CHAMPIONSHIP_POINTS[r.position - 1] ?? 0);
+      }
+      st.results.push(me.position);
+      st.round++;
+      credits = (600 + 1800 * placeFactor) * diff.rewardMultiplier * lapFactor;
+      xp = (120 + 260 * placeFactor) * diff.rewardMultiplier * lapFactor;
+      lines.push(`+${CHAMPIONSHIP_POINTS[me.position - 1] ?? 0} championship points`);
+      const finished = st.round >= def.rounds.length;
+      let prize = 0;
+      if (finished) {
+        const order = Object.entries(st.points).sort((a, b) => b[1] - a[1]);
+        const place = order.findIndex(([n]) => n === "You") + 1;
+        prize = def.prizes[place - 1] ?? 0;
+        if (place === 1 && !this.save.data.progress.championshipsWon.includes(def.id)) this.save.data.progress.championshipsWon.push(def.id);
+        if (prize) lines.push(`Championship prize: ${prize.toLocaleString()} ¢`);
+        credits += prize;
+        this.save.data.progress.championship = null;
+      }
+      const snapshot: ChampionshipState = JSON.parse(JSON.stringify(st));
+      again = undefined;
+      next = {
+        label: "Standings",
+        run: () =>
+          this.menus.showStandings(def, snapshot, finished, {
+            next: () => this.startChampionshipRound(),
+            menu: () => this.quitToMenu(),
+          }),
+      };
+    } else if (cfg.mode === "drift") {
+      credits = Math.min(5000, s.drift.score * 0.15) * diff.rewardMultiplier;
+      xp = Math.min(700, 60 + s.drift.score * 0.03);
+    } else if (cfg.mode === "timetrial") {
+      credits = 300 * cfg.laps;
+      xp = 80 * cfg.laps;
+    } else {
+      credits = (800 + 2200 * placeFactor) * diff.rewardMultiplier * lapFactor;
+      xp = (100 + 300 * placeFactor) * diff.rewardMultiplier * lapFactor;
+    }
+
+    if ((cfg.mode === "race" || cfg.mode === "elimination") && me.position === 1) p.wins++;
+    const newRecord = this.save.recordRace(cfg.track.key, cfg.carId, s.player.bestLap, cfg.mode === "race" && me.finished ? me.time : 0);
+    const { levelUp } = this.save.addRewards(credits, xp);
+    if (s.bestGhostCandidate) {
+      const old = this.save.loadGhost<GhostData>(cfg.track.key);
+      if (!old || s.bestGhostCandidate.lapTime < old.lapTime) this.save.saveGhost(cfg.track.key, s.bestGhostCandidate);
+    }
+    this.save.save();
+    this.state = "results";
+    this.input.setTouchVisible(false);
+    this.releaseWakeLock();
+    this.audio.setMusicIntensity(0);
+    const info: ResultsInfo = {
+      title,
+      win,
+      mode: cfg.mode,
+      results,
+      lapTimes: s.player.lapTimes,
+      reward: { credits: Math.round(credits), xp: Math.round(xp), levelUp, newRecord },
+      stars,
+      lines,
+    };
+    const actions = { again, next, replay: () => this.startReplay(), menu: () => this.quitToMenu() };
+    this.lastResults = { info, actions };
+    this.menus.showResults(info, actions);
+  }
+
+  private goToBriefing(e: CareerEvent): void {
+    this.session?.dispose();
+    this.session = null;
+    this.endRaceUi();
+    this.state = "menu";
+    this.audio.playMusic("menu");
+    if (!this.showcaseCar) this.createShowcase();
+    this.showBriefing(e);
+  }
+
+  // ---------------------------------------------------------------- Replay
+  private startReplay(): void {
+    const s = this.session;
+    const w = this.world;
+    if (!s || !w || s.replay.frames < 4) return;
+    this.state = "replay";
+    if (this.hud) this.hud.root.style.display = "none";
+    // Silence the cars: the replay has only music and ambience.
+    for (const car of s.cars) car.engine?.update(car.def.engine.idleRpm, 0, 0, false);
+    this.audio.updateRaceLayers(0, 0, 0);
+    const cars = s.cars.map((c) => {
+      c.vehicle.node.setEnabled(true);
+      return { id: c.id, name: c.name, node: c.vehicle.node, visual: c.visual, data: s.replay.data(c.id) };
+    });
+    const player = new ReplayPlayer(cars, s.replay.frames, w.camera.camera, w.spline, w.terrain.heightAt, s.config.track.runoff);
+    player.focus = s.cars.indexOf(s.player);
+    this.replay = player;
+    const speeds = [1, 0.5, 0.25, 2];
+    let speedIndex = 0;
+    this.replayTick = this.menus.showReplayBar({
+      length: player.length,
+      time: () => player.time,
+      focusName: () => player.focusName,
+      camera: () => {
+        const m = player.cycleCamera();
+        return m === "tv" ? "TV" : m === "chase" ? "Chase" : "Orbit";
+      },
+      paused: () => player.paused,
+      togglePause: () => {
+        if (player.time >= player.length) player.seek(0);
+        player.paused = !player.paused;
+      },
+      seek: (t) => player.seek(t),
+      speed: () => {
+        speedIndex = (speedIndex + 1) % speeds.length;
+        player.speed = speeds[speedIndex];
+        return player.speed;
+      },
+      nextCar: () => player.nextCar(),
+      exit: () => this.exitReplay(),
+    });
+  }
+
+  /** Leaves the replay without showing anything (a new race or the menu follows). */
+  private exitReplayState(): void {
+    if (!this.replay) return;
+    this.replay = null;
+    this.replayTick = null;
+    for (const c of this.session?.cars ?? []) if (c.eliminated && !c.isPlayer) c.vehicle.node.setEnabled(false);
+    if (this.hud) this.hud.root.style.display = "";
+  }
+
+  private exitReplay(): void {
+    if (this.state !== "replay") return;
+    this.exitReplayState();
+    this.state = "results";
+    if (this.lastResults) this.menus.showResults(this.lastResults.info, this.lastResults.actions);
+  }
+
+  private quitToMenu(): void {
+    this.exitReplayState();
+    this.session?.dispose();
+    this.session = null;
+    this.releaseWakeLock();
+    this.showMenu();
+  }
+
+  private togglePause(): void {
+    if (this.state === "race") {
+      this.state = "paused";
+      this.audio.ctx?.suspend();
+      this.input.setTouchVisible(false);
+      this.menus.showPause({
+        resume: () => this.togglePause(),
+        restart: () => {
+          this.audio.ctx?.resume();
+          if (this.lastConfig) this.beginSession(this.lastConfig);
+        },
+        settings: () => this.showSettings(() => {
+          this.state = "race";
+          this.togglePause();
+        }),
+        quit: () => {
+          this.audio.ctx?.resume();
+          this.quitToMenu();
+        },
+      });
+    } else if (this.state === "paused") {
+      this.state = "race";
+      this.audio.ctx?.resume();
+      this.menus.hide();
+      this.input.setTouchVisible(this.input.usingTouch || isMobileDevice());
+    }
+  }
+
+  private cycleCamera(): void {
+    if (!this.world) return;
+    if (this.state === "replay") {
+      this.replay?.cycleCamera();
+      return;
+    }
+    if (this.state !== "race" && this.state !== "paused") return;
+    const mode = this.world.camera.cycle();
+    this.save.data.settings.camera = mode;
+    this.hud?.message(`View: ${CAMERA_NAMES[mode]}`, 1.2);
+  }
+
+  private endRaceUi(): void {
+    this.hud?.dispose();
+    this.hud = null;
+  }
+
+  private requestWakeLock(): void {
+    const wl = (navigator as Navigator & { wakeLock?: { request: (t: string) => Promise<{ release: () => Promise<void> }> } }).wakeLock;
+    wl?.request("screen").then((l) => (this.wakeLock = l)).catch(() => undefined);
+  }
+
+  private releaseWakeLock(): void {
+    void this.wakeLock?.release().catch(() => undefined);
+    this.wakeLock = null;
+  }
+
+  // ---------------------------------------------------------------- Frame
+  private frame(dt: number): void {
+    const w = this.world;
+    if (!w || this.building) return;
+    if (this.state === "replay" && this.replay) {
+      this.replay.update(dt);
+      const focus = this.replay.cars[this.replay.focus]?.node.position ?? w.camera.camera.position;
+      w.updateEnvironment(dt, focus);
+      this.replayTick?.();
+    } else if (this.state === "race" || this.state === "results") {
+      this.session?.update(dt);
+      if (this.hud && this.session) this.hud.update(this.session, dt, this.engine.getFps());
+    } else if (this.showcase && this.showcaseNode) {
+      this.showcase.update(this.showcaseNode.position, dt, w.terrain.heightAt);
+      w.updateEnvironment(dt, this.showcaseNode.position);
+    }
+    this.dynRes.update(dt * 1000);
+    w.scene.render();
+  }
+}
+

@@ -1,0 +1,218 @@
+import { Mesh, PBRMaterial, PhysicsAggregate, PhysicsBody, PhysicsShapeType, Scene, VertexData } from "@babylonjs/core";
+import { fbm, ridged, smoothstep, lerp, clamp } from "../core/Noise";
+import type { TrackDef } from "./TrackDefinitions";
+import type { TrackSpline } from "./TrackSpline";
+import { detailTexture } from "../graphics/Textures";
+
+export interface BuiltTerrain {
+  mesh: Mesh;
+  body: PhysicsBody;
+  /** Height of the terrain surface at (x, z) */
+  heightAt: (x: number, z: number) => number;
+  /** Slope 0 (flat) .. 1 (vertical) at (x, z) */
+  slopeAt: (x: number, z: number) => number;
+  size: number;
+}
+
+/** Natural ground height before the track is cut into it, per landscape style. */
+function naturalHeight(style: TrackDef["environment"]["terrain"], x: number, z: number): number {
+  if (style === "alpine") return alpineHeight(x, z);
+  if (style === "desert") return desertHeight(x, z);
+  if (style === "hills") return hillsHeight(x, z);
+  return coastalHeight(x, z);
+}
+
+/** A green valley closed in by jagged snowy peaks. */
+function alpineHeight(x: number, z: number): number {
+  const r = Math.hypot(x, z);
+  const valley = 45 + fbm(x / 300, z / 300, 4, 201) * 70 + ridged(x / 200, z / 200, 4, 203) * 40;
+  const peaks = smoothstep(380, 820, r) * (260 + ridged(x / 160, z / 160, 5, 207) * 260 + fbm(x / 90, z / 90, 3, 209) * 60);
+  return valley + peaks;
+}
+
+/** Flat sand with sheer-sided red mesas and terraces, buttes on the horizon. */
+function desertHeight(x: number, z: number): number {
+  const base = 10 + fbm(x / 250, z / 250, 3, 301) * 14;
+  const m = fbm(x / 210, z / 210, 4, 303);
+  // Stepped plateaus: steep walls where the noise crosses each level.
+  const mesa = smoothstep(0.55, 0.585, m) * 38 + smoothstep(0.66, 0.69, m) * 26;
+  const r = Math.hypot(x, z * 0.9);
+  const butte = smoothstep(600, 900, r) * (smoothstep(0.45, 0.5, fbm(x / 150, z / 150, 3, 307)) * 140 + 30);
+  const dunes = Math.sin(x / 23 + fbm(x / 60, z / 60, 2, 309) * 6) * 0.8;
+  return base + mesa + butte + dunes;
+}
+
+/** Soft rolling farmland hills. */
+function hillsHeight(x: number, z: number): number {
+  const r = Math.hypot(x, z);
+  return 30 + fbm(x / 340, z / 340, 5, 401) * 70 + Math.sin(x / 170) * Math.cos(z / 210) * 12 + smoothstep(600, 950, r) * (90 + fbm(x / 140, z / 140, 4, 403) * 120);
+}
+
+function coastalHeight(x: number, z: number): number {
+  // Wavy coastline south of the track; land rises to the north.
+  const coastZ = -372 + Math.sin(x / 95) * 22 + (fbm(x / 160, 3.7, 3, 101) - 0.5) * 50;
+  const fromCoast = z - coastZ;
+  const hills = fbm(x / 260, z / 260, 5, 7) * 70 + ridged(x / 180, z / 180, 4, 13) * 30;
+  const inland = smoothstep(0, 260, fromCoast);
+  let land = 9 + fromCoast * 0.05 + hills * inland;
+  // Sheer cliffs near the shore with a narrow beach at their foot.
+  const cliff = smoothstep(-4, 26, fromCoast);
+  land = lerp(-1.2, land, cliff);
+  // Sea bed falls away offshore.
+  if (fromCoast < 0) land = lerp(-1.2, -18, smoothstep(0, 140, -fromCoast));
+  // Mountains on the far horizon frame the scene.
+  const r = Math.hypot(x, z * 0.8);
+  land += smoothstep(650, 950, r) * smoothstep(-200, 200, z) * (160 + fbm(x / 120, z / 120, 4, 19) * 140);
+  return land;
+}
+
+export function buildTerrain(scene: Scene, def: TrackDef, spline: TrackSpline, resolution: number): BuiltTerrain {
+  const size = 2000;
+  const res = resolution;
+  const step = size / res;
+  const half = size / 2;
+  const heights = new Float32Array((res + 1) * (res + 1));
+  // The flattened corridor is one grid cell wider than the track so that the
+  // linear interpolation between terrain vertices never pokes through the
+  // grass verge (cars would hit an invisible bump).
+  const corridor = def.width / 2 + def.runoff + 3 + step;
+  const blend = 55;
+
+  // ---- Heights: natural terrain, flattened into a corridor around the road
+  for (let j = 0; j <= res; j++) {
+    for (let i = 0; i <= res; i++) {
+      const x = -half + i * step;
+      const z = -half + j * step;
+      let h = naturalHeight(def.environment.terrain, x, z);
+      const near = spline.distanceToCenter(x, z, corridor + blend);
+      if (near.index >= 0) {
+        const s = spline.samples[near.index];
+        const flat = Math.hypot(s.right.x, s.right.z) || 1;
+        const lateral = ((x - s.pos.x) * s.right.x + (z - s.pos.z) * s.right.z) / flat;
+        const edge = clamp(lateral, -s.width / 2, s.width / 2);
+        const roadY = s.pos.y + edge * (s.right.y / flat);
+        const under = roadY - 1.0;
+        const t = smoothstep(corridor, corridor + blend, near.d);
+        // Embankments and cuttings: a straight slope from the corridor to the natural ground
+        h = lerp(under, h, t);
+      }
+      heights[j * (res + 1) + i] = h;
+    }
+  }
+
+  const heightAt = (x: number, z: number): number => {
+    const fx = clamp((x + half) / step, 0, res - 1e-4);
+    const fz = clamp((z + half) / step, 0, res - 1e-4);
+    const i = Math.floor(fx);
+    const j = Math.floor(fz);
+    const u = fx - i;
+    const v = fz - j;
+    const h00 = heights[j * (res + 1) + i];
+    const h10 = heights[j * (res + 1) + i + 1];
+    const h01 = heights[(j + 1) * (res + 1) + i];
+    const h11 = heights[(j + 1) * (res + 1) + i + 1];
+    return lerp(lerp(h00, h10, u), lerp(h01, h11, u), v);
+  };
+  const slopeAt = (x: number, z: number): number => {
+    const dx = heightAt(x + 2, z) - heightAt(x - 2, z);
+    const dz = heightAt(x, z + 2) - heightAt(x, z - 2);
+    return 1 - 1 / Math.sqrt(1 + (dx * dx + dz * dz) / 16);
+  };
+
+  // ---- Mesh
+  const positions = new Float32Array((res + 1) * (res + 1) * 3);
+  const uvs = new Float32Array((res + 1) * (res + 1) * 2);
+  const indices = new Uint32Array(res * res * 6);
+  for (let j = 0; j <= res; j++) {
+    for (let i = 0; i <= res; i++) {
+      const k = j * (res + 1) + i;
+      positions[k * 3] = -half + i * step;
+      positions[k * 3 + 1] = heights[k];
+      positions[k * 3 + 2] = -half + j * step;
+      uvs[k * 2] = (i * step) / 7;
+      uvs[k * 2 + 1] = (j * step) / 7;
+    }
+  }
+  let p = 0;
+  for (let j = 0; j < res; j++) {
+    for (let i = 0; i < res; i++) {
+      const a = j * (res + 1) + i;
+      const b = a + 1;
+      const c = a + res + 1;
+      const d = c + 1;
+      // Counter-clockwise seen from above, so normals point up (Babylon front faces).
+      indices[p++] = a;
+      indices[p++] = b;
+      indices[p++] = c;
+      indices[p++] = b;
+      indices[p++] = d;
+      indices[p++] = c;
+    }
+  }
+  const normals = new Float32Array(positions.length);
+  VertexData.ComputeNormals(positions, indices, normals);
+
+  // ---- Vertex colors by height, slope and noise
+  const env = def.environment;
+  const colors = new Float32Array((res + 1) * (res + 1) * 4);
+  const dry: [number, number, number] = [0.62, 0.55, 0.34];
+  for (let k = 0; k < (res + 1) * (res + 1); k++) {
+    const x = positions[k * 3];
+    const y = positions[k * 3 + 1];
+    const z = positions[k * 3 + 2];
+    const ny = normals[k * 3 + 1];
+    const n = fbm(x / 40, z / 40, 3, 55);
+    const patch = fbm(x / 120, z / 120, 3, 66);
+    let c: [number, number, number] = [
+      lerp(env.grassColor[0], dry[0], smoothstep(0.45, 0.75, patch)),
+      lerp(env.grassColor[1], dry[1], smoothstep(0.45, 0.75, patch)),
+      lerp(env.grassColor[2], dry[2], smoothstep(0.45, 0.75, patch)),
+    ];
+    const rock = smoothstep(0.86, 0.7, ny) + smoothstep(140, 260, y) * 0.8;
+    c = [lerp(c[0], env.rockColor[0], clamp(rock, 0, 1)), lerp(c[1], env.rockColor[1], clamp(rock, 0, 1)), lerp(c[2], env.rockColor[2], clamp(rock, 0, 1))];
+    if (env.terrain === "desert") {
+      // Sandstone strata: light and dark bands by height on the cliffs.
+      const band = 0.85 + 0.25 * Math.sin(y * 0.9 + n * 2);
+      const k = 1 + (band - 1) * clamp(rock, 0, 1);
+      c = [c[0] * k, c[1] * k, c[2] * k];
+    }
+    const snow = smoothstep(env.snowLine, env.snowLine + 50, y + (n - 0.5) * 30) * smoothstep(0.5, 0.8, ny);
+    c = [lerp(c[0], 0.95, snow), lerp(c[1], 0.96, snow), lerp(c[2], 0.98, snow)];
+    if (env.seaLevel !== null) {
+      const beach = smoothstep(env.seaLevel + 3.5, env.seaLevel + 1, y);
+      c = [lerp(c[0], env.sandColor[0], beach), lerp(c[1], env.sandColor[1], beach), lerp(c[2], env.sandColor[2], beach)];
+      const wet = smoothstep(env.seaLevel + 0.3, env.seaLevel - 1.5, y);
+      c = [c[0] * (1 - wet * 0.45), c[1] * (1 - wet * 0.4), c[2] * (1 - wet * 0.3)];
+    }
+    const v = 0.88 + n * 0.24;
+    colors[k * 4] = c[0] * v;
+    colors[k * 4 + 1] = c[1] * v;
+    colors[k * 4 + 2] = c[2] * v;
+    colors[k * 4 + 3] = 1;
+  }
+
+  const mesh = new Mesh("terrain", scene);
+  const vd = new VertexData();
+  vd.positions = positions;
+  vd.indices = indices;
+  vd.normals = normals;
+  vd.uvs = uvs;
+  vd.colors = colors;
+  vd.applyToMesh(mesh);
+
+  const detail = detailTexture(scene, 256);
+  const mat = new PBRMaterial("terrainMat", scene);
+  mat.albedoTexture = detail.albedo;
+  mat.bumpTexture = detail.normal!;
+  mat.bumpTexture.level = 0.7;
+  mat.metallic = 0;
+  mat.roughness = 0.97;
+  mat.environmentIntensity = 0.35;
+  mesh.material = mat;
+  mesh.receiveShadows = true;
+  mesh.isPickable = false;
+  mesh.freezeWorldMatrix();
+
+  const agg = new PhysicsAggregate(mesh, PhysicsShapeType.MESH, { mass: 0, friction: 0.7, restitution: 0.05 }, scene);
+  return { mesh, body: agg.body, heightAt, slopeAt, size };
+}

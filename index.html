@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#120c08" />
+    <meta name="description" content="Roman Race: a 3D racing game with realistic physics that runs in your browser on desktop and mobile." />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icon.svg" />
+    <title>Roman Race</title>
+  </head>
+  <body>
+    <canvas id="renderCanvas" touch-action="none"></canvas>
+    <div id="ui"></div>
+    <div id="rotate-hint">
+      <div class="phone-icon"></div>
+      <p>Turn your phone sideways to race</p>
+    </div>
+    <noscript>Roman Race needs JavaScript to run.</noscript>
+    <!-- Shown until the game code runs. Plain HTML + old-style JavaScript, so
+         it still works where the game itself cannot start (e.g. an old iOS). -->
+    <div id="boot-screen" style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#120c08;color:#f3e7d3;font:16px/1.4 system-ui,sans-serif;text-align:center;padding:20px">
+      <div style="font:700 28px Georgia,serif;letter-spacing:0.2em;color:#e3b04b">ROMAN RACE</div>
+      <div id="boot-status">Loading…</div>
+      <div id="boot-msg" style="display:none;max-width:560px;color:#ffd0c8"></div>
+    </div>
+    <script>
+      (function () {
+        function hint() {
+          var ua = navigator.userAgent;
+          var m = ua.match(/OS (\d+)_(\d+)/);
+          if (m && /iPhone|iPad|iPod/.test(ua) && (+m[1] < 16 || (+m[1] === 16 && +m[2] < 4))) {
+            return "This device runs iOS " + m[1] + "." + m[2] + ". Roman Race needs iOS 16.4 or newer (Settings › General › Software Update).";
+          }
+          return "Try reloading the page, or use an up-to-date browser.";
+        }
+        function fail(text) {
+          if (window.__romanRaceStarted) return;
+          var el = document.getElementById("boot-msg");
+          if (!el) return;
+          el.textContent = text + " " + hint();
+          el.style.display = "block";
+        }
+        window.addEventListener("error", function (e) {
+          fail("The game could not start (" + (e.message || "script error") + ").");
+        });
+        setTimeout(function () {
+          fail("The game is still not running after 40 seconds.");
+        }, 40000);
+      })();
+    </script>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

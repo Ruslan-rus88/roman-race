@@ -1,0 +1,690 @@
+import { PhysicsMotionType, Quaternion, TransformNode, Vector3 } from "@babylonjs/core";
+import { ReplayRecorder } from "./Replay";
+import { applyUpgrades, type UpgradeLevels } from "../vehicles/Upgrades";
+import type { CarClass } from "../vehicles/CarDefinitions";
+import { PHYSICS_DT, type World } from "../core/World";
+import { Vehicle, emptyInput, type VehicleInput } from "../physics/Vehicle";
+import { CarVisual } from "../vehicles/CarVisual";
+import { CARS, classIndex, getCar, type CarDef } from "../vehicles/CarDefinitions";
+import type { DifficultyDef } from "./Difficulty";
+import { AIDriver, AI_NAMES, type RaceCarState } from "../ai/AIDriver";
+import { aiSpeedOptions } from "../ai/RacingLine";
+import { CarParticles } from "../graphics/Effects";
+import type { AudioManager, EngineVoice } from "../audio/AudioManager";
+import type { Input } from "../input/Input";
+import type { TrackDef, TimeOfDay, Weather } from "../tracks/TrackDefinitions";
+import { SURFACES, surfaceGrip } from "../physics/Surfaces";
+import { Ghost, GhostRecorder, type GhostData } from "./Ghost";
+import { lookRotation } from "../core/MathUtil";
+import { RacingLineGuide } from "../graphics/RacingLineGuide";
+import type { Assists } from "./Difficulty";
+
+export type RaceMode = "race" | "timetrial" | "elimination" | "drift";
+
+/** Drift scoring: angle × speed × combo, banked when a slide ends cleanly. */
+export interface DriftState {
+  score: number;
+  /** Points of the slide in progress (lost on a crash or off-track) */
+  chain: number;
+  combo: number;
+  angle: number;
+  active: boolean;
+  /** Last banked chain and when, for the HUD */
+  lastBank: number;
+  lastBankTime: number;
+  lastFail: number;
+}
+
+export interface RaceConfig {
+  mode: RaceMode;
+  track: TrackDef;
+  carId: string;
+  paint: string;
+  difficulty: DifficultyDef;
+  laps: number;
+  opponents: number;
+  timeOfDay: TimeOfDay;
+  weather: Weather;
+  manualGearbox: boolean;
+  /** Opponents' class (default: the player's class) */
+  aiClass?: CarClass;
+  /** Fixed opponent names (championships) */
+  aiNames?: string[];
+  /** Player's car upgrades */
+  upgrades?: UpgradeLevels;
+  /** Player's own driving aids (Settings → Controls); default: the difficulty's */
+  assists?: Omit<Assists, "autoGearbox">;
+  /** Steering limiter: auto = on for keys and touch buttons */
+  steeringLimiter?: "auto" | "on" | "off";
+  /** How fast the front wheels follow the input */
+  steerRateScale?: number;
+}
+
+export interface RaceCar {
+  id: string;
+  name: string;
+  isPlayer: boolean;
+  def: CarDef;
+  vehicle: Vehicle;
+  visual: CarVisual;
+  particles: CarParticles | null;
+  engine: EngineVoice | null;
+  ai: AIDriver | null;
+  state: RaceCarState;
+  lastDist: number;
+  lapsDone: number;
+  lapStart: number;
+  lapTimes: number[];
+  bestLap: number;
+  finished: boolean;
+  finishTime: number;
+  position: number;
+  upsideDown: number;
+  eliminated: boolean;
+  /** Accumulated crash damage 0..1 */
+  damage: number;
+}
+
+export interface RaceResult {
+  position: number;
+  name: string;
+  carName: string;
+  isPlayer: boolean;
+  time: number;
+  bestLap: number;
+  finished: boolean;
+  eliminated: boolean;
+}
+
+export type RacePhase = "countdown" | "racing" | "finished";
+
+export class RaceSession {
+  readonly cars: RaceCar[] = [];
+  player!: RaceCar;
+  phase: RacePhase = "countdown";
+  /** Seconds since the green light (negative during the countdown) */
+  time = -3.6;
+  private accumulator = 0;
+  wrongWay = false;
+  private wrongWayTimer = 0;
+  private finishOrder: RaceCar[] = [];
+  onCountdown: (n: number) => void = () => undefined;
+  onLap: (lap: number, time: number, best: boolean) => void = () => undefined;
+  onFinish: (results: RaceResult[]) => void = () => undefined;
+  onMessage: (text: string) => void = () => undefined;
+  /** Player passed checkpoint `index` (0-based) of `total`; delta vs the best lap's split, null on the first lap */
+  onCheckpoint: (index: number, total: number, split: number, delta: number | null) => void = () => undefined;
+  private cpNext = 0;
+  private lapSplits: number[] = [];
+  private bestSplits: number[] | null = null;
+  private lastCount = 4;
+  private ghost: Ghost | null = null;
+  private recorder: GhostRecorder | null = null;
+  bestGhostCandidate: GhostData | null = null;
+  private ghostLapStart = 0;
+  /** Lap time of the ghost currently shown (Infinity when none) */
+  ghostLapTime = Infinity;
+  private finishAnnounced = false;
+  private impactCooldown = 0;
+  readonly drift: DriftState = { score: 0, chain: 0, combo: 1, angle: 0, active: false, lastBank: 0, lastBankTime: -10, lastFail: -10 };
+  private driftCalm = 0;
+  /** Elimination: cars knocked out, in order */
+  private eliminatedOrder: RaceCar[] = [];
+  private eliminationLap = 0;
+  onEliminated: (name: string, isPlayer: boolean) => void = () => undefined;
+  readonly replay: ReplayRecorder;
+  /** Physics steps since the start (for sampling) */
+  private steps = 0;
+  private guide: RacingLineGuide | null = null;
+  /** Driving aids the player races with */
+  readonly playerAssists: Assists;
+  /** Braking assist is pressing the brake (for the HUD) */
+  brakeAssistActive = false;
+
+  constructor(
+    readonly world: World,
+    readonly config: RaceConfig,
+    readonly input: Input,
+    readonly audio: AudioManager,
+    storedGhost: GhostData | null,
+  ) {
+    const spline = world.spline;
+    const solo = config.mode === "timetrial" || config.mode === "drift";
+    const opponents = solo ? 0 : Math.min(config.opponents, world.quality.opponentsCap, world.track.grid.length - 1);
+    // The player starts at the back of the grid in a race, on pole when alone.
+    const playerSlot = solo ? 0 : opponents;
+    const names = [...AI_NAMES].sort(() => Math.random() - 0.5);
+    // Opponents drive cars of the player's class (and the next class up if the class is small).
+    const myClass = classIndex(config.aiClass ?? getCar(config.carId).carClass);
+    let pool = CARS.filter((c) => classIndex(c.carClass) === myClass);
+    if (pool.length < 2) pool = CARS.filter((c) => Math.abs(classIndex(c.carClass) - myClass) <= 1);
+
+    for (let slot = 0; slot <= opponents; slot++) {
+      const isPlayer = slot === playerSlot;
+      const aiIndex = slot < playerSlot ? slot : slot - 1;
+      const def = isPlayer ? applyUpgrades(getCar(config.carId), config.upgrades) : pool[(aiIndex + 1) % pool.length];
+      const id = isPlayer ? "player" : `ai${slot}`;
+      const node = new TransformNode(`car_${id}`, world.scene);
+      node.rotationQuaternion = new Quaternion();
+      const g = world.track.grid[slot];
+      const groundOffset = def.cogHeight + 0.05;
+      node.position = g.pos.add(new Vector3(0, groundOffset, 0));
+      node.rotationQuaternion.copyFrom(g.rot);
+      const assists = isPlayer
+        ? { ...config.difficulty.assists, ...(config.assists ?? {}), autoGearbox: !config.manualGearbox }
+        : { abs: true, tcs: true, stability: 0.5, steering: 0, braking: 0, racingLine: false, autoGearbox: true };
+      const vehicle = new Vehicle(world.scene, node, def, world.physics, assists, world.surfaceOf);
+      vehicle.wetness = world.weatherFx.look.wetness;
+      vehicle.gripScale = world.weatherFx.look.grip;
+      const paint = isPlayer ? config.paint : AI_PAINTS[slot % AI_PAINTS.length];
+      const visual = new CarVisual(world.scene, def, node, paint, id);
+      world.env.addShadowCaster(visual.body, false);
+      const particles = new CarParticles(world.scene, world.particleTexture, world.quality, isPlayer ? [2, 3] : [3]);
+      const engine = audio.createEngine(def.cylinders, !isPlayer);
+      const state: RaceCarState = { vehicle, progress: 0, trackIndex: 0, lateral: 0 };
+      const near = spline.nearest(node.position.x, node.position.y, node.position.z);
+      state.trackIndex = near.index;
+      state.lateral = near.lateral;
+      // Cars behind the start line begin with negative progress.
+      state.progress = near.dist > spline.length / 2 ? near.dist - spline.length : near.dist;
+      const car: RaceCar = {
+        id,
+        name: isPlayer ? "You" : config.aiNames?.[aiIndex] ?? names[slot % names.length],
+        isPlayer,
+        def,
+        vehicle,
+        visual,
+        particles,
+        engine,
+        ai: null,
+        state,
+        lastDist: near.dist,
+        lapsDone: 0,
+        lapStart: 0,
+        lapTimes: [],
+        bestLap: 0,
+        finished: false,
+        finishTime: 0,
+        position: slot + 1,
+        upsideDown: 0,
+        eliminated: false,
+        damage: 0,
+      };
+      if (!isPlayer) {
+        car.ai = new AIDriver(state, world.line, spline, config.difficulty, {
+          name: car.name,
+          skill: 0.985 + Math.random() * 0.03 - slot * 0.004,
+          aggression: config.difficulty.aiAggression,
+          lineBias: (Math.random() - 0.5) * 1.2,
+        });
+      }
+      this.cars.push(car);
+      if (isPlayer) this.player = car;
+    }
+    // Speed profile for the AI cars, using their tire grip.
+    const aiDef = pool[0];
+    const look = world.weatherFx.look;
+    world.line.computeSpeeds(aiSpeedOptions(aiDef.tires.mu * surfaceGrip("asphalt", look.wetness) * look.grip));
+    this.playerAssists = this.player.vehicle.assists;
+    this.player.vehicle.steerRateScale = config.steerRateScale ?? 1;
+    if (this.playerAssists.racingLine) this.guide = new RacingLineGuide(world.scene, spline, world.line);
+
+    if (config.mode === "timetrial") {
+      this.recorder = new GhostRecorder();
+      if (storedGhost) {
+        this.ghost = new Ghost(world.scene, getCar(storedGhost.carId), storedGhost, world.spline);
+        this.ghostLapTime = storedGhost.lapTime;
+      }
+    }
+    world.skids.clear();
+    world.camera.snap();
+    audio.startRaceLayers();
+    this.replay = new ReplayRecorder(this.cars.map((c) => c.id), this.time);
+  }
+
+  get mode(): RaceMode {
+    return this.config.mode;
+  }
+
+  /** Cars still racing (not eliminated). */
+  get activeCars(): RaceCar[] {
+    return this.cars.filter((c) => !c.eliminated);
+  }
+
+  /** Cars that are simulated and drawn (an eliminated player keeps driving). */
+  get runningCars(): RaceCar[] {
+    return this.cars.filter((c) => !c.eliminated || c.isPlayer);
+  }
+
+  get laps(): number {
+    return this.config.laps;
+  }
+
+  /** Called once per rendered frame. */
+  update(frameDt: number): void {
+    const dt = Math.min(frameDt, 0.1);
+    this.accumulator += dt;
+    let steps = 0;
+    const playerInput = this.input.update(dt);
+    while (this.accumulator >= PHYSICS_DT && steps < 8) {
+      this.fixedStep(playerInput);
+      this.accumulator -= PHYSICS_DT;
+      steps++;
+    }
+    if (steps === 8) this.accumulator = 0;
+    this.frameUpdate(dt);
+  }
+
+  private fixedStep(playerInput: VehicleInput): void {
+    const dt = PHYSICS_DT;
+    this.time += dt;
+
+    if (this.phase === "countdown") {
+      const n = Math.ceil(-this.time);
+      if (n !== this.lastCount && n <= 3 && n >= 0) {
+        this.lastCount = n;
+        this.onCountdown(n);
+        this.audio.beep(n === 0 ? 1320 : 660, n === 0 ? 0.5 : 0.18, 0.3);
+      }
+      if (this.time >= 0) {
+        this.phase = "racing";
+        for (const c of this.cars) c.lapStart = 0;
+        this.ghostLapStart = 0;
+      }
+    }
+
+    const active = this.runningCars;
+    const states = active.map((c) => c.state);
+    const hold: VehicleInput = emptyInput();
+    for (const car of active) {
+      let input: VehicleInput;
+      car.vehicle.parked = this.phase === "countdown";
+      if (this.phase === "countdown") input = hold;
+      else if (car.ai) {
+        if (car.ai.update(dt, states)) this.resetCar(car);
+        input = car.ai.input;
+      } else input = this.playerAids(car, playerInput);
+      car.vehicle.step(dt, input);
+      if (this.phase === "countdown" && car.isPlayer) {
+        // Rev the engine on the grid.
+        const e = car.def.engine;
+        const target = e.idleRpm + playerInput.throttle * (e.redlineRpm * 0.85 - e.idleRpm);
+        car.vehicle.drivetrain.rpm += (target - car.vehicle.drivetrain.rpm) * 0.08;
+      }
+    }
+    this.world.stepPhysics();
+    for (const car of active) this.track(car, dt);
+    if (this.config.mode === "elimination") this.checkElimination();
+    if (this.config.mode === "drift" && this.phase === "racing" && !this.player.finished) this.scoreDrift(dt);
+    this.rubberBand();
+    this.recorder?.sample(this.time - this.ghostLapStart, this.player.vehicle.node);
+    this.steps++;
+    this.replay.sample(this.time, active);
+  }
+
+  /** At the end of each lap of the leader, the last car still running is knocked out. */
+  private checkElimination(): void {
+    const active = this.activeCars;
+    const leaderLaps = Math.max(...active.map((c) => c.lapsDone));
+    if (leaderLaps <= this.eliminationLap || active.length < 2) return;
+    this.eliminationLap = leaderLaps;
+    const last = [...active].sort((a, b) => a.state.progress - b.state.progress)[0];
+    this.eliminate(last);
+    if (last.isPlayer) this.playerFinished();
+    else if (this.activeCars.length === 1 && !this.player.eliminated) {
+      this.player.finished = true;
+      this.player.finishTime = this.time;
+      this.finishOrder.push(this.player);
+      this.playerFinished();
+    }
+  }
+
+  private eliminate(car: RaceCar): void {
+    car.eliminated = true;
+    this.eliminatedOrder.push(car);
+    this.onEliminated(car.name, car.isPlayer);
+    if (car.isPlayer) return; // the player keeps driving the cool-down lap
+    car.engine?.stop();
+    car.engine = null;
+    car.particles?.dispose();
+    car.particles = null;
+    car.vehicle.node.setEnabled(false);
+    const p = car.vehicle.node.position;
+    car.vehicle.teleport(new Vector3(p.x, p.y - 400, p.z), car.vehicle.node.rotationQuaternion ?? Quaternion.Identity());
+    car.vehicle.body.setMotionType(PhysicsMotionType.STATIC);
+  }
+
+  /** Drift points for the player: angle × speed × combo while sliding on the road. */
+  private scoreDrift(dt: number): void {
+    const v = this.player.vehicle;
+    const d = this.drift;
+    const angle = Math.abs(v.bodySlip) * (180 / Math.PI);
+    d.angle = angle;
+    const onRoad = v.wheels.every((w) => !w.grounded || w.surface === "asphalt" || w.surface === "curb");
+    const sliding = v.absSpeed > 9 && angle > 12 && angle < 100 && v.speed > 0;
+    if (!onRoad || v.lastImpactImpulse > 2500) {
+      if (d.chain > 0) d.lastFail = this.time;
+      d.chain = 0;
+      d.combo = 1;
+      d.active = false;
+      return;
+    }
+    if (sliding) {
+      d.active = true;
+      this.driftCalm = 0;
+      d.chain += dt * v.absSpeed * 3.6 * Math.min(angle, 60) * 0.06 * d.combo;
+      d.combo = Math.min(5, d.combo + dt * 0.25);
+    } else if (d.active) {
+      this.driftCalm += dt;
+      // A short straightening between two slides keeps the combo going.
+      if (this.driftCalm > 0.9) {
+        d.score += Math.round(d.chain);
+        d.lastBank = Math.round(d.chain);
+        d.lastBankTime = this.time;
+        d.chain = 0;
+        d.active = false;
+        d.combo = Math.max(1, d.combo * 0.6);
+      }
+    } else {
+      d.combo = Math.max(1, d.combo - dt * 0.2);
+    }
+  }
+
+  private track(car: RaceCar, dt: number): void {
+    const spline = this.world.spline;
+    const p = car.vehicle.node.position;
+    const near = spline.nearest(p.x, p.y, p.z, car.state.trackIndex, 25);
+    const delta = spline.delta(car.lastDist, near.dist);
+    car.lastDist = near.dist;
+    car.state.trackIndex = near.index;
+    car.state.lateral = near.lateral;
+    if (this.phase === "countdown") return;
+    if (!car.finished) car.state.progress += delta;
+
+    // Checkpoints (player): split time against the best lap of this race.
+    if (car.isPlayer && !car.finished && this.phase === "racing") {
+      const cps = this.world.trackside.checkpoints;
+      const lapDist = car.state.progress - car.lapsDone * spline.length;
+      while (this.cpNext < cps.length && lapDist >= cps[this.cpNext].dist) {
+        const split = this.time - car.lapStart;
+        const best = this.bestSplits?.[this.cpNext];
+        this.lapSplits[this.cpNext] = split;
+        this.world.trackside.trigger(this.cpNext);
+        this.onCheckpoint(this.cpNext, cps.length, split, best === undefined ? null : split - best);
+        this.cpNext++;
+      }
+    }
+
+    // Lap completed?
+    const lapsNow = Math.floor(car.state.progress / spline.length);
+    if (lapsNow > car.lapsDone && !car.finished) {
+      car.lapsDone = lapsNow;
+      const lapTime = this.time - car.lapStart;
+      car.lapStart = this.time;
+      car.lapTimes.push(lapTime);
+      const best = car.bestLap === 0 || lapTime < car.bestLap;
+      if (best) car.bestLap = lapTime;
+      if (car.isPlayer) {
+        if (best && this.lapSplits.length) this.bestSplits = this.lapSplits.slice();
+        this.lapSplits = [];
+        this.cpNext = 0;
+        this.onLap(car.lapsDone, lapTime, best);
+        if (this.recorder) {
+          const frames = this.recorder.finish(lapTime, car.def.id);
+          if (frames && (!this.bestGhostCandidate || lapTime < this.bestGhostCandidate.lapTime)) this.bestGhostCandidate = frames;
+          this.ghostLapStart = this.time;
+          // A new best lap becomes the ghost for the following laps straight away.
+          if (frames && (!this.ghost || lapTime < this.ghostLapTime)) {
+            this.ghost?.dispose();
+            this.ghost = new Ghost(this.world.scene, getCar(frames.carId), frames, this.world.spline);
+            this.ghostLapTime = lapTime;
+          }
+        }
+      }
+      if (car.lapsDone >= this.config.laps && this.config.mode !== "elimination") {
+        car.finished = true;
+        car.finishTime = this.time;
+        this.finishOrder.push(car);
+        if (car.isPlayer) this.playerFinished();
+      }
+    }
+
+    // Upside down or far outside the track -> reset.
+    const up = car.vehicle.node.getWorldMatrix().getRow(1)!;
+    if (up.y < 0.3 && car.vehicle.absSpeed < 3) car.upsideDown += dt;
+    else car.upsideDown = 0;
+    const lost = Math.abs(near.lateral) > spline.sample(near.index).width / 2 + this.world.def.runoff + 6 || p.y < near.roadY - 12;
+    if (car.upsideDown > 2 || lost) this.resetCar(car);
+
+    // Wrong way (player only)
+    if (car.isPlayer && !car.finished) {
+      const s = spline.sample(near.index);
+      const vel = car.vehicle.body.getLinearVelocity();
+      const along = vel.x * s.tangent.x + vel.z * s.tangent.z;
+      this.wrongWayTimer = along < -3 ? this.wrongWayTimer + dt : Math.max(0, this.wrongWayTimer - dt * 2);
+      this.wrongWay = this.wrongWayTimer > 1.5;
+    }
+  }
+
+  private rubberBand(): void {
+    const rb = this.config.difficulty.rubberBand;
+    for (const car of this.cars) {
+      if (!car.ai) continue;
+      if (this.player.finished) {
+        car.ai.catchUp = 1;
+        continue;
+      }
+      const gap = car.state.progress - this.player.state.progress;
+      if (gap > 0) car.ai.catchUp = 1 - rb * Math.min(1, gap / 160) * 0.12;
+      else car.ai.catchUp = 1 + rb * Math.min(1, -gap / 220) * 0.03;
+    }
+  }
+
+  private playerFinished(): void {
+    if (this.finishAnnounced) return;
+    this.finishAnnounced = true;
+    this.phase = "finished";
+    // Bank a drift in progress.
+    if (this.drift.chain > 0) {
+      this.drift.score += Math.round(this.drift.chain);
+      this.drift.chain = 0;
+    }
+    // An AI chauffeur takes over for the cool-down lap.
+    const p = this.player;
+    p.ai = new AIDriver(p.state, this.world.line, this.world.spline, { ...this.config.difficulty, aiPace: 0.6, aiMistakes: 0 }, {
+      name: "You",
+      skill: 1,
+      aggression: 0,
+      lineBias: 0,
+    });
+    p.vehicle.assists = { ...p.vehicle.assists, abs: true, tcs: true, stability: 1, steering: 0, autoGearbox: true };
+    p.vehicle.keyAssist = false;
+    this.onFinish(this.results());
+  }
+
+  results(): RaceResult[] {
+    const unfinished = this.cars.filter((c) => !c.finished && !c.eliminated).sort((a, b) => b.state.progress - a.state.progress);
+    const order = [...this.finishOrder.filter((c) => !c.eliminated), ...unfinished, ...[...this.eliminatedOrder].reverse()];
+    const leader = order[0];
+    return order.map((c, i) => ({
+      position: i + 1,
+      name: c.name,
+      carName: c.def.name,
+      isPlayer: c.isPlayer,
+      // Unfinished cars get an estimated time from their remaining distance.
+      time: c.finished
+        ? c.finishTime
+        : this.time + Math.max(0, leader.state.progress - c.state.progress) / Math.max(20, c.vehicle.absSpeed || 30),
+      bestLap: c.bestLap,
+      finished: c.finished,
+      eliminated: c.eliminated,
+    }));
+  }
+
+/** Player input after the control aids: steering limiter and braking assist. */
+  private playerAids(car: RaceCar, input: VehicleInput): VehicleInput {
+    const v = car.vehicle;
+    const mode = this.config.steeringLimiter ?? "auto";
+    v.keyAssist = mode === "on" || (mode === "auto" && !this.input.analogSteering);
+    this.brakeAssistActive = false;
+    const assist = this.playerAssists.braking;
+    if (assist <= 0 || this.phase !== "racing" || v.speed < 8) return input;
+    // Brake if faster than the racing line allows a little way ahead
+    // (about 0.35 s of reaction), so the driver only has to steer.
+    const spline = this.world.spline;
+    const look = Math.round((v.speed * 0.35) / spline.spacing);
+    const k = (car.state.trackIndex + look) % spline.count;
+    const allowed = Math.min(this.world.line.speedAt(car.state.trackIndex), this.world.line.speedAt(k)) * 1.03;
+    const over = v.speed - allowed;
+    if (over <= 0) return input;
+    const out = this.assistedInput;
+    Object.assign(out, input);
+    out.brake = Math.max(input.brake, Math.min(1, (over / 4) * assist));
+    out.throttle = input.throttle * Math.max(0, 1 - over / 2);
+    this.brakeAssistActive = out.brake > 0.1;
+    return out;
+  }
+
+  private readonly assistedInput: VehicleInput = emptyInput();
+
+  resetCar(car: RaceCar): void {
+    const spline = this.world.spline;
+    const idx = (car.state.trackIndex - 3 + spline.count) % spline.count;
+    const s = spline.sample(idx);
+    const lat = car.ai ? this.world.line.offsets[idx] : 0;
+    const pos = new Vector3(s.pos.x + s.right.x * lat, s.pos.y + s.right.y * lat + car.def.cogHeight + 0.4, s.pos.z + s.right.z * lat);
+    const rot = lookRotation(new Vector3(s.tangent.x, s.tangent.y, s.tangent.z), new Vector3(s.up.x, s.up.y, s.up.z));
+    car.vehicle.teleport(pos, rot);
+    car.lastDist = s.dist;
+    car.state.trackIndex = idx;
+    car.upsideDown = 0;
+    if (car.isPlayer) {
+      this.world.camera.snap();
+      this.input.reset();
+      for (let i = 0; i < 4; i++) this.world.skids.lift(`${car.id}${i}`);
+    }
+  }
+
+  /** Lets the AI drive the player's car (used by automated tests and demos). */
+  enableAutopilot(pace = 0.95): void {
+    this.player.vehicle.keyAssist = false;
+    const p = this.player;
+    p.ai = new AIDriver(p.state, this.world.line, this.world.spline, { ...this.config.difficulty, aiPace: pace, aiMistakes: 0 }, {
+      name: p.name,
+      skill: 1,
+      aggression: 0.5,
+      lineBias: 0,
+    });
+  }
+
+  resetPlayer(): void {
+    if (this.phase === "racing") this.resetCar(this.player);
+  }
+
+  get playerPosition(): number {
+    if (this.player.eliminated) return this.activeCars.length + 1;
+    const sorted = [...this.activeCars].sort((a, b) => {
+      if (a.finished && b.finished) return a.finishTime - b.finishTime;
+      if (a.finished) return -1;
+      if (b.finished) return 1;
+      return b.state.progress - a.state.progress;
+    });
+    return sorted.indexOf(this.player) + 1;
+  }
+
+  get currentLapTime(): number {
+    return this.phase === "countdown" ? 0 : this.time - this.player.lapStart;
+  }
+
+  /** Seconds ahead (-) or behind (+) the ghost at the same point of the lap; null without a ghost. */
+  get ghostDelta(): number | null {
+    if (!this.ghost || this.phase === "countdown" || this.player.finished) return null;
+    const lapDist = this.player.state.progress - this.player.lapsDone * this.world.spline.length;
+    const t = this.ghost.timeAt(lapDist);
+    return t === null ? null : this.currentLapTime - t;
+  }
+
+  /** Rendering-rate work: visuals, effects, camera, audio. */
+  private frameUpdate(dt: number): void {
+    const w = this.world;
+    const cam = w.camera.camera.position;
+    for (const car of this.runningCars) {
+      car.visual.sync(car.vehicle, dt);
+      const v = car.vehicle;
+      // Skid marks
+      for (let i = 0; i < 4; i++) {
+        const wh = v.wheels[i];
+        const key = `${car.id}${i}`;
+        if (wh.grounded && wh.tire.sliding > 0.35 && SURFACES[wh.surface].skids) {
+          const side = Vector3.TransformNormal(Vector3.Right(), v.node.getWorldMatrix()).normalize();
+          w.skids.add(key, wh.contactPoint, side, wh.contactNormal, car.def.wheelWidth * 0.9, (wh.tire.sliding - 0.25) * 0.9);
+        } else w.skids.lift(key);
+      }
+      // Particles only near the camera
+      if (car.particles) {
+        if (car.isPlayer || Vector3.DistanceSquared(v.position, cam) < 90 * 90) car.particles.update(v);
+      }
+      // Engine sound
+      if (car.engine) {
+        const d = Vector3.Distance(v.position, cam);
+        const vol = car.isPlayer ? 0.55 : Math.min(0.5, 0.5 * Math.max(0, 1 - d / 160));
+        car.engine.update(v.rpm, v.appliedThrottle, vol, v.drivetrain.limiterCut);
+        car.engine.setPosition(v.position.x, v.position.y, v.position.z);
+      }
+      // Impacts
+      if (v.lastImpactImpulse > 2500) {
+        const strength = Math.min(1, v.lastImpactImpulse / 25000);
+        if (Vector3.DistanceSquared(v.lastImpactPoint, cam) < 80 * 80) w.sparks.burst(v.lastImpactPoint, v.lastImpactImpulse);
+        this.applyDamage(car, v.lastImpactPoint, strength);
+        if (car.isPlayer && this.impactCooldown <= 0) {
+          this.audio.impact(strength);
+          this.input.rumble(strength, 160);
+          this.impactCooldown = 0.25;
+        }
+      }
+      v.lastImpactImpulse = 0;
+    }
+    this.impactCooldown -= dt;
+    w.skids.flush();
+
+    const pv = this.player.vehicle;
+    w.camera.update(pv, dt, this.input.lookBack);
+    w.updateEnvironment(dt, pv.position);
+    const camM = w.camera.camera.getWorldMatrix();
+    const f = Vector3.TransformNormal(Vector3.Forward(), camM);
+    this.audio.setListener(cam.x, cam.y, cam.z, f.x, f.y, f.z);
+    let offroad = 0;
+    for (const wh of pv.wheels) if (wh.grounded && SURFACES[wh.surface].roughness > 0.03) offroad += 0.25;
+    this.audio.updateRaceLayers(pv.absSpeed, pv.slideAmount, offroad);
+    this.ghost?.update(this.time - this.ghostLapStart);
+    this.guide?.update(this.player.state.trackIndex, pv.absSpeed, this.phase !== "finished" && !this.player.ai);
+  }
+
+  /** Dents (visual damage) and, on harder difficulties, mechanical damage. */
+  private applyDamage(car: RaceCar, worldPoint: Vector3, strength: number): void {
+    const mode = this.config.difficulty.damage;
+    if (mode === "off" || strength < 0.12) return;
+    const inv = car.vehicle.node.getWorldMatrix().clone().invert();
+    car.visual.damage(Vector3.TransformCoordinates(worldPoint, inv), strength);
+    car.damage = Math.min(1, car.damage + strength * 0.35);
+    if (!car.isPlayer || mode === "visual") return;
+    const maxLoss = mode === "full" ? 0.3 : 0.12;
+    car.vehicle.powerScale = 1 - maxLoss * car.damage;
+    if (mode === "full") car.vehicle.steerBias = 0.025 * car.damage * (car.id.length % 2 ? 1 : -1);
+  }
+
+  dispose(): void {
+    for (const car of this.cars) {
+      car.engine?.stop();
+      car.particles?.dispose();
+      car.visual.dispose();
+      car.vehicle.body.dispose();
+      car.vehicle.node.dispose();
+    }
+    this.ghost?.dispose();
+    this.guide?.dispose();
+    this.audio.stopRaceLayers();
+  }
+}
+
+const AI_PAINTS = ["#2e7d32", "#f5f5f5", "#6a1b9a", "#ef6c00", "#263238", "#00838f", "#ad1457", "#9e9d24"];

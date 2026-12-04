@@ -1,0 +1,158 @@
+import { AbstractEngine, PhysicsBody, Scene, Texture, Vector3, HavokPlugin, type PhysicsEngineV2 as PhysicsEngine } from "@babylonjs/core";
+import type { TrackDef, TimeOfDay, Weather } from "../tracks/TrackDefinitions";
+import { WeatherFx } from "../graphics/Weather";
+import { Color3, PBRMaterial } from "@babylonjs/core";
+import { TrackSpline } from "../tracks/TrackSpline";
+import { buildTrack, type BuiltTrack } from "../tracks/TrackBuilder";
+import { buildTerrain, type BuiltTerrain } from "../tracks/Terrain";
+import { decorate } from "../tracks/Decorator";
+import { Environment } from "../graphics/Environment";
+import type { QualityPreset } from "../graphics/Quality";
+import { RacingLine } from "../ai/RacingLine";
+import { RaceCamera } from "../graphics/Cameras";
+import { PostFX } from "../graphics/PostFX";
+import { Trackside } from "../tracks/Trackside";
+import { SkidMarks, Sparks, createParticleTexture } from "../graphics/Effects";
+import type { SurfaceId } from "../physics/Surfaces";
+
+export const PHYSICS_DT = 1 / 120;
+
+/** Everything that makes up one loaded track: scene, physics, geometry, lighting. */
+export class World {
+  physics!: PhysicsEngine;
+  spline!: TrackSpline;
+  line!: RacingLine;
+  track!: BuiltTrack;
+  terrain!: BuiltTerrain;
+  env!: Environment;
+  camera!: RaceCamera;
+  post!: PostFX;
+  skids!: SkidMarks;
+  sparks!: Sparks;
+  particleTexture!: Texture;
+  weatherFx!: WeatherFx;
+  trackside!: Trackside;
+
+  private constructor(
+    readonly engine: AbstractEngine,
+    readonly scene: Scene,
+    readonly def: TrackDef,
+    readonly timeOfDay: TimeOfDay,
+    readonly weather: Weather,
+    readonly quality: QualityPreset,
+  ) {}
+
+  static async create(
+    engine: AbstractEngine,
+    def: TrackDef,
+    timeOfDay: TimeOfDay,
+    weather: Weather,
+    quality: QualityPreset,
+    havok: unknown,
+    progress: (fraction: number, label: string) => Promise<void>,
+  ): Promise<World> {
+    const scene = new Scene(engine);
+    scene.skipPointerMovePicking = true;
+    scene.autoClear = true;
+    const w = new World(engine, scene, def, timeOfDay, weather, quality);
+
+    await progress(0.05, "Starting physics");
+    const plugin = new HavokPlugin(false, havok);
+    scene.enablePhysics(new Vector3(0, -9.81, 0), plugin);
+    const physics = scene.getPhysicsEngine() as PhysicsEngine;
+    physics.setTimeStep(PHYSICS_DT);
+    // We step the physics ourselves at a fixed 120 Hz (see Game loop).
+    scene.physicsEnabled = false;
+    w.physics = physics;
+
+    await progress(0.12, "Tracing the circuit");
+    const spline = new TrackSpline(def.points, def.width, 2);
+    w.spline = spline;
+    const line = new RacingLine(spline);
+    w.line = line;
+
+    await progress(0.25, "Lighting the sky");
+    const env = new Environment(scene, def.environment, timeOfDay, quality, weather);
+    w.env = env;
+    const camera = new RaceCamera(scene);
+    scene.activeCamera = camera.camera;
+    camera.camera.maxZ = quality.viewDistance * 3;
+    w.camera = camera;
+
+    await progress(0.38, "Laying the asphalt");
+    const track = buildTrack(scene, def, spline, quality);
+    w.track = track;
+    w.trackside = new Trackside(scene, def, spline);
+
+    await progress(0.55, "Shaping the coast");
+    const terrain = buildTerrain(scene, def, spline, quality.terrainResolution);
+    w.terrain = terrain;
+    camera.groundAt = terrain.heightAt;
+
+    await progress(0.75, "Planting the olive groves");
+    const decor = decorate(scene, def, spline, terrain, quality);
+    for (const m of track.shadowReceivers) m.receiveShadows = true;
+    for (const m of track.shadowCasters) env.addShadowCaster(m, false);
+    for (const m of decor.casters) env.addShadowCaster(m, false);
+
+    await progress(0.88, "Polishing");
+    w.post = new PostFX(scene, camera.camera, quality, env.lighting.exposure);
+    const tex = createParticleTexture(scene);
+    w.particleTexture = tex;
+    w.skids = new SkidMarks(scene, quality.skidmarkCapacity);
+    w.sparks = new Sparks(scene, tex);
+    w.weatherFx = new WeatherFx(scene, weather, quality, tex, env.lighting.skyColor);
+    // Wet roads: smoother, darker and more reflective.
+    const wet = w.weatherFx.look.wetness;
+    if (wet > 0) {
+      for (const name of ["road", "curb"]) {
+        const m = scene.getMaterialByName(name) as PBRMaterial | null;
+        if (!m) continue;
+        m.roughness = (m.roughness ?? 1) * (1 - 0.65 * wet);
+        m.albedoColor = Color3.White().scale(1 - 0.25 * wet);
+        m.environmentIntensity = m.environmentIntensity + 0.3 * wet;
+      }
+    }
+
+    // Compile shaders before the first frame to avoid a hitch. Some mobile GPUs
+    // never report a material as ready (a shader that fails to compile), so
+    // never wait more than a few seconds: the scene renders what it can.
+    const ready = await Promise.race([
+      scene.whenReadyAsync().then(() => true),
+      new Promise<boolean>((r) => setTimeout(() => r(false), 12000)),
+    ]);
+    if (!ready) {
+      const waiting = scene.meshes.filter((m) => m.isEnabled() && !m.isReady(true)).map((m) => m.name);
+      console.warn(`Shaders not ready after 12 s: ${waiting.slice(0, 12).join(", ")}`);
+    }
+    await progress(1, "Ready");
+    return w;
+  }
+
+  /** Which surface a wheel ray hit. */
+  surfaceOf = (body: PhysicsBody | undefined): SurfaceId => {
+    if (!body) return "asphalt";
+    if (body === this.terrain.body) return this.def.environment.terrain === "desert" ? "dirt" : "grass";
+    return this.track.surfaceOf(body);
+  };
+
+  /** Per-frame scenery: shadows/water around the focus, weather around the camera. */
+  updateEnvironment(dt: number, focus: Vector3): void {
+    this.env.update(dt, focus);
+    this.trackside.update(dt);
+    const cam = this.scene.activeCamera;
+    if (cam) this.weatherFx.update(dt, cam.globalPosition, cam.getDirection(Vector3.Forward()));
+  }
+
+  stepPhysics(): void {
+    (this.physics as unknown as { _step: (dt: number) => void })._step(PHYSICS_DT);
+  }
+
+  dispose(): void {
+    this.weatherFx?.dispose();
+    this.trackside?.dispose();
+    this.post.dispose();
+    this.env.dispose();
+    this.scene.dispose();
+  }
+}
