@@ -7,6 +7,7 @@ import { Vehicle, emptyInput, type VehicleInput } from "../physics/Vehicle";
 import { CarVisual } from "../vehicles/CarVisual";
 import { CARS, classIndex, getCar, type CarDef } from "../vehicles/CarDefinitions";
 import { BOOST_TIME, Pickups, type CoinKind } from "./Pickups";
+import { Hazards, PUDDLE_SLOWDOWN } from "./Hazards";
 import type { DifficultyDef } from "./Difficulty";
 import { AIDriver, AI_NAMES, type RaceCarState } from "../ai/AIDriver";
 import { aiSpeedOptions } from "../ai/RacingLine";
@@ -38,6 +39,8 @@ export interface DriftState {
 
 export interface RaceConfig {
   mode: RaceMode;
+  /** The player's name in the standings (default "You") */
+  playerName?: string;
   track: TrackDef;
   carId: string;
   paint: string;
@@ -92,6 +95,10 @@ export interface RaceCar {
   eliminated: boolean;
   /** Accumulated crash damage 0..1 */
   damage: number;
+  /** Puddle the car is in (index in hazards.puddles, -1 = none) */
+  puddle: number;
+  /** Inside the fire section */
+  inFire: boolean;
 }
 
 export interface RaceResult {
@@ -147,6 +154,8 @@ export class RaceSession {
   onBoost: () => void = () => undefined;
   /** Boost pads and coins on the road */
   readonly pickups: Pickups;
+  /** Fire section and puddles */
+  readonly hazards: Hazards;
   readonly replay: ReplayRecorder;
   /** Physics steps since the start (for sampling) */
   private steps = 0;
@@ -166,6 +175,7 @@ export class RaceSession {
     const spline = world.spline;
     const solo = config.mode === "timetrial" || config.mode === "drift";
     this.pickups = new Pickups(world.scene, spline, config.track.key);
+    this.hazards = new Hazards(world.scene, spline, config.track.key, this.pickups.used, world.quality, world.particleTexture);
     const opponents = solo ? 0 : Math.min(config.opponents, world.quality.opponentsCap, world.track.grid.length - 1);
     // The player starts at the back of the grid in a race, on pole when alone.
     const playerSlot = solo ? 0 : opponents;
@@ -215,7 +225,7 @@ export class RaceSession {
       state.progress = near.dist > spline.length / 2 ? near.dist - spline.length : near.dist;
       const car: RaceCar = {
         id,
-        name: isPlayer ? "You" : config.aiNames?.[aiIndex] ?? names[slot % names.length],
+        name: isPlayer ? config.playerName || "You" : config.aiNames?.[aiIndex] ?? names[slot % names.length],
         isPlayer,
         def,
         vehicle,
@@ -238,6 +248,8 @@ export class RaceSession {
         upsideDown: 0,
         eliminated: false,
         damage: 0,
+        puddle: -1,
+        inFire: false,
       };
       if (!isPlayer) {
         car.ai = new AIDriver(state, world.line, spline, config.difficulty, {
@@ -425,10 +437,24 @@ export class RaceSession {
     }
   }
 
-  /** Boost pads for every car, coins for the player. */
+  /** Boost pads and puddles for every car, coins for the player. */
   private checkPickups(active: RaceCar[]): void {
     for (const car of active) {
       if (car.finished) continue;
+      const puddle = this.hazards.puddleAt(car.state.trackIndex, car.state.lateral);
+      const pi = puddle ? this.hazards.puddles.indexOf(puddle) : -1;
+      if (puddle && pi !== car.puddle) {
+        if (puddle.full) car.vehicle.hitWater(PUDDLE_SLOWDOWN);
+        if (car.isPlayer) this.audio.splash(Math.min(1, car.vehicle.absSpeed / 30) * (puddle.full ? 1 : 0.6));
+        this.splashBurst(car, puddle.full ? 60 : 35);
+      }
+      car.puddle = pi;
+      const fire = this.hazards.inFire(car.state.trackIndex);
+      if (car.isPlayer && fire && !car.inFire && car.vehicle.absSpeed > 3) {
+        const len = (this.hazards.fireK1 - this.hazards.fireK0) * this.world.spline.spacing;
+        this.audio.fireRoar(Math.min(4, Math.max(1.2, len / car.vehicle.absSpeed)));
+      }
+      car.inFire = fire;
       const pad = this.pickups.padAt(car.state.trackIndex, car.state.lateral);
       if (!pad) continue;
       const v = car.vehicle;
@@ -441,6 +467,14 @@ export class RaceSession {
     const radius = 1.15 + p.def.body.width / 2;
     const got = this.pickups.collect(p.vehicle.node.position, p.state.trackIndex, radius, this.time);
     if (got.length) this.onCoins(got);
+  }
+
+  /** Water thrown up by all four wheels of a car (only near the camera). */
+  private splashBurst(car: RaceCar, amount: number): void {
+    const cam = this.world.camera.camera.position;
+    const v = car.vehicle;
+    if (Vector3.DistanceSquared(v.position, cam) > 90 * 90) return;
+    for (const w of v.wheels) if (w.grounded) this.hazards.splashAt(w.contactPoint, v.absSpeed, amount);
   }
 
   private track(car: RaceCar, dt: number): void {
@@ -693,6 +727,8 @@ export class RaceSession {
           w.skids.add(key, wh.contactPoint, side, wh.contactNormal, car.def.wheelWidth * 0.9, (wh.tire.sliding - 0.25) * 0.9);
         } else w.skids.lift(key);
       }
+      // Spray while driving through water
+      if (car.puddle >= 0) this.splashBurst(car, 900 * dt);
       // Particles only near the camera
       if (car.particles) {
         if (car.isPlayer || Vector3.DistanceSquared(v.position, cam) < 90 * 90) car.particles.update(v);
@@ -731,6 +767,7 @@ export class RaceSession {
     this.audio.updateRaceLayers(pv.absSpeed, pv.slideAmount, offroad);
     this.ghost?.update(this.time - this.ghostLapStart);
     this.pickups.update(dt, this.time);
+    this.hazards.update(dt);
     this.guide?.update(this.player.state.trackIndex, pv.absSpeed, this.phase !== "finished" && !this.player.ai);
   }
 
@@ -759,6 +796,7 @@ export class RaceSession {
     this.ghost?.dispose();
     this.guide?.dispose();
     this.pickups.dispose();
+    this.hazards.dispose();
     this.audio.stopRaceLayers();
   }
 }

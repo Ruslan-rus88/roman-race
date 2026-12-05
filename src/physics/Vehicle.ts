@@ -299,6 +299,16 @@ export class Vehicle {
     this.boostTime = Math.max(this.boostTime, seconds);
   }
 
+  /** Speed still to lose to deep water (m/s), and how fast */
+  private waterDv = 0;
+  private waterRate = 0;
+
+  /** Drove into deep water: loses `fraction` of its speed over about a third of a second. */
+  hitWater(fraction: number): void {
+    this.waterDv = this.absSpeed * fraction;
+    this.waterRate = this.waterDv / 0.35;
+  }
+
   teleport(position: Vector3, rotation: Quaternion): void {
     this.node.position.copyFrom(position);
     if (!this.node.rotationQuaternion) this.node.rotationQuaternion = new Quaternion();
@@ -589,6 +599,14 @@ export class Vehicle {
         const f = Vector3.TransformNormal(Vector3.Forward(), this.world).normalize();
         this.body.applyImpulse(f.scaleInPlace(def.mass * BOOST_ACCEL * k * dt), com);
       }
+    }
+
+    // ---- Deep water: drag that takes the share of speed set by hitWater
+    if (this.waterDv > 0) {
+      const dv = Math.min(this.waterDv, this.waterRate * dt);
+      this.waterDv -= dv;
+      const sp = this.absSpeed;
+      if (sp > 0.5) this.body.applyImpulse(this.linVel.scaleToRef((-def.mass * dv) / sp, tmpV[3]), com);
     }
 
     // ---- Aerodynamics: drag at the CoG, downforce split between axles

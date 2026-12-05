@@ -148,7 +148,7 @@ h1, h2, h3, .brand, .loading-title { font-family: Georgia, "Times New Roman", se
 .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 24px; width: min(880px, 100%); }
 .settings-grid label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--muted); }
 .settings-grid label.check { flex-direction: row; align-items: center; color: var(--ink); }
-.settings-grid select, .settings-grid input[type="range"] { font: inherit; padding: 6px; border-radius: 8px; background: #2a1d12; color: var(--ink); border: 1px solid var(--line); }
+.settings-grid select, .settings-grid input[type="range"], .settings-grid input[type="text"] { font: inherit; padding: 6px; border-radius: 8px; background: #2a1d12; color: var(--ink); border: 1px solid var(--line); }
 .settings-grid input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--gold); }
 .save-tools { width: min(880px, 100%); }
 .save-tools p { color: var(--muted); font-size: 14px; margin: 4px 0 10px; }

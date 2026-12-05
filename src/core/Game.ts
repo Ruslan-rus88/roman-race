@@ -515,6 +515,7 @@ export class Game {
       }
       if (this.save.data.settings.steeringMode === "tilt") await this.input.requestTiltPermission();
     }
+    config.playerName = this.save.data.settings.playerName || "You";
     this.activity = activity;
     this.lastConfig = config;
     await this.ensureWorld(config.track.key, config.timeOfDay, config.weather);

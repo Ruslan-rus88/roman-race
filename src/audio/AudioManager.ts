@@ -398,6 +398,52 @@ export class AudioManager {
     o.stop(t + 0.75);
   }
 
+  /** Water splash: a short burst of filtered noise. */
+  splash(strength: number): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 500;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(5200, t);
+    lp.frequency.exponentialRampToValueAtTime(900, t + 0.6);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.18 + 0.3 * Math.min(1, strength), t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+    src.connect(hp).connect(lp).connect(g).connect(this.sfx);
+    src.start(t, Math.random());
+    src.stop(t + 0.75);
+  }
+
+  /** Driving through fire: a deep roar that swells and fades. */
+  fireRoar(seconds: number): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.loop = true;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(350, t);
+    lp.frequency.linearRampToValueAtTime(900, t + seconds * 0.5);
+    lp.frequency.linearRampToValueAtTime(300, t + seconds);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.45, t + 0.25);
+    g.gain.setValueAtTime(0.45, t + Math.max(0.3, seconds - 0.4));
+    g.gain.linearRampToValueAtTime(0, t + seconds);
+    src.connect(lp).connect(g).connect(this.sfx);
+    src.start(t, Math.random());
+    src.stop(t + seconds + 0.05);
+  }
+
   click(): void {
     this.beep(880, 0.05, 0.12);
   }

@@ -486,7 +486,7 @@ export class Menus {
     if (current) {
       const def = CHAMPIONSHIPS.find((c) => c.id === current.id)!;
       const box = el("section", "panel champ active");
-      box.innerHTML = `<h3>In progress</h3><b>${escapeHtml(def.name)}</b> · Round ${current.round + 1} of ${def.rounds.length} · ${escapeHtml(getCar(current.carId).name)}${standingsTable(current, 5)}`;
+      box.innerHTML = `<h3>In progress</h3><b>${escapeHtml(def.name)}</b> · Round ${current.round + 1} of ${def.rounds.length} · ${escapeHtml(getCar(current.carId).name)}${standingsTable(current, 5, this.playerName)}`;
       const row = el("div", "menu-row");
       row.append(button(`Continue: round ${current.round + 1}`, actions.resume, "btn primary"), button("Retire", () => {
         if (confirm("Retire from this championship? Points so far are lost.")) actions.retire();
@@ -525,7 +525,7 @@ export class Menus {
 
   showStandings(def: ChampionshipDef, state: ChampionshipState, finished: boolean, actions: { next: () => void; menu: () => void }): void {
     const s = el("div", "screen overlay results");
-    const table = standingsTable(state, 8);
+    const table = standingsTable(state, 8, this.playerName);
     const order = Object.entries(state.points).sort((a, b) => b[1] - a[1]);
     const place = order.findIndex(([n]) => n === "You") + 1;
     s.innerHTML = `<h2 class="${finished && place === 1 ? "gold" : ""}">${escapeHtml(def.name)}</h2>
@@ -669,6 +669,7 @@ export class Menus {
         <label>Graphics quality<select data-k="quality">
           <option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option>
           <option value="high">High</option><option value="ultra">Ultra</option></select></label>
+        <label>Your name<input type="text" maxlength="16" autocomplete="nickname" placeholder="You" data-k="playerName"></label>
         <label>Touch steering<select data-k="steeringMode">
           <option value="buttons">Buttons</option><option value="slider">Slider</option><option value="tilt">Tilt (gyroscope)</option></select></label>
         <label>Steering sensitivity<input type="range" min="0.5" max="1.5" step="0.05" data-k="steeringSensitivity"></label>
@@ -748,10 +749,16 @@ export class Menus {
         if (input instanceof HTMLInputElement && input.type === "checkbox") obj[k] = input.checked;
         else if (input instanceof HTMLInputElement && input.type === "range") obj[k] = Number(input.value);
         else if (input.dataset.num !== undefined) obj[k] = Number(input.value);
+        else if (input instanceof HTMLInputElement && input.type === "text") obj[k] = input.value.trim().slice(0, 16);
         else obj[k] = input.value;
         changed();
       });
     });
+  }
+
+  /** The name shown for the player ("You" until one is set in Settings). */
+  private get playerName(): string {
+    return this.save.data.settings.playerName || "You";
   }
 
   // ------------------------------------------------------------------ Controls
@@ -889,13 +896,13 @@ export function ordinal(n: number): string {
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 }
 
-function standingsTable(state: ChampionshipState, rows: number): string {
+function standingsTable(state: ChampionshipState, rows: number, meName: string): string {
   const order = Object.entries(state.points).sort((a, b) => b[1] - a[1]);
   const me = order.findIndex(([n]) => n === "You");
   const shown = order.slice(0, rows);
   if (me >= rows) shown.push(order[me]);
   return `<table class="results-table"><thead><tr><th>#</th><th>Driver</th><th>Points</th></tr></thead><tbody>${shown
-    .map(([n, p]) => `<tr class="${n === "You" ? "me" : ""}"><td>${order.findIndex(([x]) => x === n) + 1}</td><td>${escapeHtml(n)}</td><td>${p}</td></tr>`)
+    .map(([n, p]) => `<tr class="${n === "You" ? "me" : ""}"><td>${order.findIndex(([x]) => x === n) + 1}</td><td>${escapeHtml(n === "You" ? meName : n)}</td><td>${p}</td></tr>`)
     .join("")}</tbody></table><div class="hint">Points: ${CHAMPIONSHIP_POINTS.join(" · ")}</div>`;
 }
 
