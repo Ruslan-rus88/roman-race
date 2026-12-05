@@ -119,18 +119,20 @@ function drawHeight(ctx: CanvasRenderingContext2D, numeral: string): void {
 /** Colour and normal maps for one metal. */
 function coinTextures(scene: Scene, kind: number): { albedo: DynamicTexture; normal: DynamicTexture } {
   const metal = METALS[kind];
-  const hc = document.createElement("canvas");
-  hc.width = hc.height = SIZE;
-  const hctx = hc.getContext("2d")!;
-  drawHeight(hctx, metal.numeral);
-  const h = hctx.getImageData(0, 0, SIZE, SIZE).data;
-
   const albedo = new DynamicTexture(`coinAlbedo${kind}`, { width: SIZE, height: SIZE }, scene, true);
   const normal = new DynamicTexture(`coinNormal${kind}`, { width: SIZE, height: SIZE }, scene, true);
+  for (const t of [albedo, normal]) {
+    t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
+    t.anisotropicFilteringLevel = 8;
+  }
   const actx = albedo.getContext() as unknown as CanvasRenderingContext2D;
   const nctx = normal.getContext() as unknown as CanvasRenderingContext2D;
   const aImg = actx.createImageData(SIZE, SIZE);
   const nImg = nctx.createImageData(SIZE, SIZE);
+  if (!aImg || !nImg) return { albedo, normal }; // no real canvas (headless tests)
+  // The height map is drawn on the albedo canvas first, read back, then replaced.
+  drawHeight(actx, metal.numeral);
+  const h = actx.getImageData(0, 0, SIZE, SIZE).data;
   const H = (x: number, y: number) => h[(Math.min(SIZE - 1, Math.max(0, y)) * SIZE + Math.min(SIZE - 1, Math.max(0, x))) * 4] / 255;
   const strength = 6;
   for (let y = 0; y < SIZE; y++) {
@@ -156,10 +158,6 @@ function coinTextures(scene: Scene, kind: number): { albedo: DynamicTexture; nor
   nctx.putImageData(nImg, 0, 0);
   albedo.update(true);
   normal.update(true);
-  for (const t of [albedo, normal]) {
-    t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
-    t.anisotropicFilteringLevel = 8;
-  }
   return { albedo, normal };
 }
 
