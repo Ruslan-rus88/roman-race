@@ -8,6 +8,7 @@ import { CarVisual } from "../vehicles/CarVisual";
 import { CARS, classIndex, getCar, type CarDef } from "../vehicles/CarDefinitions";
 import { BOOST_TIME, Pickups, type CoinKind } from "./Pickups";
 import { Hazards, PUDDLE_SLOWDOWN } from "./Hazards";
+import { Weapons, type WeaponId } from "./Weapons";
 import type { DifficultyDef } from "./Difficulty";
 import { AIDriver, AI_NAMES, type RaceCarState } from "../ai/AIDriver";
 import { aiSpeedOptions } from "../ai/RacingLine";
@@ -56,6 +57,8 @@ export interface RaceConfig {
   aiNames?: string[];
   /** Player's car upgrades */
   upgrades?: UpgradeLevels;
+  /** The player's weapon (races with opponents only) */
+  weapon?: WeaponId;
   /** Player's own driving aids (Settings → Controls); default: the difficulty's */
   assists?: Omit<Assists, "autoGearbox">;
   /** Steering limiter: auto = on for keys and touch buttons */
@@ -152,6 +155,11 @@ export class RaceSession {
   onCoins: (kinds: CoinKind[]) => void = () => undefined;
   /** Player drove over a boost pad */
   onBoost: () => void = () => undefined;
+  /** The player's weapon hit a car / its effect wore off */
+  onWeaponHit: (kind: WeaponId, target: string) => void = () => undefined;
+  onWeaponEnd: (kind: WeaponId) => void = () => undefined;
+  /** Null when the player races without one (solo modes, no weapon picked) */
+  readonly weapons: Weapons | null = null;
   /** Boost pads and coins on the road */
   readonly pickups: Pickups;
   /** Fire section and puddles */
@@ -176,6 +184,12 @@ export class RaceSession {
     const solo = config.mode === "timetrial" || config.mode === "drift";
     this.pickups = new Pickups(world.scene, spline, config.track.key);
     this.hazards = new Hazards(world.scene, spline, config.track.key, this.pickups.used, world.quality, world.particleTexture);
+    if (config.weapon && !solo) {
+      const w = (this.weapons = new Weapons(world.scene, config.weapon, world.quality, world.particleTexture));
+      w.onHit = (car) => this.onWeaponHit(w.kind, car.name);
+      w.onEnd = () => this.onWeaponEnd(w.kind);
+      w.normalSpeed = (car) => Math.min(world.line.speedAt(car.state.trackIndex), car.def.stats.topSpeedKmh / 3.6);
+    }
     const opponents = solo ? 0 : Math.min(config.opponents, world.quality.opponentsCap, world.track.grid.length - 1);
     // The player starts at the back of the grid in a race, on pole when alone.
     const playerSlot = solo ? 0 : opponents;
@@ -342,6 +356,8 @@ export class RaceSession {
       car.vehicle.parked = this.phase === "countdown";
       if (this.phase === "countdown") input = hold;
       else if (car.ai) {
+        // A car held by a weapon isn't stuck: no reset to the track for it.
+        if (car.vehicle.stunTime > 0) car.ai.clearStuck();
         if (car.ai.update(dt, states)) this.resetCar(car);
         input = car.ai.input;
       } else input = this.playerAids(car, playerInput);
@@ -359,7 +375,10 @@ export class RaceSession {
     }
     this.world.stepPhysics();
     for (const car of active) this.track(car, dt);
-    if (this.phase === "racing") this.checkPickups(active);
+    if (this.phase === "racing") {
+      this.checkPickups(active);
+      if (!this.player.finished && !this.player.eliminated) this.weapons?.recharge(dt);
+    }
     if (this.config.mode === "elimination") this.checkElimination();
     if (this.config.mode === "drift" && this.phase === "racing" && !this.player.finished) this.scoreDrift(dt);
     this.rubberBand();
@@ -665,6 +684,22 @@ export class RaceSession {
     });
   }
 
+  /** The car the player's weapon would hit now (null: none in range). */
+  get weaponTarget(): RaceCar | null {
+    return this.weapons ? Weapons.targetFor(this.player, this.cars, this.world.spline.length) : null;
+  }
+
+  /** Fires the player's weapon at the car ahead. */
+  fireWeapon(): "fired" | "charging" | "noTarget" | "none" {
+    const w = this.weapons;
+    if (!w || this.phase !== "racing" || this.player.finished || this.player.eliminated) return "none";
+    if (!w.ready || w.busy) return "charging";
+    const target = this.weaponTarget;
+    if (!target) return "noTarget";
+    w.fire(this.player, target);
+    return "fired";
+  }
+
   resetPlayer(): void {
     if (this.phase === "racing") this.resetCar(this.player);
   }
@@ -768,6 +803,7 @@ export class RaceSession {
     this.ghost?.update(this.time - this.ghostLapStart);
     this.pickups.update(dt, this.time);
     this.hazards.update(dt);
+    this.weapons?.update(dt);
     this.guide?.update(this.player.state.trackIndex, pv.absSpeed, this.phase !== "finished" && !this.player.ai);
   }
 
@@ -785,6 +821,7 @@ export class RaceSession {
   }
 
   dispose(): void {
+    this.weapons?.dispose(); // first: it puts grown cars back to their size
     for (const car of this.cars) {
       car.engine?.stop();
       car.particles?.dispose();

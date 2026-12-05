@@ -56,6 +56,11 @@ export class AIDriver {
     readonly persona: AIPersonality,
   ) {}
 
+  /** Held still on purpose (a weapon hit): not stuck. */
+  clearStuck(): void {
+    this.stuckTime = 0;
+  }
+
   /** Returns true when the car seems stuck and should be reset to the track. */
   update(dt: number, others: RaceCarState[]): boolean {
     const v = this.me.vehicle;

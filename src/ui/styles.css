@@ -486,3 +486,30 @@ input[type="range"] { accent-color: var(--gold); }
   .hud-coin-pop.gem { font-size: 28px; }
   .hud-boost { font-size: 15px; bottom: calc(98px + var(--safe-b)); }
 }
+
+/* ---------- Weapon button: a ring fills as it recharges, glows when ready */
+.hud-weapon {
+  --charge: 0; position: absolute; right: calc(24px + var(--safe-r)); bottom: calc(148px + var(--safe-b)); width: 70px; height: 70px; border-radius: 50%; padding: 0;
+  border: none; cursor: pointer; pointer-events: auto; touch-action: none; display: flex; align-items: center; justify-content: center;
+  background: conic-gradient(#ffb300 calc(var(--charge) * 360deg), rgba(255, 255, 255, 0.14) 0);
+  opacity: 0.7; transition: opacity 0.2s, box-shadow 0.2s;
+}
+.hud-weapon::before { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: rgba(18, 12, 8, 0.78); }
+.hud-weapon .w-icon { position: relative; font-size: 32px; line-height: 1; filter: grayscale(0.7); transition: filter 0.2s, transform 0.2s; }
+.hud-weapon .w-key { position: absolute; right: -2px; bottom: -2px; min-width: 20px; padding: 1px 5px; border-radius: 8px; background: rgba(0, 0, 0, 0.7); border: 1px solid var(--line); color: var(--ink); font-size: 11px; font-weight: 800; }
+.hud-weapon .w-key:empty { display: none; }
+.hud-weapon.ready { opacity: 1; box-shadow: 0 0 18px rgba(255, 179, 0, 0.75); animation: weapon-ready 1.2s ease-in-out infinite alternate; }
+.hud-weapon.ready .w-icon { filter: none; transform: scale(1.08); }
+.hud-weapon.ready.no-target { animation: none; box-shadow: none; opacity: 0.8; }
+.hud-weapon.refused { animation: weapon-refused 0.35s; }
+@keyframes weapon-ready { from { box-shadow: 0 0 8px rgba(255, 179, 0, 0.5); } to { box-shadow: 0 0 24px rgba(255, 179, 0, 0.95); } }
+@keyframes weapon-refused { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+@media (pointer: coarse) {
+  .hud-weapon { right: auto; left: calc(18px + var(--safe-l)); bottom: calc(min(38vh, 200px) + 28px + var(--safe-b)); width: 64px; height: 64px; }
+  .hud-weapon .w-icon { font-size: 28px; }
+}
+@media (prefers-reduced-motion: reduce) { .hud-weapon.ready, .hud-weapon.refused { animation: none; } }
+
+/* Weapon picker (race setup) */
+.weapon-opts .opt span { font-size: 15px; }
+.weapon-box { margin-top: 12px; }

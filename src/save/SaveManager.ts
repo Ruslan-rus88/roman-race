@@ -4,6 +4,7 @@ import { addNewDefaults, defaultBindings, normalizeBindings, type KeyBindings } 
 const BINDINGS_REVISION = 2;
 import type { SteerResponseId } from "../input/Filters";
 import type { UpgradeLevels } from "../vehicles/Upgrades";
+import { isWeaponId, type WeaponId } from "../game/WeaponDefs";
 
 export const SAVE_KEY = "romanRace.save.v1";
 export const BACKUP_KEY = SAVE_KEY + ".bak";
@@ -19,6 +20,8 @@ export type RaceMusic = "songs" | "synth" | "off";
 export interface Settings {
   /** The player's name in races and standings ("" = "You") */
   playerName: string;
+  /** Weapon picked for races */
+  weapon: WeaponId;
   quality: QualityTier;
   masterVolume: number;
   musicVolume: number;
@@ -109,6 +112,7 @@ export interface KeyValueStore {
 export function defaultSettings(isMobile: boolean): Settings {
   return {
     playerName: "",
+    weapon: "fire",
     quality: "auto",
     masterVolume: 0.8,
     musicVolume: 0.5,
@@ -192,6 +196,7 @@ export function migrate(raw: Record<string, unknown>, isMobile: boolean): SaveDa
     settings: { ...base.settings, ...(data.settings ?? {}), playerName: cleanName(data.settings?.playerName), customAssists: { ...base.settings.customAssists, ...(data.settings?.customAssists ?? {}) } },
     version: SAVE_VERSION,
   };
+  if (!isWeaponId(merged.settings.weapon)) merged.settings.weapon = "fire";
   merged.settings.keyBindings = normalizeBindings(merged.settings.keyBindings);
   // Once per save: new default keys (2 = V changes the camera).
   if ((data.settings?.bindingsRevision ?? 1) < BINDINGS_REVISION) merged.settings.keyBindings = addNewDefaults(merged.settings.keyBindings);

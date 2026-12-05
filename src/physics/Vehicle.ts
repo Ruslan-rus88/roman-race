@@ -123,6 +123,14 @@ export class Vehicle {
   wallEscape = 0;
   /** Boost pad: seconds of extra push left */
   boostTime = 0;
+  /** Weapons: seconds the car is still held (brakes on, sliding to a stop) */
+  stunTime = 0;
+  private stunLength = 0;
+  /** Yaw rate at the start of a stun spin (rad/s), easing to 0 at its end */
+  private stunSpin = 0;
+  /** Highest speed allowed (m/s) and share of the throttle that gets through: the food weapon */
+  speedCap = Infinity;
+  throttleScale = 1;
   private wallTimer = 0;
   /** Seconds spent steering off a wall without getting clear: the help grows with it */
   private escapeTime = 0;
@@ -303,10 +311,50 @@ export class Vehicle {
   private waterDv = 0;
   private waterRate = 0;
 
+  /**
+   * Hit by a weapon: held still for `seconds`, sliding to a stop. With
+   * `turns` it also spins in place that many full turns, ending facing the
+   * way it started.
+   */
+  stun(seconds: number, turns = 0): void {
+    this.stunTime = this.stunLength = seconds;
+    // A yaw rate falling linearly to 0 turns W·T/2 in all: 2π·turns.
+    this.stunSpin = turns ? (4 * Math.PI * turns) / seconds : 0;
+  }
+
   /** Drove into deep water: loses `fraction` of its speed over about a third of a second. */
   hitWater(fraction: number): void {
     this.waterDv = this.absSpeed * fraction;
     this.waterRate = this.waterDv / 0.35;
+  }
+
+  /** Runs after the tire forces: overrides the car's motion while stunned. */
+  private applyStun(dt: number, up: Vector3): void {
+    this.stunTime = Math.max(0, this.stunTime - dt);
+    const v = this.body.getLinearVelocity();
+    // Stop in about half a second; vertical motion is left to gravity and the suspension.
+    const k = Math.exp(-dt * 7);
+    v.x *= k;
+    v.z *= k;
+    this.body.setLinearVelocity(v);
+    if (this.stunSpin) {
+      const w = this.stunSpin * (this.stunTime / this.stunLength);
+      this.body.setAngularVelocity(up.scale(w));
+    } else {
+      this.body.setAngularVelocity(this.body.getAngularVelocity().scaleInPlace(k));
+    }
+  }
+
+  private applySpeedCap(dt: number): void {
+    const v = this.body.getLinearVelocity();
+    const flat = Math.hypot(v.x, v.z);
+    if (flat <= this.speedCap) return;
+    // Bleed off the excess quickly but not instantly.
+    const target = Math.max(this.speedCap, flat * Math.exp(-dt * 4));
+    const k = target / flat;
+    v.x *= k;
+    v.z *= k;
+    this.body.setLinearVelocity(v);
   }
 
   teleport(position: Vector3, rotation: Quaternion): void {
@@ -359,6 +407,9 @@ export class Vehicle {
       throttle = 0;
       brake = 1;
       dtv.gear = 1;
+    } else if (this.stunTime > 0) {
+      throttle = 0;
+      brake = 1;
     } else if (dtv.automatic) {
       if (dtv.gear > 0 && brake > 0.1 && throttle < 0.1 && vLongBody < 0.6) dtv.setReverse(true);
       else if (dtv.gear < 0 && throttle > 0.1 && vLongBody > -0.6) dtv.setReverse(false);
@@ -377,6 +428,7 @@ export class Vehicle {
     }
     this.prevShiftUp = input.shiftUp;
     this.prevShiftDown = input.shiftDown;
+    throttle *= this.throttleScale;
 
     // ---- Wall escape: steering away from a barrier the car scrapes along
     if (this.wallTimer > 0) this.wallTimer -= dt;
@@ -663,6 +715,10 @@ export class Vehicle {
         this.body.applyAngularImpulse(up.scale((want - yawRate) * iy * 2.5 * e * dt));
       }
     }
+
+    // ---- Weapons: held still (and maybe spinning), or slowed down
+    if (this.stunTime > 0) this.applyStun(dt, up);
+    else if (this.speedCap < Infinity) this.applySpeedCap(dt);
 
     // ---- Monster truck: throw the cars it rams
     this.clock += dt;

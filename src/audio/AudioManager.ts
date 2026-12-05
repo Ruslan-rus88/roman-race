@@ -444,6 +444,83 @@ export class AudioManager {
     src.stop(t + seconds + 0.05);
   }
 
+  /** Filtered noise burst: the base of the weapon sounds. */
+  private noiseBurst(type: BiquadFilterType, f0: number, f1: number, seconds: number, gain: number, q = 1, delay = 0): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.loop = seconds > 1.5;
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.Q.value = q;
+    f.frequency.setValueAtTime(f0, t);
+    f.frequency.exponentialRampToValueAtTime(f1, t + seconds);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(gain, t + Math.min(0.15, seconds * 0.2));
+    g.gain.setValueAtTime(gain, t + seconds * 0.6);
+    g.gain.linearRampToValueAtTime(0, t + seconds);
+    src.connect(f).connect(g).connect(this.sfx);
+    src.start(t, Math.random());
+    src.stop(t + seconds + 0.05);
+  }
+
+  /** A pitch sweep (sine or other wave). */
+  private sweep(type: OscillatorType, f0: number, f1: number, seconds: number, gain: number, delay = 0): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + delay;
+    const o = ctx.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(f1, t + seconds);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, t + seconds);
+    o.connect(g).connect(this.sfx);
+    o.start(t);
+    o.stop(t + seconds + 0.05);
+  }
+
+  /** Weapon thrown: a whoosh, coloured by the weapon. */
+  weaponLaunch(kind: string): void {
+    if (kind === "food") this.sweep("sine", 300, 700, 0.25, 0.18);
+    else if (kind === "ice") this.sweep("triangle", 1800, 2600, 0.3, 0.1);
+    this.noiseBurst("bandpass", kind === "fire" ? 300 : 600, kind === "fire" ? 1400 : 2600, 0.5, 0.35, 1.2);
+  }
+
+  /** Weapon hit the car ahead. */
+  weaponHit(kind: string): void {
+    switch (kind) {
+      case "fire":
+        this.fireRoar(3);
+        break;
+      case "wind":
+        // A howl that rises and falls over the spin.
+        this.noiseBurst("bandpass", 400, 1500, 1.5, 0.3, 6);
+        this.noiseBurst("bandpass", 1500, 350, 1.5, 0.3, 6, 1.5);
+        break;
+      case "food":
+        // Boing as the car swells up.
+        this.sweep("sine", 140, 520, 0.5, 0.3);
+        this.sweep("sine", 520, 260, 0.35, 0.2, 0.5);
+        break;
+      case "ice":
+        this.noiseBurst("highpass", 3000, 6000, 0.35, 0.25);
+        [2093, 2637, 3136].forEach((f, i) => this.sweep("sine", f, f * 0.98, 0.5, 0.08, i * 0.06));
+        break;
+    }
+  }
+
+  /** The ice cube cracks apart. */
+  iceBreak(): void {
+    this.noiseBurst("highpass", 2500, 800, 0.45, 0.35);
+    [1760, 2349, 2794].forEach((f, i) => this.sweep("triangle", f, f * 0.9, 0.3, 0.06, i * 0.05));
+  }
+
   click(): void {
     this.beep(880, 0.05, 0.12);
   }

@@ -11,6 +11,7 @@ export type BindAction =
   | "camera"
   | "lookBack"
   | "lights"
+  | "weapon"
   | "reset"
   | "pause";
 
@@ -27,6 +28,7 @@ export const BIND_ACTIONS: { id: BindAction; label: string }[] = [
   { id: "camera", label: "Change camera view" },
   { id: "lookBack", label: "Look back" },
   { id: "lights", label: "Headlights on / off" },
+  { id: "weapon", label: "Use weapon" },
   { id: "reset", label: "Reset to track" },
   { id: "pause", label: "Pause" },
 ];
@@ -43,6 +45,7 @@ export function defaultBindings(): KeyBindings {
     camera: ["KeyC", "KeyV"],
     lookBack: ["KeyB"],
     lights: ["KeyL"],
+    weapon: ["KeyF"],
     reset: ["KeyR"],
     pause: ["Escape", "KeyP"],
   };
@@ -65,6 +68,7 @@ export function addNewDefaults(b: KeyBindings): KeyBindings {
   const used = new Set(BIND_ACTIONS.flatMap((a) => b[a.id]));
   if (!used.has("KeyV") && b.camera.length < 2) b.camera.push("KeyV");
   if (!used.has("KeyL") && b.lights.length === 0) b.lights.push("KeyL");
+  if (!used.has("KeyF") && b.weapon.length === 0) b.weapon.push("KeyF");
   return b;
 }
 
