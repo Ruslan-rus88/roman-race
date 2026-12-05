@@ -1,6 +1,7 @@
 import type { RaceSession } from "../game/RaceSession";
 import type { TrackSpline } from "../tracks/TrackSpline";
 import { formatTime, el } from "./dom";
+import { WEAPONS } from "../game/WeaponDefs";
 
 // The HUD updates every frame: write to the DOM only when a value changes
 // (each write invalidates style and layout, even with the same value).
@@ -53,12 +54,13 @@ export class Hud {
   private readonly coins: HTMLElement;
   private readonly coinPop: HTMLElement;
   private readonly boostEl: HTMLElement;
+  private readonly weaponEl: HTMLButtonElement;
   private popTimer = 0;
   private popValue = 0;
 
   constructor(
     parent: HTMLElement,
-    actions: { pause: () => void; camera: () => void; reset: () => void; lights: () => void },
+    actions: { pause: () => void; camera: () => void; reset: () => void; lights: () => void; weapon: () => void },
   ) {
     this.root = el("div", "hud");
     this.root.innerHTML = `
@@ -89,6 +91,7 @@ export class Hud {
       <div class="hud-fps"></div>
       <div class="hud-coin-pop"></div>
       <div class="hud-boost">BOOST</div>
+      <button class="hud-weapon" type="button" aria-label="Use weapon"><span class="w-icon"></span><span class="w-key"></span></button>
       <div class="hud-speedo">
         <div class="rpm"><div class="rpm-bar"></div></div>
         <div class="speed-row"><span class="speed">0</span><span class="unit">KM/H</span></div>
@@ -118,12 +121,36 @@ export class Hud {
     this.coins = q(".coins");
     this.coinPop = q(".hud-coin-pop");
     this.boostEl = q(".hud-boost");
+    this.weaponEl = q(".hud-weapon") as HTMLButtonElement;
+    // pointerdown: fires at once on touch, without waiting for the click.
+    this.weaponEl.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      actions.weapon();
+    });
     this.map = this.root.querySelector(".minimap") as HTMLCanvasElement;
     this.mapCtx = this.map.getContext("2d")!;
     q(".btn-pause").addEventListener("click", actions.pause);
     q(".btn-camera").addEventListener("click", actions.camera);
     q(".btn-reset").addEventListener("click", actions.reset);
     q(".btn-lights").addEventListener("click", actions.lights);
+  }
+
+  /** Shows the weapon button (null: no weapon this race). */
+  setWeapon(kind: string | null, key: string): void {
+    const w = WEAPONS.find((x) => x.id === kind);
+    this.weaponEl.style.display = w ? "" : "none";
+    if (!w) return;
+    (this.weaponEl.querySelector(".w-icon") as HTMLElement).textContent = w.icon;
+    (this.weaponEl.querySelector(".w-key") as HTMLElement).textContent = key;
+    this.weaponEl.title = `${w.name}: ${w.description}${key ? ` (${key})` : ""}`;
+  }
+
+  /** The weapon button shakes: not ready yet, or nobody ahead to hit. */
+  weaponRefused(): void {
+    const b = this.weaponEl;
+    b.classList.remove("refused");
+    void b.offsetWidth;
+    b.classList.add("refused");
   }
 
   /** Shows the headlight button lit or not. */
@@ -260,6 +287,13 @@ export class Hud {
     setText(this.coins, r.pickups.collectedValue.toLocaleString());
     const boosting = v.boostTime > 0;
     this.boostEl.classList.toggle("show", boosting);
+    const wp = r.weapons;
+    if (wp) {
+      setVar(this.weaponEl, "--charge", wp.charge.toFixed(3));
+      const ready = wp.ready && !wp.busy;
+      this.weaponEl.classList.toggle("ready", ready);
+      this.weaponEl.classList.toggle("no-target", ready && !r.weaponTarget);
+    }
     this.speedo.classList.toggle("boosting", boosting);
     if (this.popTimer > 0) {
       this.popTimer -= dt;

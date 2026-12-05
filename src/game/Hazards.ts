@@ -96,6 +96,24 @@ void main() {
   gl_FragColor = vec4(col * 1.1, smoothstep(0.0, 0.4, heat) * 0.9);
 }`;
 
+/**
+ * Additive flame material. Meshes give it uv.x along the strip (metres / 1.6)
+ * and uv.y from the base (0) to the tips (1); set "time" every frame.
+ */
+export function createFireMaterial(scene: Scene, tier: string, name = "fireMat"): ShaderMaterial {
+  const mat = new ShaderMaterial(name, scene, { vertex: "fire", fragment: "fire" }, {
+    attributes: ["position", "uv"],
+    uniforms: ["worldViewProjection", "time", "octaves"],
+    needAlphaBlending: true,
+  });
+  mat.backFaceCulling = false;
+  mat.alphaMode = Constants.ALPHA_ADD;
+  mat.disableDepthWrite = true;
+  mat.setFloat("octaves", tier === "low" ? 2 : tier === "medium" ? 3 : 4);
+  mat.setFloat("time", 0);
+  return mat;
+}
+
 export class Hazards {
   readonly puddles: Puddle[] = [];
   /** Spline samples where the fire section starts and ends (-1 = none) */
@@ -150,16 +168,7 @@ export class Hazards {
       this.fireK0 = best;
       this.fireK1 = best + fireLen;
       used.push([best - 4, best + fireLen + 4]);
-      this.fireMat = new ShaderMaterial("fireMat", scene, { vertex: "fire", fragment: "fire" }, {
-        attributes: ["position", "uv"],
-        uniforms: ["worldViewProjection", "time", "octaves"],
-        needAlphaBlending: true,
-      });
-      this.fireMat.backFaceCulling = false;
-      this.fireMat.alphaMode = Constants.ALPHA_ADD;
-      this.fireMat.disableDepthWrite = true;
-      this.fireMat.setFloat("octaves", quality.tier === "low" ? 2 : quality.tier === "medium" ? 3 : 4);
-      this.fireMat.setFloat("time", 0);
+      this.fireMat = createFireMaterial(scene, quality.tier);
       this.buildFire(S, best, fireLen);
     }
 

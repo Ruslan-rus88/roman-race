@@ -7,6 +7,7 @@ import type { ChampionshipState, SaveManager, Settings } from "../save/SaveManag
 import { xpForLevel } from "../save/SaveManager";
 import { button, el, escapeHtml, formatTime } from "./dom";
 import { BIND_ACTIONS, clearBinding, defaultBindings, keyLabel, rebind } from "../input/Bindings";
+import { WEAPONS } from "../game/WeaponDefs";
 import { peakPowerKw } from "../physics/Drivetrain";
 import { MAX_UPGRADE_LEVEL, UPGRADES, applyUpgrades, performanceIndex, upgradeCost } from "../vehicles/Upgrades";
 import { CAREER, CHAMPIONSHIPS, CHAMPIONSHIP_POINTS, EVENT_TYPE_HELP, EVENT_TYPE_NAMES, type CareerEvent, type ChampionshipDef } from "../game/Career";
@@ -187,6 +188,22 @@ export class Menus {
     }
   }
 
+  /** Weapon for races against opponents; the choice is saved with the settings. */
+  private weaponPicker(box: HTMLElement): void {
+    const st = this.save.data.settings;
+    const render = () => {
+      const w = WEAPONS.find((x) => x.id === st.weapon) ?? WEAPONS[0];
+      const key = keyLabel(st.keyBindings.weapon[0]);
+      box.innerHTML = `<h3>Weapon</h3><div class="opts weapon-opts"></div><div class="diff-desc weapon-desc"></div>`;
+      this.renderOpts(box.querySelector(".weapon-opts") as HTMLElement, WEAPONS.map((x) => ({ id: x.id, label: `${x.icon} ${x.name}` })), () => st.weapon, (v) => {
+        st.weapon = v;
+        this.save.save();
+      }, render);
+      (box.querySelector(".weapon-desc") as HTMLElement).textContent = `${w.description} Ready every 10 s: press ${key} or tap ${w.icon}.`;
+    };
+    render();
+  }
+
   private stepper(container: HTMLElement, get: () => number, set: (v: number) => void, min: number, max: number, refresh: () => void): void {
     container.innerHTML = "";
     const minus = button("−", () => {
@@ -231,6 +248,7 @@ export class Menus {
           <h3>Car</h3><div class="opts cars"></div>
           <div class="car-card"></div>
           <h3>Paint</h3><div class="swatches"></div>
+          ${quick ? `<div class="weapon-box"></div>` : ""}
         </section>
       </div>
       <div class="setup-foot"></div>`;
@@ -251,6 +269,8 @@ export class Menus {
         const solo = c.mode === "drift";
         q(".opp-box").style.display = solo ? "none" : "";
         q(".laps-box").style.display = c.mode === "elimination" ? "none" : "";
+        q(".weapon-box").style.display = solo ? "none" : "";
+        if (!solo) this.weaponPicker(q(".weapon-box"));
         if (!solo) this.stepper(q(".opp"), () => c.opponents, (v) => (c.opponents = v), c.mode === "elimination" ? 2 : 1, 7, refresh);
       }
       this.stepper(q(".laps"), () => c.laps, (v) => (c.laps = v), 1, 10, refresh);
@@ -455,6 +475,7 @@ export class Menus {
           ${e.type === "elimination" ? "Until one remains" : `${e.laps} lap${e.laps > 1 ? "s" : ""}`} · ${WEATHER_NAMES[e.weather]} · ${e.timeOfDay}</p>
           <p class="hint">${escapeHtml(detail)}</p>
           <p>Reward: up to <b>${e.reward.toLocaleString()} ¢</b>${r ? ` · Best: ${e.type === "timeattack" ? formatTime(r.best) : e.type === "drift" ? r.best.toLocaleString() : ordinal(r.best)}` : ""}</p>
+          ${e.type === "race" || e.type === "elimination" || e.type === "duel" ? `<div class="weapon-box"></div>` : ""}
         </section>
         <section class="panel car-panel"><h3>Your car (class ${e.maxClass} or below)</h3><div class="opts cars"></div><div class="car-card"></div></section>
       </div>
@@ -471,6 +492,8 @@ export class Menus {
       q(".car-card").innerHTML = ok ? carCard(this.upgraded(carId)) : "";
     };
     q(".setup-foot").append(button("Back", onBack, "btn ghost"), startBtn);
+    const weaponBox = s.querySelector(".weapon-box") as HTMLElement | null;
+    if (weaponBox) this.weaponPicker(weaponBox);
     this.show(s);
     refresh();
     preview(carId);
@@ -484,6 +507,9 @@ export class Menus {
     const s = el("div", "screen setup champs");
     s.innerHTML = `<div class="setup-head"><h2>Championships</h2></div><div class="champ-list"></div><div class="setup-foot"></div>`;
     const list = s.querySelector(".champ-list") as HTMLElement;
+    const weaponBox = el("section", "panel champ weapon-box");
+    this.weaponPicker(weaponBox);
+    list.appendChild(weaponBox);
     const current = pr.championship;
     if (current) {
       const def = CHAMPIONSHIPS.find((c) => c.id === current.id)!;
@@ -560,7 +586,7 @@ export class Menus {
   private keyHelp(): string {
     const b = this.save.data.settings.keyBindings;
     const k = (a: keyof typeof b) => b[a].map(keyLabel).join("/");
-    return escapeHtml(`${k("accelerate")} gas · ${k("brake")} brake & reverse · ${k("left")} ${k("right")} steer · ${k("handbrake")} handbrake · ${k("camera")} camera · ${k("lookBack")} look back · ${k("reset")} reset · ${k("pause")} pause`);
+    return escapeHtml(`${k("accelerate")} gas · ${k("brake")} brake & reverse · ${k("left")} ${k("right")} steer · ${k("handbrake")} handbrake · ${k("camera")} camera · ${k("lookBack")} look back · ${k("lights")} lights · ${k("weapon")} weapon · ${k("reset")} reset · ${k("pause")} pause`);
   }
 
   // ------------------------------------------------------------------ Results

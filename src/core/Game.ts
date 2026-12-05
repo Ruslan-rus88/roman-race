@@ -23,6 +23,8 @@ import { showBanner } from "../ui/Banner";
 import { formatTime } from "../ui/dom";
 import { shapeAxis } from "../input/Filters";
 import { COIN_KINDS } from "../game/Pickups";
+import type { WeaponId } from "../game/WeaponDefs";
+import { keyLabel } from "../input/Bindings";
 
 type State = "boot" | "menu" | "loading" | "race" | "paused" | "results" | "replay";
 
@@ -34,6 +36,13 @@ type Activity =
   | { kind: "championship"; def: ChampionshipDef };
 
 const STAR_PAY = [0.15, 0.45, 0.7, 1];
+
+const WEAPON_HIT_TEXT: Record<WeaponId, (name: string) => string> = {
+  fire: (n) => `🔥 ${n} is trapped in fire!`,
+  wind: (n) => `🌪️ ${n} is spinning!`,
+  food: (n) => `🍔 ${n} ate too much!`,
+  ice: (n) => `🧊 ${n} is frozen!`,
+};
 
 export class Game {
   private engine!: Engine;
@@ -116,6 +125,7 @@ export class Game {
     this.input.on("camera", () => this.cycleCamera());
     this.input.on("reset", () => this.session?.resetPlayer());
     this.input.on("lights", () => this.toggleHeadlights());
+    this.input.on("weapon", () => this.useWeapon());
 
     // Audio can only start after a user gesture.
     const unlock = () => {
@@ -516,6 +526,9 @@ export class Game {
       if (this.save.data.settings.steeringMode === "tilt") await this.input.requestTiltPermission();
     }
     config.playerName = this.save.data.settings.playerName || "You";
+    // Weapons are for races against opponents.
+    const versus = (config.mode === "race" || config.mode === "elimination") && config.opponents > 0;
+    config.weapon = versus ? this.save.data.settings.weapon : undefined;
     this.activity = activity;
     this.lastConfig = config;
     await this.ensureWorld(config.track.key, config.timeOfDay, config.weather);
@@ -538,7 +551,9 @@ export class Game {
       camera: () => this.cycleCamera(),
       reset: () => this.session?.resetPlayer(),
       lights: () => this.toggleHeadlights(),
+      weapon: () => this.useWeapon(),
     });
+    this.hud.setWeapon(session.weapons?.kind ?? null, this.input.usingTouch || isMobileDevice() ? "" : keyLabel(this.save.data.settings.keyBindings.weapon[0]));
     this.hud.setTrack(this.world.spline);
     this.applySettings(this.save.data.settings);
     // Pick the render scale while the countdown runs.
@@ -573,6 +588,13 @@ export class Game {
     session.onBoost = () => {
       this.audio.boost();
       this.input.rumble(0.35, 180);
+    };
+    session.onWeaponHit = (kind, name) => {
+      this.hud?.message(WEAPON_HIT_TEXT[kind](name), 1.8);
+      this.audio.weaponHit(kind);
+    };
+    session.onWeaponEnd = (kind) => {
+      if (kind === "ice") this.audio.iceBreak();
     };
     session.onEliminated = (name, isPlayer) => {
       this.hud?.message(isPlayer ? "You are eliminated!" : `${name} is eliminated`, 2.6);
@@ -725,6 +747,19 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- Replay
+  private useWeapon(): void {
+    if (this.state !== "race" || !this.session || !this.hud) return;
+    const kind = this.session.weapons?.kind;
+    const r = this.session.fireWeapon();
+    if (r === "fired" && kind) {
+      this.audio.weaponLaunch(kind);
+      this.input.rumble(0.3, 120);
+    } else if (r === "noTarget" || r === "charging") {
+      this.hud.weaponRefused();
+      if (r === "noTarget") this.hud.message("No car ahead to hit", 1.2);
+    }
+  }
+
   private toggleHeadlights(): void {
     if (this.state !== "race" || !this.session || !this.hud) return;
     const on = this.session.toggleHeadlights();
