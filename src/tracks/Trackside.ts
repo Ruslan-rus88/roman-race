@@ -292,6 +292,15 @@ export class Trackside {
       this.disposables.push(tex, m);
       return m;
     });
+    // Billboards with the champion's photo (every other billboard).
+    const photoTex = photoBillboardTexture(scene);
+    const photoMat = new PBRMaterial("bannerPhoto", scene);
+    photoMat.albedoTexture = photoTex;
+    photoMat.emissiveTexture = photoTex;
+    photoMat.emissiveColor = new Color3(0.32, 0.3, 0.28);
+    photoMat.metallic = 0;
+    photoMat.roughness = 0.6;
+    this.disposables.push(photoTex, photoMat);
     const steel = this.material("bannerSteel", new Color3(0.55, 0.56, 0.58), 0.8, 0.35);
     const backMat = this.material("bannerBack", new Color3(0.12, 0.1, 0.09), 0, 0.8);
 
@@ -315,7 +324,7 @@ export class Trackside {
     for (let k = 0; k < sp.count && count < 16; k += step) {
       const d = sp.samples[k].dist;
       if (d < next || near(d, 70) || this.bend(k, 10) > 0.006) continue;
-      this.buildBillboard(k, side, mats[count % 3], steel, backMat);
+      this.buildBillboard(k, side, count % 2 === 1 ? photoMat : mats[(count >> 1) % 3], steel, backMat);
       side = -side;
       count++;
       next = d + 115;
@@ -425,6 +434,69 @@ function canvasTex(scene: Scene, name: string, w: number, h: number, draw: (c: C
   const ctx = tex.getContext() as CanvasRenderingContext2D;
   draw(ctx);
   tex.update(true);
+  return tex;
+}
+
+/**
+ * Billboard with the champion's portrait (public/roma-art-banner.jpg) in a gold frame and
+ * his name. The board is drawn at once; the photo appears when it has loaded.
+ */
+function photoBillboardTexture(scene: Scene): DynamicTexture {
+  const W = 1024;
+  const H = 296;
+  const ph = H - 56;
+  const pw = Math.round(ph * 0.96);
+  const px = 40;
+  const py = 28;
+  const tex = canvasTex(scene, "banner-photo", W, H, (c) => {
+    const g = c.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, "#7a1410");
+    g.addColorStop(1, "#2e0604");
+    c.fillStyle = g;
+    c.fillRect(0, 0, W, H);
+    c.strokeStyle = "#e0aa45";
+    c.lineWidth = 10;
+    c.strokeRect(9, 9, W - 18, H - 18);
+    // Photo frame (filled in when the image arrives).
+    c.fillStyle = "#1a0503";
+    c.fillRect(px - 8, py - 8, pw + 16, ph + 16);
+    c.strokeStyle = "#f2c25c";
+    c.lineWidth = 8;
+    c.strokeRect(px - 8, py - 8, pw + 16, ph + 16);
+    // Name and title.
+    const cx = px + pw + (W - px - pw) / 2;
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.shadowColor = "rgba(0,0,0,0.5)";
+    c.shadowBlur = 6;
+    c.fillStyle = "#ffd77a";
+    c.font = "italic bold 118px Georgia, 'Times New Roman', serif";
+    c.fillText("ROMAN", cx, H * 0.4);
+    c.font = "bold 46px Georgia, 'Times New Roman', serif";
+    c.fillStyle = "#f6e3b4";
+    c.fillText("THE  CHAMPION", cx, H * 0.75);
+    c.shadowBlur = 0;
+    // Laurel dots either side of the title.
+    c.fillStyle = "#e0aa45";
+    for (const dx of [-250, 250]) {
+      for (let i = 0; i < 5; i++) {
+        c.beginPath();
+        c.ellipse(cx + dx + (dx < 0 ? i * 9 : -i * 9), H * 0.27 + i * 22, 13, 6, (dx < 0 ? -1 : 1) * (0.9 - i * 0.18), 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+  });
+  const img = new Image();
+  img.onload = () => {
+    const ctx = tex.getContext() as CanvasRenderingContext2D;
+    // Cover the frame, cropping the longer side.
+    const s = Math.max(pw / img.width, ph / img.height);
+    const sw = pw / s;
+    const sh = ph / s;
+    ctx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, px, py, pw, ph);
+    tex.update(true);
+  };
+  img.src = `${import.meta.env.BASE_URL}roma-art-banner.jpg`;
   return tex;
 }
 

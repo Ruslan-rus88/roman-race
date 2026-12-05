@@ -33,7 +33,9 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,wasm,svg,png,json}"],
+        globPatterns: ["**/*.{js,css,html,wasm,svg,png,jpg,json}"],
+        // The full-size portrait is only the source of roma-art-banner.jpg.
+        globIgnores: ["**/roma-art.png"],
         maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
       },
     }),

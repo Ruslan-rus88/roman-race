@@ -66,7 +66,7 @@ h1, h2, h3, .brand, .loading-title { font-family: Georgia, "Times New Roman", se
 .profile-row.small { font-weight: 400; color: var(--muted); font-size: 13px; }
 .xp { height: 6px; background: rgba(255, 255, 255, 0.12); border-radius: 3px; margin: 8px 0; overflow: hidden; }
 .xp-bar { height: 100%; background: linear-gradient(90deg, var(--gold-dark), var(--gold)); }
-.version { position: absolute; left: calc(20px + var(--safe-l)); bottom: calc(14px + var(--safe-b)); color: var(--muted); font-size: 12px; opacity: 0.8; }
+.version { position: absolute; right: calc(20px + var(--safe-r)); bottom: calc(14px + var(--safe-b)); color: var(--muted); font-size: 12px; opacity: 0.8; }
 
 /* ---------- Buttons */
 .btn {
@@ -122,6 +122,8 @@ h1, h2, h3, .brand, .loading-title { font-family: Georgia, "Times New Roman", se
 
 /* ---------- Loading */
 .loading-title { font-size: 26px; }
+.loading-kicker { color: var(--muted); font-size: 12px; letter-spacing: 0.25em; text-transform: uppercase; margin-bottom: -10px; }
+.byline { color: var(--gold); font-family: Georgia, "Times New Roman", serif; font-style: italic; font-size: clamp(13px, 1.6vw, 17px); letter-spacing: 0.06em; opacity: 0.9; }
 .progress { width: min(480px, 80vw); height: 8px; background: rgba(255, 255, 255, 0.1); border-radius: 4px; overflow: hidden; }
 .progress-bar { height: 100%; width: 0; background: linear-gradient(90deg, var(--red), var(--gold)); transition: width 0.2s; }
 .loading-label { color: var(--muted); font-size: 14px; }
@@ -148,7 +150,7 @@ h1, h2, h3, .brand, .loading-title { font-family: Georgia, "Times New Roman", se
 .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 24px; width: min(880px, 100%); }
 .settings-grid label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--muted); }
 .settings-grid label.check { flex-direction: row; align-items: center; color: var(--ink); }
-.settings-grid select, .settings-grid input[type="range"] { font: inherit; padding: 6px; border-radius: 8px; background: #2a1d12; color: var(--ink); border: 1px solid var(--line); }
+.settings-grid select, .settings-grid input[type="range"], .settings-grid input[type="text"] { font: inherit; padding: 6px; border-radius: 8px; background: #2a1d12; color: var(--ink); border: 1px solid var(--line); }
 .settings-grid input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--gold); }
 .save-tools { width: min(880px, 100%); }
 .save-tools p { color: var(--muted); font-size: 14px; margin: 4px 0 10px; }

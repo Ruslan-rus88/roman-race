@@ -56,6 +56,8 @@ function rng(seed: string): () => number {
  */
 export class Pickups {
   readonly pads: BoostPad[] = [];
+  /** Spline sample ranges taken by pads and coins (other features keep clear) */
+  readonly used: [number, number][] = [];
   private readonly coins: Coin[] = [];
   /** Coins by spline sample, for a cheap nearby lookup */
   private readonly byIndex: number[][];
@@ -92,7 +94,7 @@ export class Pickups {
     // Keep the start/finish area and the grid clear.
     const first = Math.round(40 / spline.spacing);
     const last = n - Math.round(110 / spline.spacing);
-    const used: [number, number][] = [];
+    const used = this.used;
     const free = (k0: number, k1: number) => used.every(([a, b]) => k1 < a || k0 > b);
 
     // ---- Boost pads where a long straight begins.

@@ -17,6 +17,8 @@ export type CameraMode = "chase" | "far" | "heli" | "hood" | "bumper";
 export type RaceMusic = "songs" | "synth" | "off";
 
 export interface Settings {
+  /** The player's name in races and standings ("" = "You") */
+  playerName: string;
   quality: QualityTier;
   masterVolume: number;
   musicVolume: number;
@@ -106,6 +108,7 @@ export interface KeyValueStore {
 
 export function defaultSettings(isMobile: boolean): Settings {
   return {
+    playerName: "",
     quality: "auto",
     masterVolume: 0.8,
     musicVolume: 0.5,
@@ -186,7 +189,7 @@ export function migrate(raw: Record<string, unknown>, isMobile: boolean): SaveDa
     garage: { ...base.garage, ...(data.garage ?? {}), upgrades: { ...(data.garage?.upgrades ?? {}) } },
     progress: { ...base.progress, ...(data.progress ?? {}), career: { ...(data.progress?.career ?? {}) } },
     records: { ...(data.records ?? {}) },
-    settings: { ...base.settings, ...(data.settings ?? {}), customAssists: { ...base.settings.customAssists, ...(data.settings?.customAssists ?? {}) } },
+    settings: { ...base.settings, ...(data.settings ?? {}), playerName: cleanName(data.settings?.playerName), customAssists: { ...base.settings.customAssists, ...(data.settings?.customAssists ?? {}) } },
     version: SAVE_VERSION,
   };
   merged.settings.keyBindings = normalizeBindings(merged.settings.keyBindings);
@@ -368,4 +371,9 @@ export class SaveManager {
 
 export function xpForLevel(level: number): number {
   return Math.round(500 * (level - 1) ** 1.6);
+}
+
+/** A player name as stored: trimmed, at most 16 characters ("" when missing). */
+export function cleanName(v: unknown): string {
+  return typeof v === "string" ? v.trim().slice(0, 16) : "";
 }
