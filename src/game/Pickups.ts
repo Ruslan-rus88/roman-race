@@ -1,13 +1,14 @@
-import { Color3, DynamicTexture, Matrix, Mesh, MeshBuilder, PBRMaterial, Quaternion, Scene, Vector3 } from "@babylonjs/core";
+import { Color3, DynamicTexture, Matrix, Mesh, MeshBuilder, PBRMaterial, Quaternion, Scene, Texture, Vector3 } from "@babylonjs/core";
+import { buildCoin, buildGem } from "./CoinArt";
 import type { TrackSpline } from "../tracks/TrackSpline";
 import { lookRotation } from "../core/MathUtil";
 
 /** Coin kinds, cheapest first. The gem is rare and sits on the inside of tight corners. */
 export const COIN_KINDS = [
-  { name: "bronze", value: 10, color: new Color3(0.8, 0.45, 0.2), size: 0.78 },
-  { name: "silver", value: 25, color: new Color3(0.86, 0.88, 0.92), size: 0.84 },
-  { name: "gold", value: 50, color: new Color3(1.0, 0.74, 0.16), size: 0.94 },
-  { name: "gem", value: 200, color: new Color3(0.1, 0.95, 0.5), size: 0.9 },
+  { name: "bronze", value: 10, color: new Color3(0.8, 0.45, 0.2), size: 1.12 },
+  { name: "silver", value: 25, color: new Color3(0.86, 0.88, 0.92), size: 1.22 },
+  { name: "gold", value: 50, color: new Color3(1.0, 0.74, 0.16), size: 1.36 },
+  { name: "gem", value: 200, color: new Color3(0.1, 0.95, 0.5), size: 1.25 },
 ] as const;
 export type CoinKind = 0 | 1 | 2 | 3;
 
@@ -32,7 +33,7 @@ export interface BoostPad {
 /** Seconds of push a boost pad gives */
 export const BOOST_TIME = 1.8;
 
-const COIN_HEIGHT = 0.95;
+const COIN_HEIGHT = 1.15;
 const PAD_LENGTH = 7;
 const PAD_WIDTH = 3.4;
 
@@ -69,6 +70,7 @@ export class Pickups {
   private readonly padMeshes: Mesh[] = [];
   private readonly meshes: Mesh[] = [];
   private readonly mats: PBRMaterial[] = [];
+  private readonly textures: Texture[] = [];
   private clock = 0;
   /** Value picked up and not yet paid out */
   unbanked = 0;
@@ -152,25 +154,16 @@ export class Pickups {
     // ---- Meshes: one thin-instanced mesh per coin kind.
     for (let kind = 0; kind < 4; kind++) {
       const def = COIN_KINDS[kind];
-      const mat = new PBRMaterial(`coin_${def.name}`, scene);
-      mat.albedoColor = def.color.toLinearSpace();
-      mat.metallic = kind === 3 ? 0.2 : 1;
-      mat.roughness = kind === 3 ? 0.05 : 0.22;
-      mat.emissiveColor = def.color.scale(kind === 3 ? 0.55 : 0.32);
-      this.mats.push(mat);
       let mesh: Mesh;
+      let mat: PBRMaterial;
       if (kind === 3) {
-        mesh = MeshBuilder.CreatePolyhedron(`gem`, { type: 1, size: def.size * 0.5 }, scene);
-        mesh.scaling.y = 1.5;
-        mesh.bakeCurrentTransformIntoVertices();
+        ({ mesh, mat } = buildGem(scene, def.size, def.color));
       } else {
-        const disc = MeshBuilder.CreateCylinder(`coin`, { diameter: def.size, height: 0.11, tessellation: 28 }, scene);
-        const rim = MeshBuilder.CreateTorus(`coinRim`, { diameter: def.size * 0.96, thickness: 0.1, tessellation: 28 }, scene);
-        const star = MeshBuilder.CreateCylinder(`coinMark`, { diameter: def.size * 0.42, height: 0.14, tessellation: 5 }, scene);
-        mesh = Mesh.MergeMeshes([disc, rim, star], true)!;
-        // Stand the coin up: its face looks along z, it spins about y.
-        mesh.bakeTransformIntoVertices(Matrix.RotationX(Math.PI / 2));
+        const coin = buildCoin(scene, kind, def.size);
+        ({ mesh, mat } = coin);
+        this.textures.push(...coin.textures);
       }
+      this.mats.push(mat);
       mesh.name = `coins_${def.name}`;
       mesh.material = mat;
       mesh.isPickable = false;
@@ -343,5 +336,6 @@ export class Pickups {
     for (const m of this.meshes) m.dispose();
     for (const m of this.mats) m.dispose();
     this.padTex.dispose();
+    for (const t of this.textures) t.dispose();
   }
 }
