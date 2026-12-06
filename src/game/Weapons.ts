@@ -19,21 +19,27 @@ import type { QualityPreset } from "../graphics/Quality";
 import type { RaceCar } from "./RaceSession";
 import { createFireMaterial } from "./Hazards";
 
-import type { WeaponId } from "./WeaponDefs";
+import { hitsAll, type WeaponId } from "./WeaponDefs";
 
-export { WEAPONS, isWeaponId, type WeaponId } from "./WeaponDefs";
+export { WEAPONS, isWeaponId, hitsAll, type WeaponId } from "./WeaponDefs";
 
 /** Seconds for the weapon to charge again after a shot */
 export const WEAPON_RECHARGE = 10;
 /** How far ahead (m along the track) a target can be */
 export const WEAPON_RANGE = 250;
 /** How long each weapon holds its target (s) */
-const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3 };
+const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10 };
+/** Dabcha: beats per second of the dance (128 BPM, the tempo of AudioManager.danceMusic) */
+export const DANCE_BPS = 128 / 60;
+/** Electro: arcs crackling over a shocked car, and how long they crackle hard */
+const ELECTRO_ARCS = 3;
+const ELECTRO_STRONG = 2.5;
 /** Food: size and slowdown factor */
 const FOOD_SCALE = 3;
 const WIND_TURNS = 3;
 
 interface Shot {
+  source: RaceCar;
   target: RaceCar;
   from: Vector3;
   t: number;
@@ -47,6 +53,13 @@ interface Hit {
   /** Effect drawn around the car (null for food: the car itself grows) */
   node: TransformNode | null;
   layers: Mesh[];
+  /** Electro: arcs over the car and the smoke rising from it */
+  bolts: Bolt[];
+  smoke: ParticleSystem | null;
+  smokePos: Vector3;
+  nextArc: number;
+  /** Dabcha: the driver dancing on the roof */
+  dancer: Dancer | null;
 }
 
 /**
@@ -70,9 +83,16 @@ export class Weapons {
   private fireMat: ShaderMaterial | null = null;
   private windMat: StandardMaterial | null = null;
   private iceMat: PBRMaterial | null = null;
-  /** The target was hit (effect starts) / the effect ended */
+  private boltMats: [StandardMaterial, StandardMaterial] | null = null;
+  /** Electro: the lightning from the player's car to the flying spark */
+  private shotBolt: Bolt | null = null;
+  private danceMats: DanceMats | null = null;
+  private readonly particleScale: number;
+  /** The target was hit (effect starts) / the effect ended (not called for Dabcha: see onDance) */
   onHit: (car: RaceCar) => void = () => undefined;
   onEnd: (car: RaceCar) => void = () => undefined;
+  /** Dabcha: the dance starts / ends */
+  onDance: (on: boolean) => void = () => undefined;
   /** Speed a car would normally drive at its place on the track (m/s): food divides it by 3 */
   normalSpeed: (car: RaceCar) => number = (car) => car.def.stats.topSpeedKmh / 3.6;
 
@@ -80,8 +100,9 @@ export class Weapons {
     readonly scene: Scene,
     readonly kind: WeaponId,
     quality: QualityPreset,
-    particleTexture: Texture,
+    private readonly particleTexture: Texture,
   ) {
+    this.particleScale = Math.max(0.3, quality.particles);
     const own = <T extends { dispose(): void }>(x: T): T => {
       this.disposables.push(x);
       return x;
@@ -94,9 +115,11 @@ export class Weapons {
       wind: [new Color4(0.95, 0.95, 0.9, 0.5), new Color4(0.75, 0.72, 0.65, 0.4), new Color4(0.7, 0.7, 0.65, 0)],
       food: [new Color4(0.95, 0.75, 0.35, 1), new Color4(0.55, 0.3, 0.1, 1), new Color4(0.5, 0.3, 0.1, 0)],
       ice: [new Color4(0.85, 0.95, 1, 0.9), new Color4(0.55, 0.8, 1, 0.8), new Color4(0.6, 0.85, 1, 0)],
+      electro: [new Color4(1, 0.97, 0.65, 1), new Color4(1, 0.8, 0.12, 0.9), new Color4(0.6, 0.35, 0, 0)],
+      dabcha: [new Color4(1, 0.25, 0.6, 1), new Color4(0.25, 0.85, 1, 1), new Color4(1, 0.9, 0.2, 0)],
     };
     const [c1, c2, dead] = colors[kind];
-    const additive = kind === "fire" || kind === "ice";
+    const additive = kind === "fire" || kind === "ice" || kind === "electro";
     const scale = Math.max(0.3, quality.particles);
 
     // Trail behind the projectile.
@@ -181,12 +204,25 @@ export class Weapons {
     const fwd = from.pose.forward;
     const start = p.add(fwd.scale(from.def.body.length / 2 + 0.6)).addInPlaceFromFloats(0, 0.7, 0);
     const dist = Vector3.Distance(start, target.pose.position);
-    this.shot = { target, from: start, t: 0, flight: Math.min(1.3, Math.max(0.45, dist / 75)) };
+    // Lightning is fast; the others are thrown.
+    const flight = this.kind === "electro" ? Math.min(0.55, Math.max(0.2, dist / 160)) : Math.min(1.3, Math.max(0.45, dist / 75));
+    this.shot = { source: from, target, from: start, t: 0, flight };
     this.charge = 0;
     this.projectile.position.copyFrom(start);
     this.projectile.setEnabled(true);
     this.trailPos.copyFrom(start);
-    this.trail.emitRate = this.kind === "wind" ? 90 : 160;
+    this.trail.emitRate = this.kind === "wind" ? 90 : this.kind === "electro" ? 220 : 160;
+  }
+
+  /** Every other car at once (Dabcha): no projectile, the party starts now. */
+  fireAll(from: RaceCar, targets: RaceCar[]): void {
+    this.charge = 0;
+    for (const car of targets) this.hit(car);
+    // Confetti from the player's car.
+    this.burstPos.copyFrom(from.pose.position);
+    this.burstPos.y += 1;
+    this.burst.manualEmitCount = 260;
+    this.onDance(true);
   }
 
   update(dt: number): void {
@@ -213,9 +249,14 @@ export class Weapons {
     const to = s.target.pose.position.add(new Vector3(0, 0.6, 0));
     const arc = this.kind === "food" ? 4 : 1.4;
     const pos = Vector3.Lerp(s.from, to, e);
-    pos.y += Math.sin(Math.PI * e) * arc;
+    pos.y += Math.sin(Math.PI * e) * (this.kind === "electro" ? 0.4 : arc);
     this.projectile.position.copyFrom(pos);
     this.trailPos.copyFrom(pos);
+    if (this.shotBolt) {
+      const src = s.source.pose;
+      const a = src.position.add(src.forward.scale(s.source.def.body.length / 2)).addInPlaceFromFloats(0, 0.6, 0);
+      setBolt(this.shotBolt, a, pos, 0.25 + Vector3.Distance(a, pos) * 0.04, 0.05);
+    }
     // Spin / tumble in flight.
     const r = this.projectile.rotation;
     if (this.kind === "food") {
@@ -226,6 +267,7 @@ export class Weapons {
     this.shot = null;
     this.projectile.setEnabled(false);
     this.trail.emitRate = 0;
+    if (this.shotBolt) showBolt(this.shotBolt, false);
     if (!s.target.eliminated) this.hit(s.target);
   }
 
@@ -238,35 +280,54 @@ export class Weapons {
       old.length = length;
     }
     const v = car.vehicle;
-    if (this.kind === "fire" || this.kind === "ice") v.stun(length);
-    else if (this.kind === "wind") v.stun(length, WIND_TURNS);
+    if (this.kind === "wind") v.stun(length, WIND_TURNS);
+    else if (this.kind !== "food") v.stun(length);
     else {
       v.speedCap = this.foodCap(car);
       v.throttleScale = 1 / FOOD_SCALE;
     }
-    this.burstPos.copyFrom(car.pose.position);
-    this.burst.manualEmitCount = this.kind === "wind" ? 120 : 180;
-    this.onHit(car);
+    if (!hitsAll(this.kind)) {
+      this.burstPos.copyFrom(car.pose.position);
+      this.burst.manualEmitCount = this.kind === "wind" ? 120 : 180;
+      this.onHit(car);
+    }
     if (old) return;
-    const h: Hit = { car, t: 0, length, node: null, layers: [] };
+    const h: Hit = { car, t: 0, length, node: null, layers: [], bolts: [], smoke: null, smokePos: new Vector3(), nextArc: 0, dancer: null };
     this.buildHit(h);
     this.hits.push(h);
   }
 
   private endHit(h: Hit): void {
     const car = h.car;
-    if (this.kind === "food") {
-      car.vehicle.speedCap = Infinity;
-      car.vehicle.throttleScale = 1;
-      car.visual.root.scaling.setAll(1);
-      car.visual.root.position.y = 0;
-    }
     if (this.kind === "ice") {
       this.burstPos.copyFrom(car.pose.position);
       this.burst.manualEmitCount = 220;
     }
+    this.clearHit(h);
+    if (!hitsAll(this.kind)) this.onEnd(car);
+    else if (this.hits.every((x) => x === h)) this.onDance(false);
+  }
+
+  /** Removes what a hit drew and puts the car back as it was. */
+  private clearHit(h: Hit): void {
+    const root = h.car.visual.root;
+    // The hold ends with the effect (physics and frames can drift apart a little).
+    if (this.kind !== "food") h.car.vehicle.stunTime = 0;
+    if (this.kind === "food") {
+      h.car.vehicle.speedCap = Infinity;
+      h.car.vehicle.throttleScale = 1;
+      root.scaling.setAll(1);
+    }
+    root.position.set(0, 0, 0);
+    root.rotation.set(0, 0, 0);
     h.node?.dispose(false, false);
-    this.onEnd(car);
+    h.bolts.forEach(disposeBolt);
+    if (h.smoke) {
+      // Let the last puffs drift away.
+      h.smoke.disposeOnStop = true;
+      h.smoke.stop();
+    }
+    h.dancer?.root.dispose(false, false);
   }
 
   // ------------------------------------------------------------------ Look
@@ -349,6 +410,37 @@ export class Weapons {
         this.iceMat = own(iceMaterial(scene));
         break;
       }
+      case "electro": {
+        add(MeshBuilder.CreateSphere("spark", { diameter: 0.45, segments: 10 }, scene), glow("sparkCore", new Color3(1, 1, 0.8)));
+        const shell = add(MeshBuilder.CreateSphere("sparkShell", { diameter: 0.95, segments: 10 }, scene), glow("sparkShell", new Color3(1, 0.8, 0.1)));
+        (shell.material as StandardMaterial).alpha = 0.45;
+        const core = glow("boltCore", new Color3(1.6, 1.5, 1.05));
+        const halo = glow("boltGlow", new Color3(1, 0.85, 0.15));
+        halo.alpha = 0.28;
+        halo.alphaMode = Constants.ALPHA_ADD;
+        halo.disableDepthWrite = true;
+        this.boltMats = [core, halo];
+        this.shotBolt = makeBolt(scene, this.boltMats, 10);
+        this.disposables.push({ dispose: () => disposeBolt(this.shotBolt!) });
+        break;
+      }
+      case "dabcha": {
+        this.danceMats = {
+          skin: flat("dancerSkin", new Color3(0.95, 0.75, 0.6)),
+          pants: flat("dancerPants", new Color3(0.15, 0.18, 0.35)),
+          helmet: flat("dancerHelmet", new Color3(0.95, 0.95, 0.95), 0.3),
+          visor: flat("dancerVisor", new Color3(0.05, 0.05, 0.08), 0.1),
+          shirts: [
+            new Color3(0.95, 0.2, 0.5),
+            new Color3(0.2, 0.75, 1),
+            new Color3(1, 0.85, 0.15),
+            new Color3(0.4, 0.9, 0.3),
+            new Color3(0.7, 0.35, 1),
+            new Color3(1, 0.5, 0.1),
+          ].map((c, i) => flat(`dancerShirt${i}`, c, 0.6)),
+        };
+        break;
+      }
     }
     return root;
   }
@@ -359,6 +451,17 @@ export class Weapons {
     const b = car.def.body;
     const ground = -car.def.cogHeight;
     if (this.kind === "food") return;
+    if (this.kind === "electro") {
+      for (let i = 0; i < ELECTRO_ARCS; i++) h.bolts.push(makeBolt(scene, this.boltMats!, 6));
+      h.smoke = smokeSystem(scene, this.particleTexture, h.smokePos, this.particleScale);
+      return;
+    }
+    if (this.kind === "dabcha") {
+      const m = this.danceMats!;
+      const shirt = m.shirts[(car.id.charCodeAt(car.id.length - 1) + 3) % m.shirts.length];
+      h.dancer = buildDancer(scene, m, shirt, car.visual.root, ground + b.cabin.roofHeight - 0.02);
+      return;
+    }
     const node = new TransformNode(`weaponHit_${car.id}`, scene);
     h.node = node;
     if (this.kind === "fire") {
@@ -409,6 +512,21 @@ export class Weapons {
       car.visual.root.position.y = (s - 1) * car.def.cogHeight;
       return;
     }
+    if (this.kind === "electro") {
+      this.drawShock(h);
+      return;
+    }
+    if (this.kind === "dabcha") {
+      const beat = h.t * DANCE_BPS;
+      const f = Math.max(0, Math.min(1, h.t / 0.2, (h.length - h.t) / 0.3));
+      const root = car.visual.root;
+      // The whole car hops on the beat and rocks a little.
+      root.position.y = Math.abs(Math.sin(Math.PI * beat)) * 0.45 * f;
+      root.rotation.z = Math.sin(Math.PI * beat) * 0.07 * f;
+      root.rotation.x = Math.cos(2 * Math.PI * beat) * 0.035 * f;
+      animateDancer(h.dancer!, beat, dt);
+      return;
+    }
     const node = h.node!;
     if (this.kind === "wind") {
       node.position.copyFrom(car.pose.position);
@@ -423,21 +541,38 @@ export class Weapons {
     }
   }
 
+  /** Electro: arcs jump over the car (hard at first, then now and then), smoke rises, the car shivers. */
+  private drawShock(h: Hit): void {
+    const car = h.car;
+    const b = car.def.body;
+    const strong = h.t < ELECTRO_STRONG;
+    h.smokePos.copyFrom(car.pose.position);
+    h.smokePos.y += b.cabin.roofHeight - car.def.cogHeight;
+    if (h.smoke && h.t > h.length - 1.5) h.smoke.emitRate = 0;
+    car.visual.root.position.x = strong ? (Math.random() - 0.5) * 0.06 : 0;
+    if (this.clock < h.nextArc) return;
+    h.nextArc = this.clock + 0.06;
+    const m = car.pose.getWorldMatrix();
+    const ground = -car.def.cogHeight;
+    // A point on the body: side -1/1 picks the left or right half, so each arc spans the car.
+    const pt = (side: number) =>
+      Vector3.TransformCoordinates(
+        new Vector3(side * (0.15 + Math.random() * 0.4) * b.width, ground + 0.3 + Math.random() * (b.cabin.roofHeight - 0.25), (Math.random() - 0.5) * b.length),
+        m,
+      );
+    for (const bolt of h.bolts) {
+      if (strong || Math.random() < 0.15) setBolt(bolt, pt(-1), pt(1), 0.35, 0.035);
+      else showBolt(bolt, false);
+    }
+  }
+
   /** Food: a third of the speed the car would do here (but it keeps moving). */
   private foodCap(car: RaceCar): number {
     return Math.max(7, this.normalSpeed(car) / FOOD_SCALE);
   }
 
   dispose(): void {
-    if (this.kind === "food") {
-      for (const h of this.hits) {
-        h.car.visual.root.scaling.setAll(1);
-        h.car.visual.root.position.y = 0;
-        h.car.vehicle.speedCap = Infinity;
-        h.car.vehicle.throttleScale = 1;
-      }
-    }
-    for (const h of this.hits) h.node?.dispose(false, false);
+    for (const h of this.hits) this.clearHit(h);
     this.hits.length = 0;
     for (const d of this.disposables.reverse()) d.dispose();
   }
@@ -583,4 +718,180 @@ function iceMaterial(scene: Scene): PBRMaterial {
   m.alphaMode = Constants.ALPHA_COMBINE;
   m.onDisposeObservable.add(() => tex.dispose());
   return m;
+}
+
+// ------------------------------------------------------------------ Lightning
+
+/** A jagged bolt: one thin bright box per segment, with a wide additive glow around it. */
+interface Bolt {
+  core: Mesh[];
+  glow: Mesh[];
+}
+
+function makeBolt(scene: Scene, mats: [StandardMaterial, StandardMaterial], segments: number): Bolt {
+  const make = (mat: StandardMaterial) =>
+    Array.from({ length: segments }, () => {
+      const m = MeshBuilder.CreateBox("bolt", { size: 1 }, scene);
+      m.material = mat;
+      m.isPickable = false;
+      m.setEnabled(false);
+      return m;
+    });
+  return { core: make(mats[0]), glow: make(mats[1]) };
+}
+
+/** Lays the bolt from `a` to `c`, zigzagging up to `jitter` m off the straight line. */
+function setBolt(b: Bolt, a: Vector3, c: Vector3, jitter: number, width: number): void {
+  const n = b.core.length;
+  const pts = [a];
+  for (let i = 1; i < n; i++) {
+    const amp = jitter * Math.sin((Math.PI * i) / n) * 2;
+    pts.push(Vector3.Lerp(a, c, i / n).addInPlaceFromFloats((Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp, (Math.random() - 0.5) * amp));
+  }
+  pts.push(c);
+  for (let i = 0; i < n; i++) {
+    const p0 = pts[i];
+    const p1 = pts[i + 1];
+    const len = Math.max(0.01, Vector3.Distance(p0, p1));
+    for (const [m, w] of [[b.core[i], width], [b.glow[i], width * 3]] as const) {
+      m.setEnabled(true);
+      Vector3.CenterToRef(p0, p1, m.position);
+      m.scaling.set(w, w, len);
+      m.lookAt(p1);
+    }
+  }
+}
+
+function showBolt(b: Bolt, on: boolean): void {
+  for (const m of b.core) m.setEnabled(on);
+  for (const m of b.glow) m.setEnabled(on);
+}
+
+function disposeBolt(b: Bolt): void {
+  for (const m of b.core) m.dispose();
+  for (const m of b.glow) m.dispose();
+}
+
+/** A thin column of grey smoke rising from a shocked car. */
+function smokeSystem(scene: Scene, texture: Texture, emitter: Vector3, scale: number): ParticleSystem {
+  const ps = new ParticleSystem("electroSmoke", Math.round(120 * scale) + 20, scene);
+  ps.particleTexture = texture;
+  ps.emitter = emitter;
+  ps.minEmitBox = new Vector3(-0.4, 0, -0.6);
+  ps.maxEmitBox = new Vector3(0.4, 0.1, 0.6);
+  ps.addSizeGradient(0, 0.6, 0.9);
+  ps.addSizeGradient(1, 2.2, 3.2);
+  ps.minLifeTime = 1.6;
+  ps.maxLifeTime = 2.8;
+  ps.emitRate = 18 * scale;
+  ps.direction1 = new Vector3(-0.6, 1, -0.6);
+  ps.direction2 = new Vector3(0.6, 1.6, 0.6);
+  ps.minEmitPower = 0.6;
+  ps.maxEmitPower = 1.2;
+  ps.gravity = new Vector3(0, 0.3, 0);
+  ps.color1 = new Color4(0.24, 0.24, 0.25, 0.85);
+  ps.color2 = new Color4(0.14, 0.14, 0.15, 0.8);
+  ps.colorDead = new Color4(0.35, 0.35, 0.36, 0);
+  ps.blendMode = ParticleSystem.BLENDMODE_STANDARD;
+  ps.start();
+  return ps;
+}
+
+// ------------------------------------------------------------------ Dancers
+
+interface DanceMats {
+  skin: PBRMaterial;
+  pants: PBRMaterial;
+  helmet: PBRMaterial;
+  visor: PBRMaterial;
+  shirts: PBRMaterial[];
+}
+
+interface Dancer {
+  root: TransformNode;
+  hips: TransformNode;
+  head: TransformNode;
+  armL: TransformNode;
+  armR: TransformNode;
+  legL: TransformNode;
+  legR: TransformNode;
+}
+
+/** A blocky driver in a helmet standing on the roof (y: the roof, in car space), facing backwards to the cars behind. */
+function buildDancer(scene: Scene, m: DanceMats, shirt: PBRMaterial, parent: TransformNode, y: number): Dancer {
+  const node = (name: string, par: TransformNode, x: number, py: number, z = 0) => {
+    const n = new TransformNode(name, scene);
+    n.parent = par;
+    n.position.set(x, py, z);
+    return n;
+  };
+  const part = (mesh: Mesh, mat: PBRMaterial, par: TransformNode, x: number, py: number, z = 0) => {
+    mesh.material = mat;
+    mesh.parent = par;
+    mesh.position.set(x, py, z);
+    mesh.isPickable = false;
+    return mesh;
+  };
+  const box = (w: number, h: number, d: number) => MeshBuilder.CreateBox("dancerPart", { width: w, height: h, depth: d }, scene);
+  const root = node("dancer", parent, 0, y);
+  root.rotation.y = Math.PI;
+  root.scaling.setAll(1.15);
+  const hips = node("hips", root, 0, 0.5);
+  const legL = node("legL", hips, -0.1, 0);
+  const legR = node("legR", hips, 0.1, 0);
+  for (const leg of [legL, legR]) {
+    part(box(0.13, 0.46, 0.14), m.pants, leg, 0, -0.24);
+    part(box(0.14, 0.07, 0.22), m.visor, leg, 0, -0.47, 0.04);
+  }
+  part(box(0.38, 0.44, 0.22), shirt, hips, 0, 0.22);
+  const armL = node("armL", hips, -0.25, 0.4);
+  const armR = node("armR", hips, 0.25, 0.4);
+  for (const arm of [armL, armR]) {
+    part(box(0.1, 0.42, 0.1), shirt, arm, 0, -0.2);
+    part(MeshBuilder.CreateSphere("hand", { diameter: 0.12, segments: 6 }, scene), m.skin, arm, 0, -0.44);
+  }
+  const head = node("head", hips, 0, 0.47);
+  part(box(0.1, 0.08, 0.1), m.skin, head, 0, 0.02);
+  part(MeshBuilder.CreateSphere("helmet", { diameter: 0.34, segments: 10 }, scene), m.helmet, head, 0, 0.2);
+  part(box(0.24, 0.1, 0.06), m.visor, head, 0, 0.21, 0.15);
+  return { root, hips, head, armL, armR, legL, legR };
+}
+
+/**
+ * Dance moves on the beat, changing every 4 beats: arms waving up high, the
+ * dab (one arm up and out, the face in the other elbow, side swapping every
+ * 2 beats), and a disco point with the hips swaying.
+ */
+function animateDancer(d: Dancer, beat: number, dt: number): void {
+  const k = 1 - Math.exp(-dt * 16);
+  const move = Math.floor(beat / 4) % 3;
+  let aL = -0.25;
+  let aR = 0.25;
+  let headX = 0;
+  let headY = 0;
+  let sway = 0;
+  if (move === 0) {
+    aL = -(2.5 + 0.4 * Math.sin(2 * Math.PI * beat));
+    aR = 2.5 + 0.4 * Math.sin(2 * Math.PI * beat + Math.PI);
+  } else if (move === 1) {
+    const right = Math.floor(beat / 2) % 2 === 0;
+    aR = right ? 2.3 : -1.95;
+    aL = right ? 1.95 : -2.3;
+    headX = 0.5;
+    headY = right ? -0.5 : 0.5;
+  } else {
+    const up = Math.floor(beat) % 2 === 0;
+    aR = up ? 2.8 : 0.5;
+    aL = up ? -0.5 : -2.8;
+    sway = Math.sin(Math.PI * beat) * 0.45;
+  }
+  d.armL.rotation.z += (aL - d.armL.rotation.z) * k;
+  d.armR.rotation.z += (aR - d.armR.rotation.z) * k;
+  d.head.rotation.x += (headX - d.head.rotation.x) * k;
+  d.head.rotation.y += (headY - d.head.rotation.y) * k;
+  d.hips.rotation.y += (sway - d.hips.rotation.y) * k;
+  const bounce = Math.sin(Math.PI * beat);
+  d.hips.position.y = 0.5 + Math.abs(bounce) * 0.08;
+  d.legL.rotation.x = -Math.max(0, bounce) * 0.7;
+  d.legR.rotation.x = -Math.max(0, -bounce) * 0.7;
 }

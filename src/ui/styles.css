@@ -111,8 +111,11 @@ h1, h2, h3, .brand, .loading-title { font-family: Georgia, "Times New Roman", se
 .stat .bar div { height: 100%; background: linear-gradient(90deg, var(--gold-dark), var(--gold)); }
 .stat b { text-align: right; font-weight: 600; }
 .swatches { display: flex; gap: 8px; flex-wrap: wrap; }
-.swatch { width: 34px; height: 34px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.3); cursor: pointer; }
+.swatch { position: relative; width: 34px; height: 34px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.3); cursor: pointer; background: var(--paint); }
+.swatch.custom { background: linear-gradient(135deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0) 45%, rgba(0, 0, 0, 0.35)), var(--paint); }
 .swatch.on { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(227, 176, 75, 0.4); }
+.swatch.locked::after { content: "🔒"; position: absolute; right: -6px; bottom: -6px; font-size: 12px; filter: drop-shadow(0 1px 1px #000); }
+.swatch.locked:not(.on) { opacity: 0.75; }
 /* Start/Back stay visible while the options scroll (short phone screens). */
 .setup-foot {
   display: flex; gap: 12px; justify-content: flex-end; width: min(1100px, 100%);
@@ -295,18 +298,8 @@ h1, h2, h3, .brand, .loading-title { font-family: Georgia, "Times New Roman", se
 .btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 
 /* ---------- Garage */
-.car-list { display: flex; flex-direction: column; gap: 6px; max-height: 62vh; overflow-y: auto; }
-.car-row {
-  display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 10px; font: inherit; color: var(--ink);
-  background: var(--glass-light); border: 1px solid transparent; border-radius: 10px; padding: 8px 12px; cursor: pointer; text-align: left;
-}
-.car-row.on { border-color: var(--gold); background: rgba(227, 176, 75, 0.14); }
-.car-row .nm em { color: var(--gold); font-style: normal; font-size: 12px; margin-left: 6px; }
-.car-row .st { color: var(--muted); font-size: 13px; }
-.car-row.owned .st { color: #7fd99a; }
 .cls { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; font-weight: 800; color: #1b120a; }
 .cls-D { background: #9fb3c8; } .cls-C { background: #7fd99a; } .cls-B { background: #e3b04b; } .cls-A { background: #f08a4b; } .cls-S { background: #e05a7a; }
-.buy-row { display: flex; align-items: center; gap: 12px; margin: 8px 0 4px; flex-wrap: wrap; }
 .upgrade-row { display: grid; grid-template-columns: 1fr auto 110px; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid rgba(227, 176, 75, 0.12); }
 .upgrade-row .up-name small { display: block; color: var(--muted); font-size: 12px; }
 .upgrade-row .btn { text-align: center; }
@@ -367,14 +360,75 @@ body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::aft
   .setup-grid, .row-2 { grid-template-columns: 1fr; }
   .upgrade-row { grid-template-columns: 1fr auto 90px; }
 }
-/* Garage fits a 720p screen without scrolling. */
-.garage .car-card { margin: 4px 0 8px; }
-.garage .stat { margin: 2px 0; }
-.garage .upgrade-row { padding: 3px 0; }
-.garage .upgrade-row .btn { padding: 6px 10px; }
-.garage .panel h3 { margin: 8px 0 6px; }
-.garage .swatch { width: 28px; height: 28px; }
-.garage .setup-grid { grid-template-columns: 0.8fr 1.2fr; }
+/* Garage: slide show over the 3D turntable (the middle stays clear for the car). */
+.screen.garage-show {
+  justify-content: space-between; gap: 8px; overflow: hidden;
+  background: linear-gradient(180deg, rgba(10, 6, 4, 0.82) 0%, rgba(10, 6, 4, 0) 18%, rgba(10, 6, 4, 0) 58%, rgba(10, 6, 4, 0.88) 100%);
+}
+.gs-head { width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; }
+.gs-head h2 { margin: 0; font-size: 30px; color: var(--gold); }
+.gs-head .credits { justify-self: end; color: var(--muted); font-weight: 600; }
+.gs-stage { flex: 1; width: 100%; display: flex; align-items: center; justify-content: space-between; touch-action: pan-y; cursor: grab; }
+.gs-arrow {
+  width: 56px; height: 56px; border-radius: 50%; border: 1px solid var(--line); background: var(--glass); color: var(--gold);
+  font: 700 34px/1 Georgia, serif; cursor: pointer; display: grid; place-items: center; padding-bottom: 4px;
+}
+/* Keep the next arrow beside the open drawer. */
+.garage-show.drawer-open .gs-arrow.next { margin-right: min(400px, calc(100vw - 100px)); }
+.gs-arrow:hover, .gs-arrow:focus-visible { border-color: var(--gold); background: rgba(80, 55, 30, 0.8); outline: none; }
+.gs-info { width: min(720px, 100%); display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.gs-title { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.gs-name { display: flex; align-items: center; gap: 10px; font-family: Georgia, serif; font-size: 30px; color: var(--ink); text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8); }
+.locked-cls { background: #3a3a3a; color: #bbb; }
+.gs-rating { display: flex; align-items: center; gap: 10px; }
+.gs-rating .pi { color: var(--muted); font-size: 13px; font-weight: 600; }
+.gs-tag { color: var(--muted); font-size: 14px; max-width: 560px; }
+.gs-state { font-size: 13px; font-weight: 700; letter-spacing: 0.06em; color: var(--muted); }
+.gs-state.ok { color: #7fd99a; }
+.gs-state.price { color: var(--gold); }
+.gs-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.gs-tab.on { border-color: var(--gold); background: rgba(227, 176, 75, 0.25); }
+.gs-dots { display: flex; gap: 6px; }
+.gs-dot { width: 10px; height: 10px; padding: 0; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.12); cursor: pointer; }
+.gs-dot.owned { background: rgba(127, 217, 154, 0.55); }
+.gs-dot.locked { background: #000; }
+.gs-dot.on { background: var(--gold); border-color: var(--gold); transform: scale(1.3); }
+.gs-drawer {
+  position: absolute; top: calc(70px + var(--safe-t)); right: calc(12px + var(--safe-r)); bottom: calc(12px + var(--safe-b));
+  width: min(390px, calc(100vw - 24px)); display: flex; flex-direction: column;
+  background: var(--glass); border: 1px solid var(--line); border-radius: 14px; backdrop-filter: blur(6px);
+  transform: translateX(calc(100% + 40px)); transition: transform 0.25s ease; visibility: hidden;
+}
+.gs-drawer.open { transform: none; visibility: visible; }
+.gs-drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 4px 16px; }
+.gs-drawer-head h3 { margin: 0; font-size: 15px; color: var(--muted); letter-spacing: 0.12em; text-transform: uppercase; font-family: inherit; }
+.gs-drawer-body { flex: 1; overflow-y: auto; padding: 4px 16px 14px; }
+.gs-drawer-body h4 { margin: 12px 0 8px; font-size: 14px; }
+.gs-drawer-body h4 small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+.gs-drawer-body .car-card, .gs-drawer-body .car-name { margin-top: 0; }
+.spec-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+.spec-table th { text-align: left; color: var(--muted); font-weight: 500; padding: 4px 8px 4px 0; white-space: nowrap; }
+.spec-table td { text-align: right; padding: 4px 0; }
+.spec-table tr + tr { border-top: 1px solid rgba(227, 176, 75, 0.12); }
+.paint-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.paint-bar > div { flex: 1; min-width: 140px; }
+.paint-bar small { display: block; color: var(--muted); font-size: 12px; }
+.rating { position: relative; display: inline-block; font-size: 20px; line-height: 1; letter-spacing: 3px; color: rgba(255, 255, 255, 0.2); white-space: nowrap; }
+.rating-on { position: absolute; left: 0; top: 0; overflow: hidden; color: var(--gold); text-shadow: 0 0 8px rgba(227, 176, 75, 0.5); }
+/* Narrow screens: the car info moves into the space left of the open drawer. */
+@media (max-width: 1000px) {
+  .garage-show.drawer-open .gs-info { align-self: flex-start; width: calc(100% - min(390px, 100vw - 24px) - 12px); }
+  .garage-show.drawer-open .gs-tag { display: none; }
+}
+@media (max-height: 520px) {
+  .gs-head h2 { font-size: 22px; }
+  .gs-name { font-size: 22px; }
+  .gs-tag { display: none; }
+  .gs-arrow { width: 44px; height: 44px; font-size: 28px; }
+  .gs-info { gap: 5px; }
+  .gs-drawer { top: calc(52px + var(--safe-t)); }
+  .rating { font-size: 16px; }
+}
 
 /* ---------- Controls */
 .controls { justify-content: flex-start; }

@@ -53,17 +53,34 @@ try {
   await shot("main");
 
   await click("Garage");
-  await page.waitForTimeout(500);
-  await page.locator(".car-row", { hasText: "Centurion V8" }).click();
+  await page.waitForTimeout(1200);
+  await shot("garage");
+  // Slide show: arrow keys until the Centurion is on the turntable.
+  for (let i = 0; i < 12 && !(await page.locator(".gs-name", { hasText: "Centurion V8" }).count()); i++) await page.keyboard.press("ArrowRight");
   await page.waitForTimeout(800);
   await shot("garage-buy");
-  await page.getByText(/^Buy for/).click();
+  await page.getByText(/^Buy ·/).click();
+  await click("Upgrades");
   await page.locator(".upgrade-row .btn").first().click();
   await page.locator(".upgrade-row .btn").nth(1).click();
   await page.locator(".upgrade-row .btn").nth(1).click();
   await page.waitForTimeout(800);
-  await shot("garage-owned");
-  await click("Back");
+  await shot("garage-upgrades");
+  await click("Details");
+  await page.waitForTimeout(500);
+  await shot("garage-details");
+  await click("Paint");
+  await page.locator(".swatch[title^='Gold']").click();
+  await page.waitForTimeout(800);
+  await shot("garage-paint-try");
+  await page.getByText(/^Unlock ·/).click();
+  await page.waitForTimeout(400);
+  await shot("garage-paint-owned");
+  // A car above the player's level: a black shape without details.
+  await page.locator(".gs-dot.locked").first().click();
+  await page.waitForTimeout(1200);
+  await shot("garage-locked");
+  await page.locator(".gs-back .btn").click();
 
   await click("Career");
   await page.waitForTimeout(400);

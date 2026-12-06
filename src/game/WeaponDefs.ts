@@ -1,12 +1,17 @@
 /** The weapons the player can take into a race (see Weapons.ts for what they do). */
 
-export type WeaponId = "fire" | "wind" | "food" | "ice";
+export type WeaponId = "fire" | "wind" | "food" | "ice" | "electro" | "dabcha";
 
 export const WEAPONS: { id: WeaponId; name: string; icon: string; description: string }[] = [
   { id: "fire", name: "Fire", icon: "🔥", description: "A fireball traps the car ahead in a ring of flames: it stops for 3 s." },
   { id: "wind", name: "Wind", icon: "🌪️", description: "A whirlwind stops the car ahead and spins it round for 3 s." },
   { id: "food", name: "Food", icon: "🍔", description: "A giant burger: the car ahead grows 3× bigger and goes 3× slower for 10 s." },
   { id: "ice", name: "Ice", icon: "🧊", description: "The car ahead is frozen in an ice cube: it stops for 3 s." },
+  { id: "electro", name: "Electro", icon: "⚡", description: "A lightning bolt shocks the car ahead: it can't move for 20 s, sparking and smoking." },
+  { id: "dabcha", name: "Dabcha", icon: "🕺", description: "Dance party! Every other car stops and hops in place for 10 s while its driver dances on the roof." },
 ];
 
 export const isWeaponId = (v: unknown): v is WeaponId => WEAPONS.some((w) => w.id === v);
+
+/** Weapons that hit every other car at once (no projectile, no aiming). */
+export const hitsAll = (id: WeaponId): boolean => id === "dabcha";

@@ -134,6 +134,8 @@ export class RaceCamera {
 /** Slow cinematic orbit around a point, used behind the menus. */
 export class OrbitShowcase {
   angle = 0;
+  /** Orbit speed (rad/s); 0 holds the camera still */
+  speed = 0.12;
   constructor(
     readonly camera: FreeCamera,
     readonly radius = 7.5,
@@ -141,7 +143,7 @@ export class OrbitShowcase {
   ) {}
 
   update(center: Vector3, dt: number, groundAt?: (x: number, z: number) => number): void {
-    this.angle += dt * 0.12;
+    this.angle += dt * this.speed;
     const x = center.x + Math.sin(this.angle) * this.radius;
     const z = center.z + Math.cos(this.angle) * this.radius;
     let y = center.y + this.height + Math.sin(this.angle * 0.7) * 0.4;

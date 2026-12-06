@@ -9,7 +9,8 @@ import { button, el, escapeHtml, formatTime } from "./dom";
 import { BIND_ACTIONS, clearBinding, defaultBindings, keyLabel, rebind } from "../input/Bindings";
 import { WEAPONS } from "../game/WeaponDefs";
 import { peakPowerKw } from "../physics/Drivetrain";
-import { MAX_UPGRADE_LEVEL, UPGRADES, applyUpgrades, performanceIndex, upgradeCost } from "../vehicles/Upgrades";
+import { MAX_UPGRADE_LEVEL, UPGRADES, applyUpgrades, performanceIndex, starRating, upgradeCost } from "../vehicles/Upgrades";
+import { PAINT_PRICES, findPaint, isPaintUnlocked, paintPrice, paintsFor, type PaintTier } from "../vehicles/Paints";
 import { CAREER, CHAMPIONSHIPS, CHAMPIONSHIP_POINTS, EVENT_TYPE_HELP, EVENT_TYPE_NAMES, type CareerEvent, type ChampionshipDef } from "../game/Career";
 
 /** "antarctica": the ice mode, a quick race on the frozen tracks only. */
@@ -48,8 +49,6 @@ export interface ResultsInfo {
   lines: string[];
 }
 
-export const PAINTS = ["#c0392b", "#d4a017", "#1f5fae", "#1b1b1b", "#f2f2f2", "#2e7d32", "#6a1b9a", "#ef6c00", "#8d99a6", "#7b1e1e", "#2f6d5a", "#00838f"];
-
 const TIPS = [
   "Brake in a straight line, then turn in. Tires can't give full grip for braking and turning at once.",
   "Smooth steering keeps the weight balanced. Sudden inputs make the car slide.",
@@ -71,6 +70,8 @@ const stars = (n: number, max = 3) => `<span class="stars">${"★".repeat(n)}<sp
 /** All HTML menus. Every method replaces the current screen. */
 export class Menus {
   private screen: HTMLElement | null = null;
+  /** Cleanup of the current screen (window listeners) */
+  private onHide: (() => void) | null = null;
 
   constructor(
     private readonly root: HTMLElement,
@@ -86,6 +87,8 @@ export class Menus {
   }
 
   hide(): void {
+    this.onHide?.();
+    this.onHide = null;
     this.screen?.remove();
     this.screen = null;
   }
@@ -226,6 +229,8 @@ export class Menus {
   showSetup(kind: SetupKind, initial: SetupChoice, onChange: (c: SetupChoice) => void, onStart: (c: SetupChoice) => void, onBack: () => void): void {
     const c: SetupChoice = { ...initial, mode: kind === "timetrial" ? "timetrial" : initial.mode === "timetrial" ? "race" : initial.mode };
     if (!this.save.data.garage.owned.includes(c.carId)) c.carId = this.save.data.garage.owned[0];
+    // Only paints unlocked for the car (the Garage may have left a color being tried on).
+    if (!isPaintUnlocked(getCar(c.carId), this.save.data.garage.colors[c.carId], c.paint)) c.paint = this.save.data.garage.paint[c.carId] ?? getCar(c.carId).colors.paint;
     const quick = kind !== "timetrial";
     const ice = kind === "antarctica";
     const trackList = ice ? TRACKS.filter((t) => t.environment.icyRoad) : TRACKS;
@@ -247,7 +252,7 @@ export class Menus {
         <section class="panel car-panel">
           <h3>Car</h3><div class="opts cars"></div>
           <div class="car-card"></div>
-          <h3>Paint</h3><div class="swatches"></div>
+          <h3>Paint</h3><div class="swatches"></div><div class="hint">Unlock more colors in the Garage.</div>
           ${quick ? `<div class="weapon-box"></div>` : ""}
         </section>
       </div>
@@ -280,7 +285,7 @@ export class Menus {
         c.paint = this.save.data.garage.paint[v] ?? getCar(v).colors.paint;
       }, refresh);
       q(".car-card").innerHTML = carCard(this.upgraded(c.carId)) + `<div class="hint">More cars and upgrades in the Garage.</div>`;
-      this.swatches(q(".swatches"), () => c.paint, (color) => {
+      this.swatches(q(".swatches"), getCar(c.carId), () => c.paint, (color) => {
         c.paint = color;
         this.save.data.garage.paint[c.carId] = color;
         refresh();
@@ -292,121 +297,251 @@ export class Menus {
     refresh();
   }
 
-  private swatches(container: HTMLElement, current: () => string, set: (c: string) => void): void {
+  /** Race setup: only the paints unlocked for the car (more are bought in the Garage). */
+  private swatches(container: HTMLElement, car: CarDef, current: () => string, set: (c: string) => void): void {
     container.innerHTML = "";
-    for (const color of PAINTS) {
-      const b = el("button", "swatch" + (color === current() ? " on" : ""));
+    const unlocked = this.save.data.garage.colors[car.id];
+    for (const paint of paintsFor(car).filter((p) => isPaintUnlocked(car, unlocked, p.hex))) {
+      const b = el("button", "swatch" + (paint.tier === "custom" ? " custom" : "") + (paint.hex === current() ? " on" : ""));
       b.type = "button";
-      b.style.background = color;
-      b.setAttribute("aria-label", `Paint ${color}`);
+      b.style.setProperty("--paint", paint.hex);
+      b.title = paint.name;
+      b.setAttribute("aria-label", `Paint ${paint.name}`);
       b.addEventListener("click", () => {
         this.sound();
-        set(color);
+        set(paint.hex);
       });
       container.appendChild(b);
     }
   }
 
   // ------------------------------------------------------------------ Garage
-  showGarage(initialCarId: string, preview: (carId: string, paint: string) => void, onBack: () => void): void {
+  /**
+   * Garage: a slide show of every car on the turntable (the 3D car turns
+   * behind this screen). Locked cars are a black shape without any details.
+   * Details, Upgrades and Paint open a side drawer so the car stays in view.
+   */
+  showGarage(initialCarId: string, preview: (carId: string, paint: string, locked: boolean) => void, onBack: () => void): void {
     const g = this.save.data.garage;
-    let carId = initialCarId;
-    const s = el("div", "screen setup garage");
+    const cars = CARS_BY_CLASS();
+    let index = Math.max(0, cars.findIndex((c) => c.id === initialCarId));
+    let drawer: "details" | "upgrades" | "paint" | null = null;
+    /** Paint tried on in the Paint drawer before it is bought */
+    let tryPaint: string | null = null;
+    const s = el("div", "screen garage-show");
     s.innerHTML = `
-      <div class="setup-head"><h2>Garage</h2><div class="credits"></div></div>
-      <div class="setup-grid">
-        <section class="panel"><h3>Cars</h3><div class="car-list"></div></section>
-        <section class="panel car-panel">
-          <div class="car-card"></div>
-          <div class="buy-row"></div>
-          <div class="owned-only">
-            <h3>Upgrades</h3><div class="upgrades"></div>
-            <h3>Paint</h3><div class="swatches"></div>
-          </div>
-        </section>
+      <div class="gs-head"><div class="gs-back"></div><h2>Garage</h2><div class="credits"></div></div>
+      <div class="gs-stage"></div>
+      <div class="gs-info">
+        <div class="gs-title"></div>
+        <div class="gs-actions"></div>
+        <div class="gs-dots"></div>
       </div>
-      <div class="setup-foot"></div>`;
+      <aside class="gs-drawer" aria-live="polite"></aside>`;
     const q = (sel: string) => s.querySelector(sel) as HTMLElement;
+    const locked = (car: CarDef) => !g.owned.includes(car.id) && this.save.data.profile.level < car.unlockLevel;
+    const savedPaint = (car: CarDef) => g.paint[car.id] ?? car.colors.paint;
+    const canOpen = (kind: NonNullable<typeof drawer>, car: CarDef) => (kind === "details" ? !locked(car) : g.owned.includes(car.id));
+    const show3d = () => {
+      const car = cars[index];
+      preview(car.id, tryPaint ?? savedPaint(car), locked(car));
+    };
+    const go = (step: number) => {
+      index = (index + step + cars.length) % cars.length;
+      tryPaint = null;
+      if (drawer && !canOpen(drawer, cars[index])) drawer = null;
+      show3d();
+      refresh();
+    };
+    const open = (kind: typeof drawer) => {
+      drawer = drawer === kind ? null : kind;
+      if (tryPaint) {
+        tryPaint = null;
+        show3d();
+      }
+      refresh();
+    };
+    const back = () => {
+      this.save.save();
+      onBack();
+    };
+
     const refresh = () => {
       const p = this.save.data.profile;
-      q(".credits").innerHTML = `${p.credits.toLocaleString()} ¢ · Level ${p.level}`;
-      const list = q(".car-list");
-      list.innerHTML = "";
-      for (const car of CARS_BY_CLASS()) {
-        const owned = g.owned.includes(car.id);
-        const locked = !owned && p.level < car.unlockLevel;
-        const b = el("button", "car-row" + (car.id === carId ? " on" : "") + (owned ? " owned" : ""));
-        b.type = "button";
-        b.innerHTML = `<span class="cls cls-${car.carClass}">${car.carClass}</span><span class="nm">${escapeHtml(car.name)}${car.id === g.selected ? " <em>★ selected</em>" : ""}</span>
-          <span class="st">${owned ? "Owned" : locked ? `🔒 Level ${car.unlockLevel}` : `${car.price.toLocaleString()} ¢`}</span>`;
-        b.addEventListener("click", () => {
-          carId = car.id;
-          this.sound();
-          preview(carId, g.paint[carId] ?? car.colors.paint);
-          refresh();
-        });
-        list.appendChild(b);
-      }
-      const car = getCar(carId);
-      const def = this.upgraded(carId);
-      const owned = g.owned.includes(carId);
-      q(".car-card").innerHTML = carCard(def);
-      const buy = q(".buy-row");
-      buy.innerHTML = "";
+      const car = cars[index];
+      const def = this.upgraded(car.id);
+      const owned = g.owned.includes(car.id);
+      const isLocked = locked(car);
+      q(".credits").textContent = `${p.credits.toLocaleString()} ¢ · Level ${p.level}`;
+
+      // Name, class, star rating, state
+      const state = owned
+        ? g.selected === car.id ? `<span class="gs-state ok">✓ Your car</span>` : `<span class="gs-state ok">Owned</span>`
+        : isLocked ? `<span class="gs-state">🔒 Reach level ${car.unlockLevel} to unlock it</span>` : `<span class="gs-state price">${car.price.toLocaleString()} ¢</span>`;
+      q(".gs-title").innerHTML = isLocked
+        ? `<div class="gs-name"><span class="cls locked-cls">?</span>Locked car</div>${state}`
+        : `<div class="gs-name"><span class="cls cls-${car.carClass}">${car.carClass}</span>${escapeHtml(car.name)}</div>
+           <div class="gs-rating">${rating(starRating(def))}<span class="pi">PI ${performanceIndex(def)}</span></div>
+           <div class="gs-tag">${escapeHtml(car.tagline)}</div>${state}`;
+
+      // Buttons: Details · Upgrades · Paint · buy / select
+      const actions = q(".gs-actions");
+      actions.innerHTML = "";
+      const tab = (kind: NonNullable<typeof drawer>, label: string) => {
+        const b = button(label, () => open(kind), "btn gs-tab" + (drawer === kind ? " on" : ""));
+        b.disabled = !canOpen(kind, car);
+        if (b.disabled) b.title = isLocked ? "Locked car" : "Buy the car first";
+        return b;
+      };
+      actions.append(tab("details", "Details"), tab("upgrades", "Upgrades"), tab("paint", "Paint"));
       if (!owned) {
-        const locked = p.level < car.unlockLevel;
         const affordable = p.credits >= car.price;
-        const b = button(locked ? `Unlocks at level ${car.unlockLevel}` : `Buy for ${car.price.toLocaleString()} ¢`, () => {
-          if (locked || !this.save.spend(car.price)) return;
-          g.owned.push(carId);
-          g.selected = carId;
+        const b = button(isLocked ? `🔒 Level ${car.unlockLevel}` : `Buy · ${car.price.toLocaleString()} ¢`, () => {
+          if (isLocked || !this.save.spend(car.price)) return;
+          g.owned.push(car.id);
+          g.selected = car.id;
           this.save.save();
+          show3d();
           refresh();
         }, "btn primary");
-        b.disabled = locked || !affordable;
-        buy.appendChild(b);
-        if (!locked && !affordable) buy.appendChild(el("span", "hint", `You need ${(car.price - p.credits).toLocaleString()} ¢ more.`));
-      } else if (g.selected !== carId) {
-        buy.appendChild(button("Select this car", () => {
-          g.selected = carId;
+        b.disabled = isLocked || !affordable;
+        if (!isLocked && !affordable) b.title = `You need ${(car.price - p.credits).toLocaleString()} ¢ more.`;
+        actions.appendChild(b);
+      } else if (g.selected !== car.id) {
+        actions.appendChild(button("Select", () => {
+          g.selected = car.id;
           this.save.save();
           refresh();
         }, "btn primary"));
       }
-      q(".owned-only").style.display = owned ? "" : "none";
-      const ups = q(".upgrades");
-      ups.innerHTML = "";
-      const levels = (g.upgrades[carId] ??= {});
-      for (const u of UPGRADES) {
-        const lv = levels[u.id] ?? 0;
-        const row = el("div", "upgrade-row");
-        const cost = lv < MAX_UPGRADE_LEVEL ? upgradeCost(car, u.id, lv + 1) : 0;
-        row.innerHTML = `<div class="up-name"><b>${u.name}</b><small>${escapeHtml(u.effect)}</small></div>
-          <div class="pips">${Array.from({ length: MAX_UPGRADE_LEVEL }, (_, i) => `<span class="${i < lv ? "on" : ""}"></span>`).join("")}</div>`;
-        const b = button(lv >= MAX_UPGRADE_LEVEL ? "MAX" : `${cost.toLocaleString()} ¢`, () => {
-          if (lv >= MAX_UPGRADE_LEVEL || !this.save.spend(cost)) return;
-          levels[u.id] = lv + 1;
-          this.save.save();
-          refresh();
-        }, "btn small");
-        b.disabled = lv >= MAX_UPGRADE_LEVEL || p.credits < cost;
-        b.title = u.description;
-        row.appendChild(b);
-        ups.appendChild(row);
-      }
-      this.swatches(q(".swatches"), () => g.paint[carId] ?? car.colors.paint, (color) => {
-        g.paint[carId] = color;
-        this.save.save();
-        preview(carId, color);
+
+      // One dot per car
+      const dots = q(".gs-dots");
+      dots.innerHTML = "";
+      cars.forEach((c, i) => {
+        const d = el("button", "gs-dot" + (i === index ? " on" : "") + (g.owned.includes(c.id) ? " owned" : locked(c) ? " locked" : ""));
+        d.type = "button";
+        d.setAttribute("aria-label", locked(c) ? "Locked car" : c.name);
+        d.addEventListener("click", () => go(i - index));
+        dots.appendChild(d);
+      });
+
+      // Drawer
+      const box = q(".gs-drawer");
+      box.classList.toggle("open", drawer !== null);
+      s.classList.toggle("drawer-open", drawer !== null);
+      box.innerHTML = "";
+      if (!drawer) return;
+      const head = el("div", "gs-drawer-head", `<h3>${drawer === "details" ? "Specifications" : drawer === "upgrades" ? "Upgrades" : "Paint"}</h3>`);
+      head.appendChild(button("✕", () => open(null), "btn ghost small gs-close"));
+      const body = el("div", "gs-drawer-body");
+      box.append(head, body);
+      if (drawer === "details") body.innerHTML = specSheet(car, def, !!Object.values(g.upgrades[car.id] ?? {}).some((v) => v));
+      else if (drawer === "upgrades") this.upgradeRows(body, car, refresh);
+      else this.paintPicker(body, car, () => tryPaint, (hex) => {
+        tryPaint = hex;
+        show3d();
         refresh();
       });
     };
-    q(".setup-foot").append(button("Back", () => {
-      this.save.save();
-      onBack();
-    }, "btn"));
+
+    // Swipe the car (or use the arrow keys) to change slides.
+    const stage = q(".gs-stage");
+    let downX: number | null = null;
+    stage.addEventListener("pointerdown", (e) => (downX = e.clientX));
+    stage.addEventListener("pointerup", (e) => {
+      if (downX !== null && Math.abs(e.clientX - downX) > 50) go(e.clientX < downX ? 1 : -1);
+      downX = null;
+    });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowLeft") go(-1);
+      else if (e.key === "ArrowRight") go(1);
+      else if (e.key === "Escape") drawer ? open(null) : back();
+      else return;
+      e.preventDefault();
+    };
+
     this.show(s);
+    // Buttons are made after show(): one click sound for all of them.
+    s.addEventListener("click", (e) => (e.target as Element).closest("button:not(:disabled)") && this.sound());
+    q(".gs-back").appendChild(button("‹ Back", back, "btn ghost"));
+    stage.append(button("‹", () => go(-1), "gs-arrow prev"), button("›", () => go(1), "gs-arrow next"));
+    window.addEventListener("keydown", onKey);
+    this.onHide = () => window.removeEventListener("keydown", onKey);
+    show3d();
     refresh();
+  }
+
+  private upgradeRows(box: HTMLElement, car: CarDef, refresh: () => void): void {
+    const p = this.save.data.profile;
+    const levels = (this.save.data.garage.upgrades[car.id] ??= {});
+    for (const u of UPGRADES) {
+      const lv = levels[u.id] ?? 0;
+      const row = el("div", "upgrade-row");
+      const cost = lv < MAX_UPGRADE_LEVEL ? upgradeCost(car, u.id, lv + 1) : 0;
+      row.innerHTML = `<div class="up-name"><b>${u.name}</b><small>${escapeHtml(u.effect)}</small></div>
+        <div class="pips">${Array.from({ length: MAX_UPGRADE_LEVEL }, (_, i) => `<span class="${i < lv ? "on" : ""}"></span>`).join("")}</div>`;
+      const b = button(lv >= MAX_UPGRADE_LEVEL ? "MAX" : `${cost.toLocaleString()} ¢`, () => {
+        if (lv >= MAX_UPGRADE_LEVEL || !this.save.spend(cost)) return;
+        levels[u.id] = lv + 1;
+        this.save.save();
+        refresh();
+      }, "btn small");
+      b.disabled = lv >= MAX_UPGRADE_LEVEL || p.credits < cost;
+      b.title = u.description;
+      row.appendChild(b);
+      box.appendChild(row);
+    }
+    box.appendChild(el("p", "hint", "Upgrades raise the performance index and the star rating."));
+  }
+
+  /**
+   * Paint drawer: the factory color is free, the others are unlocked per car.
+   * A locked color can be tried on first; `tryOn(null)` puts the saved paint back.
+   */
+  private paintPicker(box: HTMLElement, car: CarDef, trying: () => string | null, tryOn: (hex: string | null) => void): void {
+    const g = this.save.data.garage;
+    const credits = this.save.data.profile.credits;
+    const current = trying() ?? g.paint[car.id] ?? car.colors.paint;
+    const all = paintsFor(car);
+    for (const tier of ["basic", "custom"] as PaintTier[]) {
+      const list = all.filter((p) => p.tier === tier);
+      box.appendChild(el("h4", "", `${tier === "basic" ? "Basic colors" : "Custom colors"} <small>${PAINT_PRICES[tier].toLocaleString()} ¢ each</small>`));
+      const row = el("div", "swatches");
+      for (const paint of list) {
+        const open = isPaintUnlocked(car, g.colors[car.id], paint.hex);
+        const b = el("button", "swatch" + (tier === "custom" ? " custom" : "") + (open ? "" : " locked") + (paint.hex === current ? " on" : ""));
+        b.type = "button";
+        b.style.setProperty("--paint", paint.hex);
+        b.title = open ? paint.name : `${paint.name} · ${PAINT_PRICES[paint.tier].toLocaleString()} ¢`;
+        b.setAttribute("aria-label", b.title);
+        b.addEventListener("click", () => {
+          if (!open) return tryOn(paint.hex);
+          g.paint[car.id] = paint.hex;
+          this.save.save();
+          tryOn(null);
+        });
+        row.appendChild(b);
+      }
+      box.appendChild(row);
+    }
+    const bar = el("div", "paint-bar");
+    const t = trying();
+    if (t) {
+      const paint = findPaint(t);
+      const price = paintPrice(t);
+      bar.innerHTML = `<div><b>${escapeHtml(paint?.name ?? t)}</b><small>Trying it on: not yours yet</small></div>`;
+      const buy = button(`Unlock · ${price.toLocaleString()} ¢`, () => {
+        if (this.save.unlockPaint(car.id, t)) tryOn(null);
+      }, "btn primary small");
+      buy.disabled = credits < price;
+      if (buy.disabled) buy.title = `You need ${(price - credits).toLocaleString()} ¢ more.`;
+      bar.append(buy, button("Cancel", () => tryOn(null), "btn ghost small"));
+    } else {
+      const paint = findPaint(current);
+      bar.innerHTML = `<div><b>${escapeHtml(current === car.colors.paint ? `${paint?.name ?? "Factory"} (factory)` : paint?.name ?? current)}</b><small>On the car now. 🔒 colors can be tried on before you buy.</small></div>`;
+    }
+    box.appendChild(bar);
   }
 
   /** List of owned cars allowed in an event (class ≤ maxClass). */
@@ -936,6 +1071,36 @@ function standingsTable(state: ChampionshipState, rows: number, meName: string):
 
 function statBar(label: string, value: number, text: string): string {
   return `<div class="stat"><span>${label}</span><div class="bar"><div style="width:${Math.round(Math.max(0.05, Math.min(1, value)) * 100)}%"></div></div><b>${text}</b></div>`;
+}
+
+/** Five stars in half steps (the gold part is clipped to the rating). */
+function rating(r: number): string {
+  return `<span class="rating" role="img" aria-label="${r} of 5 stars"><span>★★★★★</span><span class="rating-on" style="width:${(r / 5) * 100}%">★★★★★</span></span>`;
+}
+
+/** Garage "Details": the full specification sheet. */
+function specSheet(base: CarDef, car: CarDef, upgraded: boolean): string {
+  const hp = Math.round(peakPowerKw(car.engine) * 1.341);
+  let torque = 0;
+  let torqueRpm = 0;
+  for (const [rpm, t] of car.engine.torqueCurve) if (t > torque) [torque, torqueRpm] = [t, rpm];
+  const rows: [string, string][] = [
+    ["Drive", car.drive === "FWD" ? "Front-wheel drive" : car.drive === "RWD" ? "Rear-wheel drive" : "All-wheel drive"],
+    ["Engine", car.engine.electric ? "Electric motor" : `${car.cylinders} cylinders`],
+    ["Torque", `${Math.round(torque)} Nm at ${torqueRpm.toLocaleString()} rpm`],
+    ["Redline", `${car.engine.redlineRpm.toLocaleString()} rpm`],
+    ["Gearbox", `${car.gearbox.ratios.length}-speed, ${Math.round(car.gearbox.shiftTime * 1000)} ms shifts`],
+    ["Power to weight", `${Math.round(hp / (car.mass / 1000))} hp per tonne`],
+    ["Balance (front/rear)", `${Math.round(car.frontWeight * 100)} / ${Math.round((1 - car.frontWeight) * 100)}`],
+    ["Drag", `${car.aero.cdA.toFixed(2)} m²`],
+    ["Brakes", `${Math.round(car.brakes.torque).toLocaleString()} Nm per wheel, ${Math.round(car.brakes.frontBias * 100)}% front`],
+    ["Length × width", `${car.body.length.toFixed(2)} × ${car.body.width.toFixed(2)} m`],
+    ["Wheelbase", `${car.wheelbase.toFixed(2)} m`],
+    ["Price", base.price ? `${base.price.toLocaleString()} ¢` : "Free"],
+  ];
+  return `${carCard(car)}
+    <table class="spec-table">${rows.map(([k, v]) => `<tr><th>${k}</th><td>${escapeHtml(v)}</td></tr>`).join("")}</table>
+    ${upgraded ? `<p class="hint">Figures include your upgrades.</p>` : ""}`;
 }
 
 function carCard(car: CarDef): string {

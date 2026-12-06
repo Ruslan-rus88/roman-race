@@ -5,6 +5,8 @@ const BINDINGS_REVISION = 2;
 import type { SteerResponseId } from "../input/Filters";
 import type { UpgradeLevels } from "../vehicles/Upgrades";
 import { isWeaponId, type WeaponId } from "../game/WeaponDefs";
+import { getCar } from "../vehicles/CarDefinitions";
+import { isPaintUnlocked, paintPrice } from "../vehicles/Paints";
 
 export const SAVE_KEY = "romanRace.save.v1";
 export const BACKUP_KEY = SAVE_KEY + ".bak";
@@ -86,7 +88,14 @@ export interface SaveData {
   createdAt: string;
   updatedAt: string;
   profile: { name: string; level: number; xp: number; credits: number; races: number; wins: number };
-  garage: { owned: string[]; selected: string; paint: Record<string, string>; upgrades: Record<string, UpgradeLevels> };
+  garage: {
+    owned: string[];
+    selected: string;
+    paint: Record<string, string>;
+    upgrades: Record<string, UpgradeLevels>;
+    /** Paints bought per car (the factory color is always available) */
+    colors: Record<string, string[]>;
+  };
   progress: {
     unlockedTracks: string[];
     lastDifficulty: DifficultyId;
@@ -149,7 +158,7 @@ export function newSave(isMobile = false): SaveData {
     createdAt: now,
     updatedAt: now,
     profile: { name: "Driver", level: 1, xp: 0, credits: 5000, races: 0, wins: 0 },
-    garage: { owned: ["gladius", "fiora", ...FREE_SPECIALS], selected: "gladius", paint: {}, upgrades: {} },
+    garage: { owned: ["gladius", "fiora", ...FREE_SPECIALS], selected: "gladius", paint: {}, upgrades: {}, colors: {} },
     progress: {
       unlockedTracks: ["coastal", "hills", "desert", "alpine", "antarctic"],
       lastDifficulty: "amateur",
@@ -190,7 +199,7 @@ export function migrate(raw: Record<string, unknown>, isMobile: boolean): SaveDa
     ...base,
     ...data,
     profile: { ...base.profile, ...(data.profile ?? {}) },
-    garage: { ...base.garage, ...(data.garage ?? {}), upgrades: { ...(data.garage?.upgrades ?? {}) } },
+    garage: { ...base.garage, ...(data.garage ?? {}), upgrades: { ...(data.garage?.upgrades ?? {}) }, colors: { ...(data.garage?.colors ?? {}) } },
     progress: { ...base.progress, ...(data.progress ?? {}), career: { ...(data.progress?.career ?? {}) } },
     records: { ...(data.records ?? {}) },
     settings: { ...base.settings, ...(data.settings ?? {}), playerName: cleanName(data.settings?.playerName), customAssists: { ...base.settings.customAssists, ...(data.settings?.customAssists ?? {}) } },
@@ -202,6 +211,11 @@ export function migrate(raw: Record<string, unknown>, isMobile: boolean): SaveDa
   if ((data.settings?.bindingsRevision ?? 1) < BINDINGS_REVISION) merged.settings.keyBindings = addNewDefaults(merged.settings.keyBindings);
   merged.settings.bindingsRevision = BINDINGS_REVISION;
   for (const id of ["fiora", ...FREE_SPECIALS]) if (!merged.garage.owned.includes(id)) merged.garage.owned.push(id);
+  // Paints became something to unlock: a color already on a car stays unlocked for it.
+  for (const [carId, hex] of Object.entries(merged.garage.paint)) {
+    if (typeof hex !== "string" || isPaintUnlocked(getCar(carId), merged.garage.colors[carId], hex)) continue;
+    (merged.garage.colors[carId] ??= []).push(hex);
+  }
   for (const t of base.progress.unlockedTracks) if (!merged.progress.unlockedTracks.includes(t)) merged.progress.unlockedTracks.push(t);
   return merged;
 }
@@ -345,6 +359,18 @@ export class SaveManager {
   spend(amount: number): boolean {
     if (this.data.profile.credits < amount) return false;
     this.data.profile.credits -= amount;
+    return true;
+  }
+
+  /** Buys a paint for a car and puts it on. False if it is not affordable. */
+  unlockPaint(carId: string, hex: string): boolean {
+    const g = this.data.garage;
+    if (!isPaintUnlocked(getCar(carId), g.colors[carId], hex)) {
+      if (!this.spend(paintPrice(hex))) return false;
+      (g.colors[carId] ??= []).push(hex);
+    }
+    g.paint[carId] = hex;
+    this.save();
     return true;
   }
 

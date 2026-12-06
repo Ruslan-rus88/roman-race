@@ -8,7 +8,7 @@ import { CarVisual } from "../vehicles/CarVisual";
 import { CARS, classIndex, getCar, type CarDef } from "../vehicles/CarDefinitions";
 import { BOOST_TIME, Pickups, type CoinKind } from "./Pickups";
 import { Hazards, PUDDLE_SLOWDOWN } from "./Hazards";
-import { Weapons, type WeaponId } from "./Weapons";
+import { Weapons, hitsAll, type WeaponId } from "./Weapons";
 import type { DifficultyDef } from "./Difficulty";
 import { AIDriver, AI_NAMES, type RaceCarState } from "../ai/AIDriver";
 import { aiSpeedOptions } from "../ai/RacingLine";
@@ -188,6 +188,7 @@ export class RaceSession {
       const w = (this.weapons = new Weapons(world.scene, config.weapon, world.quality, world.particleTexture));
       w.onHit = (car) => this.onWeaponHit(w.kind, car.name);
       w.onEnd = () => this.onWeaponEnd(w.kind);
+      w.onDance = (on) => (on ? this.onWeaponHit(w.kind, "") : this.onWeaponEnd(w.kind));
       w.normalSpeed = (car) => Math.min(world.line.speedAt(car.state.trackIndex), car.def.stats.topSpeedKmh / 3.6);
     }
     const opponents = solo ? 0 : Math.min(config.opponents, world.quality.opponentsCap, world.track.grid.length - 1);
@@ -686,7 +687,15 @@ export class RaceSession {
 
   /** The car the player's weapon would hit now (null: none in range). */
   get weaponTarget(): RaceCar | null {
-    return this.weapons ? Weapons.targetFor(this.player, this.cars, this.world.spline.length) : null;
+    const w = this.weapons;
+    if (!w) return null;
+    if (hitsAll(w.kind)) return this.weaponVictims[0] ?? null;
+    return Weapons.targetFor(this.player, this.cars, this.world.spline.length);
+  }
+
+  /** Every other car still racing (Dabcha). */
+  private get weaponVictims(): RaceCar[] {
+    return this.cars.filter((c) => c !== this.player && !c.eliminated && !c.finished);
   }
 
   /** Fires the player's weapon at the car ahead. */
@@ -694,6 +703,12 @@ export class RaceSession {
     const w = this.weapons;
     if (!w || this.phase !== "racing" || this.player.finished || this.player.eliminated) return "none";
     if (!w.ready || w.busy) return "charging";
+    if (hitsAll(w.kind)) {
+      const all = this.weaponVictims;
+      if (!all.length) return "noTarget";
+      w.fireAll(this.player, all);
+      return "fired";
+    }
     const target = this.weaponTarget;
     if (!target) return "noTarget";
     w.fire(this.player, target);
@@ -821,7 +836,8 @@ export class RaceSession {
   }
 
   dispose(): void {
-    this.weapons?.dispose(); // first: it puts grown cars back to their size
+    this.weapons?.dispose(); // first: it puts grown or dancing cars back as they were
+    this.audio.stopDance();
     for (const car of this.cars) {
       car.engine?.stop();
       car.particles?.dispose();

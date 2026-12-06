@@ -42,6 +42,8 @@ const WEAPON_HIT_TEXT: Record<WeaponId, (name: string) => string> = {
   wind: (n) => `🌪️ ${n} is spinning!`,
   food: (n) => `🍔 ${n} ate too much!`,
   ice: (n) => `🧊 ${n} is frozen!`,
+  electro: (n) => `⚡ ${n} is shocked!`,
+  dabcha: () => "🕺 Dabcha! Everybody dance!",
 };
 
 export class Game {
@@ -61,6 +63,12 @@ export class Game {
   private showcaseNode: TransformNode | null = null;
   private showcaseCar: CarVisual | null = null;
   private showcase: OrbitShowcase | null = null;
+  /** Turntable under the showcase car: it turns while the Garage is open */
+  private showcaseSpin: TransformNode | null = null;
+  private showcaseYaw = 0;
+  private inGarage = false;
+  /** The showcase car is a locked one: shown as a black silhouette */
+  private showcaseLocked = false;
   private setup: SetupChoice;
   private lastConfig: RaceConfig | null = null;
   private activity: Activity = { kind: "quick" };
@@ -260,13 +268,19 @@ export class Game {
 
   private createShowcase(): void {
     if (!this.world) return;
+    // Keep the camera where it was when only the car changes (garage slides).
+    const orbitAngle = this.showcase?.angle ?? 0;
     this.disposeShowcase();
     const grid = this.world.track.grid[0];
     const def = getCar(this.setup.carId);
     this.showcaseNode = new TransformNode("showcase", this.world.scene);
     this.showcaseNode.position = grid.pos.add(new Vector3(0, def.cogHeight + 0.012, 0));
     this.showcaseNode.rotationQuaternion = grid.rot.clone();
-    this.showcaseCar = new CarVisual(this.world.scene, def, this.showcaseNode, this.setup.paint, "showcase");
+    this.showcaseSpin = new TransformNode("showcaseSpin", this.world.scene);
+    this.showcaseSpin.parent = this.showcaseNode;
+    this.showcaseSpin.rotation.y = this.showcaseYaw;
+    this.showcaseCar = new CarVisual(this.world.scene, def, this.showcaseSpin, this.setup.paint, "showcase");
+    this.showcaseCar.setSilhouette(this.showcaseLocked);
     this.world.env.addShadowCaster(this.showcaseCar.body, false);
     for (let k = 0; k < 4; k++) {
       const front = k < 2;
@@ -278,6 +292,8 @@ export class Game {
       );
     }
     this.showcase = new OrbitShowcase(this.world.camera.camera);
+    this.showcase.angle = orbitAngle;
+    this.showcase.speed = this.inGarage ? 0 : 0.12;
     this.world.scene.activeCamera = this.world.camera.camera;
   }
 
@@ -286,12 +302,14 @@ export class Game {
     this.showcaseNode?.dispose();
     this.showcaseCar = null;
     this.showcaseNode = null;
+    this.showcaseSpin = null;
     this.showcase = null;
   }
 
-  /** Shows another car (or paint) on the menu turntable. */
-  private previewCar(carId: string, paint?: string): void {
+  /** Shows another car (or paint) on the menu turntable; `locked` shows it as a black silhouette. */
+  private previewCar(carId: string, paint?: string, locked = false): void {
     const p = paint ?? this.save.data.garage.paint[carId] ?? getCar(carId).colors.paint;
+    this.showcaseLocked = locked;
     if (carId !== this.setup.carId || !this.showcaseCar) {
       this.setup.carId = carId;
       this.setup.paint = p;
@@ -299,6 +317,7 @@ export class Game {
     } else {
       this.setup.paint = p;
       this.showcaseCar.setPaint(p);
+      this.showcaseCar.setSilhouette(locked);
     }
   }
 
@@ -343,7 +362,12 @@ export class Game {
   }
 
   private showGarage(): void {
-    this.menus.showGarage(this.setup.carId, (id, paint) => this.previewCar(id, paint), () => {
+    // The car turns on the turntable; the camera holds still.
+    this.inGarage = true;
+    if (this.showcase) this.showcase.speed = 0;
+    this.menus.showGarage(this.setup.carId, (id, paint, locked) => this.previewCar(id, paint, locked), () => {
+      this.inGarage = false;
+      if (this.showcase) this.showcase.speed = 0.12;
       const g = this.save.data.garage;
       this.previewCar(g.selected);
       this.showMenu();
@@ -387,9 +411,20 @@ export class Game {
     );
   }
 
+  /** Tilt steering without motion access: say how to get it back. */
+  private tiltDenied(): void {
+    showBanner("Tilt steering needs motion access, and it was not given. On iPhone: remove Roman Race from the Home Screen and add it again (in Safari: Settings → Apps → Safari → Advanced → Website Data, delete the site), then allow Motion & Orientation when asked. Until then, use Buttons or Slider in Settings.", "error");
+  }
+
   private showSettings(back: () => void): void {
+    let steering = this.save.data.settings.steeringMode;
     this.menus.showSettings(
       (s) => {
+        // Picking Tilt is a tap too: ask for motion access right away.
+        if (s.steeringMode === "tilt" && steering !== "tilt") {
+          void this.input.requestTiltPermission().then((ok) => ok || this.tiltDenied());
+        }
+        steering = s.steeringMode;
         const qualityChanged = this.quality.tier !== (s.quality === "auto" ? detectTier(this.engine) : s.quality);
         this.applySettings(s);
         this.save.save();
@@ -517,13 +552,16 @@ export class Game {
     if (this.building) return;
     this.audio.unlock();
     if (isMobileDevice()) {
+      // iOS only shows the motion prompt while the tap is still being handled:
+      // ask first, before anything is awaited.
+      const tilt = this.save.data.settings.steeringMode === "tilt" ? this.input.requestTiltPermission() : null;
       try {
         await document.documentElement.requestFullscreen?.({ navigationUI: "hide" });
         await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.("landscape");
       } catch {
         /* optional */
       }
-      if (this.save.data.settings.steeringMode === "tilt") await this.input.requestTiltPermission();
+      if (tilt && !(await tilt)) this.tiltDenied();
     }
     config.playerName = this.save.data.settings.playerName || "You";
     // Weapons are for races against opponents.
@@ -756,7 +794,7 @@ export class Game {
       this.input.rumble(0.3, 120);
     } else if (r === "noTarget" || r === "charging") {
       this.hud.weaponRefused();
-      if (r === "noTarget") this.hud.message("No car ahead to hit", 1.2);
+      if (r === "noTarget") this.hud.message(kind === "dabcha" ? "Nobody left to dance" : "No car ahead to hit", 1.2);
     }
   }
 
@@ -914,6 +952,10 @@ export class Game {
       this.session?.update(dt);
       if (this.hud && this.session) this.hud.update(this.session, dt, this.engine.getFps());
     } else if (this.showcase && this.showcaseNode) {
+      if (this.inGarage && this.showcaseSpin) {
+        this.showcaseYaw = (this.showcaseYaw + dt * 0.5) % (Math.PI * 2);
+        this.showcaseSpin.rotation.y = this.showcaseYaw;
+      }
       this.showcase.update(this.showcaseNode.position, dt, w.terrain.heightAt);
       w.updateEnvironment(dt, this.showcaseNode.position);
     }

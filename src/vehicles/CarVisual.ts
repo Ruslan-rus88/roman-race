@@ -1,5 +1,6 @@
-import { BaseTexture, Color3, Constants, DynamicTexture, Matrix, Mesh, MeshBuilder, PBRMaterial, Quaternion, Scene, StandardMaterial, Texture, TransformNode, Vector3, VertexBuffer, VertexData } from "@babylonjs/core";
+import { BaseTexture, Color3, Constants, DynamicTexture, Material, Matrix, Mesh, MeshBuilder, PBRMaterial, Quaternion, Scene, StandardMaterial, Texture, TransformNode, Vector3, VertexBuffer, VertexData } from "@babylonjs/core";
 import type { CarDef } from "./CarDefinitions";
+import { findPaint } from "./Paints";
 import type { Vehicle } from "../physics/Vehicle";
 import { BodyFrame, buildBodyMesh, buildCabinMesh, buildRearLamp, buildSurfacePatch, endFaceZ, sideXAt } from "./CarBody";
 import { brakeDiscTexture, cabinTexture, grilleTexture, headlightTextures, liveryTexture, plateTexture, taillightTextures, tireTexture, ventTexture } from "./CarTextures";
@@ -22,6 +23,20 @@ function sharedTextures(scene: Scene): SharedTextures {
     scene.onDisposeObservable.addOnce(() => shared.delete(scene));
   }
   return s;
+}
+
+/** Flat black for locked cars in the garage (no details visible). Shared by every car in a scene. */
+const silhouetteMats = new WeakMap<Scene, StandardMaterial>();
+function silhouetteMaterial(scene: Scene): StandardMaterial {
+  let m = silhouetteMats.get(scene);
+  if (m) return m;
+  m = new StandardMaterial("silhouette", scene);
+  m.disableLighting = true;
+  m.diffuseColor = m.specularColor = m.emissiveColor = Color3.Black();
+  m.backFaceCulling = false;
+  m.fogEnabled = false;
+  silhouetteMats.set(scene, m);
+  return m;
 }
 
 /**
@@ -307,6 +322,8 @@ export class CarVisual {
   private readonly ownTextures: BaseTexture[] = [];
   /** Small parts dropped at a distance: [mesh, 1 = tiny (hidden first), 2 = small] */
   private readonly detailParts: [Mesh, 1 | 2][] = [];
+  /** Real materials while the car is shown as a black silhouette */
+  private silhouette: Map<Mesh, Material | null> | null = null;
 
   constructor(
     readonly scene: Scene,
@@ -359,6 +376,7 @@ export class CarVisual {
     this.skinMat.backFaceCulling = false;
     this.skinMat.twoSidedLighting = true;
     this.paintSkin();
+    this.applyFinish();
     const special = def.special;
     const sporty = !special;
     /** Smooth show-car bodies: no handles, mirrors, plates or antenna */
@@ -1083,12 +1101,38 @@ export class CarVisual {
     this.paintHex = hex;
     this.applyLivery();
     this.paintSkin();
+    this.applyFinish();
     const old = this.cabinMat.albedoTexture;
     this.cabinMat.albedoTexture = cabinTexture(this.scene, this.def, this.cabinVRight, hex, this.def.colors.accent);
     old?.dispose();
   }
 
+  /** Metal flake of special paints (gold, chrome, candy…); plain paint otherwise. */
+  private applyFinish(): void {
+    const f = findPaint(this.paintHex);
+    for (const m of [this.paintMat, this.skinMat]) {
+      m.metallic = f?.metallic ?? 0.45;
+      m.roughness = f?.roughness ?? 0.34;
+    }
+  }
+
+  /** Garage: a locked car is shown as a plain black shape, without any detail. */
+  setSilhouette(on: boolean): void {
+    if (on === (this.silhouette !== null)) return;
+    if (on) {
+      const black = silhouetteMaterial(this.scene);
+      this.silhouette = new Map(this.meshes.map((m) => [m, m.material]));
+      for (const m of this.meshes) m.material = black;
+      this.beam?.setEnabled(false);
+    } else {
+      for (const [m, mat] of this.silhouette!) m.material = mat;
+      this.silhouette = null;
+      this.updateLamps();
+    }
+  }
+
   dispose(): void {
+    this.setSilhouette(false);
     // Materials are this car's own, but some of their textures are shared by
     // every car in the scene: dispose materials without their textures, then
     // only the textures made for this car.

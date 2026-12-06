@@ -65,3 +65,9 @@ export function performanceIndex(def: CarDef): number {
   const grip = def.tires.mu * (1 + def.aero.clA * 0.08);
   return Math.round(Math.max(100, Math.min(999, 120 + pw * 1250 + (grip - 1) * 900)));
 }
+
+/** Star rating (1–5 in half stars) from the performance index: upgrades raise it. */
+export function starRating(def: CarDef): number {
+  const pi = performanceIndex(def);
+  return Math.max(1, Math.min(5, Math.round(((pi - 350) / 150 + 1) * 2) / 2));
+}

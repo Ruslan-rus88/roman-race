@@ -487,6 +487,18 @@ export class AudioManager {
 
   /** Weapon thrown: a whoosh, coloured by the weapon. */
   weaponLaunch(kind: string): void {
+    if (kind === "electro") {
+      // A crackling zap.
+      this.sweep("sawtooth", 2400, 180, 0.35, 0.16);
+      this.noiseBurst("highpass", 2000, 5000, 0.3, 0.3);
+      return;
+    }
+    if (kind === "dabcha") {
+      // Party popper and a whistle.
+      this.noiseBurst("bandpass", 1800, 900, 0.18, 0.4, 0.8);
+      this.sweep("sine", 900, 2400, 0.3, 0.12, 0.05);
+      return;
+    }
     if (kind === "food") this.sweep("sine", 300, 700, 0.25, 0.18);
     else if (kind === "ice") this.sweep("triangle", 1800, 2600, 0.3, 0.1);
     this.noiseBurst("bandpass", kind === "fire" ? 300 : 600, kind === "fire" ? 1400 : 2600, 0.5, 0.35, 1.2);
@@ -512,7 +524,134 @@ export class AudioManager {
         this.noiseBurst("highpass", 3000, 6000, 0.35, 0.25);
         [2093, 2637, 3136].forEach((f, i) => this.sweep("sine", f, f * 0.98, 0.5, 0.08, i * 0.06));
         break;
+      case "electro":
+        this.electricBuzz(2.5);
+        break;
+      case "dabcha":
+        this.danceMusic(10);
+        break;
     }
+  }
+
+  /** Mains hum and crackle: a shocked car. */
+  private electricBuzz(seconds: number): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = "sawtooth";
+    o.frequency.value = 100;
+    const f = ctx.createBiquadFilter();
+    f.type = "bandpass";
+    f.frequency.value = 900;
+    f.Q.value = 2;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.16, t + 0.05);
+    g.gain.setValueAtTime(0.16, t + seconds - 0.4);
+    g.gain.linearRampToValueAtTime(0, t + seconds);
+    o.connect(f).connect(g).connect(this.sfx);
+    o.start(t);
+    o.stop(t + seconds + 0.05);
+    for (let i = 0; i < 9; i++) this.noiseBurst("highpass", 3000, 1500, 0.06, 0.3, 1, Math.random() * seconds);
+  }
+
+  /** The Dabcha dance loop, while it plays (null otherwise) */
+  private dance: GainNode | null = null;
+
+  /**
+   * Dabcha: `seconds` of four-on-the-floor dance music at 128 BPM (kick,
+   * clap, hats, offbeat bass, chord stabs, arpeggio in A minor). The race
+   * music ducks under it.
+   */
+  danceMusic(seconds: number): void {
+    if (!this.ctx) return;
+    this.stopDance();
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime + 0.05;
+    const end = t0 + seconds;
+    const out = ctx.createGain();
+    out.gain.setValueAtTime(1, t0);
+    out.gain.setValueAtTime(1, end - 0.4);
+    out.gain.linearRampToValueAtTime(0, end);
+    out.connect(this.sfx);
+    this.dance = out;
+    const m = this.musicBus.gain;
+    const low = this.volumes.music * 0.15;
+    m.cancelScheduledValues(ctx.currentTime);
+    m.setValueAtTime(m.value, ctx.currentTime);
+    m.linearRampToValueAtTime(low, ctx.currentTime + 0.3);
+    m.setValueAtTime(low, end - 0.3);
+    m.linearRampToValueAtTime(this.volumes.music, end + 0.3);
+    setTimeout(() => {
+      if (this.dance === out) this.dance = null;
+    }, (seconds + 0.5) * 1000);
+
+    const env = (node: AudioNode, t: number, peak: number, decay: number) => {
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(peak, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + decay);
+      node.connect(g).connect(out);
+    };
+    const osc = (type: OscillatorType, f: number, t: number, peak: number, decay: number, lowpass = 0) => {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.value = f;
+      let node: AudioNode = o;
+      if (lowpass) {
+        const lp = ctx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.value = lowpass;
+        node = o.connect(lp);
+      }
+      env(node, t, peak, decay);
+      o.start(t);
+      o.stop(t + decay + 0.02);
+    };
+    const noise = (type: BiquadFilterType, f: number, t: number, peak: number, decay: number) => {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise;
+      const flt = ctx.createBiquadFilter();
+      flt.type = type;
+      flt.frequency.value = f;
+      env(src.connect(flt), t, peak, decay);
+      src.start(t, Math.random());
+      src.stop(t + decay + 0.02);
+    };
+    const beat = 60 / 128;
+    // A minor: Am, F, G, E; the bass walks on the offbeats.
+    const chords = [[220, 261.63, 329.63], [174.61, 220, 261.63], [196, 246.94, 293.66], [164.81, 207.65, 246.94]];
+    const bass = [55, 43.65, 49, 41.2];
+    for (let i = 0; t0 + i * beat < end - 0.1; i++) {
+      const t = t0 + i * beat;
+      const chord = chords[Math.floor(i / 4) % 4];
+      // Kick: a fast falling sine.
+      const k = ctx.createOscillator();
+      k.frequency.setValueAtTime(150, t);
+      k.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+      env(k, t, 0.9, 0.3);
+      k.start(t);
+      k.stop(t + 0.32);
+      if (i % 2 === 1) noise("bandpass", 1500, t, 0.35, 0.14); // clap on 2 and 4
+      noise("highpass", 7500, t + beat / 2, 0.14, 0.05); // open hat on the offbeat
+      osc("sawtooth", bass[Math.floor(i / 4) % 4] * 2, t + beat / 2, 0.3, beat * 0.45, 500);
+      if (i % 4 === 0 || i % 4 === 2) for (const f of chord) osc("square", f, t + (i % 4 === 2 ? beat / 2 : 0), 0.05, 0.22, 2400);
+      // Arpeggio in eighths an octave up.
+      for (let j = 0; j < 2; j++) osc("triangle", chord[(i * 2 + j) % 3] * 2, t + (j * beat) / 2, 0.06, 0.16);
+    }
+  }
+
+  /** Cuts the dance music (race over, quit). */
+  stopDance(): void {
+    if (!this.ctx || !this.dance) return;
+    const t = this.ctx.currentTime;
+    this.dance.gain.cancelScheduledValues(t);
+    this.dance.gain.setValueAtTime(0, t);
+    this.dance.disconnect();
+    this.dance = null;
+    const m = this.musicBus.gain;
+    m.cancelScheduledValues(t);
+    m.setValueAtTime(this.volumes.music, t);
   }
 
   /** The ice cube cracks apart. */
