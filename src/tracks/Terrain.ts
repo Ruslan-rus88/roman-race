@@ -20,7 +20,51 @@ function naturalHeight(style: TrackDef["environment"]["terrain"], x: number, z: 
   if (style === "desert") return desertHeight(x, z);
   if (style === "hills") return hillsHeight(x, z);
   if (style === "antarctic") return antarcticHeight(x, z);
+  if (style === "volcano") return volcanoHeight(x, z);
+  if (style === "ocean") return oceanHeight(x, z);
   return coastalHeight(x, z);
+}
+
+/**
+ * The sea bed: rippled sand with reef mounds, rocky outcrops, a drop-off
+ * into the abyss to the east and underwater cliffs far away.
+ */
+function oceanHeight(x: number, z: number): number {
+  let h = 2 + fbm(x / 160, z / 160, 4, 701) * 7;
+  // Ripples in the sand, bent by the current.
+  h += Math.sin(x / 7 + z / 23 + fbm(x / 50, z / 50, 2, 703) * 6) * 0.3;
+  // Reef mounds.
+  h += smoothstep(0.56, 0.76, fbm(x / 85, z / 85, 4, 705)) * 10;
+  // The drop-off.
+  h -= smoothstep(520, 720, x + z * 0.3) * 45;
+  // Cliffs at the edge of sight.
+  const r = Math.hypot(x, z);
+  h += smoothstep(620, 900, r) * (25 + ridged(x / 130, z / 130, 4, 707) * 70);
+  return h;
+}
+
+/** The smoking cone in the middle of the crater (the track loops round it). */
+export const VOLCANO_CONE = { x: 0, z: -10, radius: 125, height: 105, vent: 22 };
+
+/**
+ * Inside a crater: the floor lies under the lava lake (lava at 11 m) with
+ * rocky islands breaking the surface, a cone rises in the middle with a
+ * glowing vent on top, and sheer walls close the world in on every side.
+ */
+function volcanoHeight(x: number, z: number): number {
+  const r = Math.hypot(x, z * 0.92);
+  // Floor 2–8 m under the lava, a few basalt islands poking out.
+  let h = 3 + fbm(x / 90, z / 90, 4, 601) * 5 + smoothstep(0.64, 0.78, fbm(x / 75, z / 75, 3, 603)) * 15;
+  // The cone: steep sides, a crater bowl on top.
+  const c = VOLCANO_CONE;
+  const rc = Math.hypot(x - c.x, z - c.z);
+  const cone = Math.max(0, 1 - rc / c.radius);
+  h += cone ** 1.25 * c.height * (0.9 + fbm(x / 30, z / 30, 3, 605) * 0.2);
+  h -= smoothstep(c.vent, 0, rc) * 28;
+  // Crater walls: jagged cliffs rising 300–450 m.
+  const wall = smoothstep(560, 760, r);
+  h += wall * (260 + ridged(x / 140, z / 140, 5, 607) * 170 + fbm(x / 60, z / 60, 3, 609) * 40);
+  return h;
 }
 
 /** A green valley closed in by jagged snowy peaks. */
@@ -96,7 +140,8 @@ export function buildTerrain(scene: Scene, def: TrackDef, spline: TrackSpline, r
   // linear interpolation between terrain vertices never pokes through the
   // grass verge (cars would hit an invisible bump).
   const corridor = def.width / 2 + def.runoff + 3 + step;
-  const blend = 55;
+  // Volcano: the causeway drops steeply into the lava beside the road.
+  const blend = def.environment.lavaLevel !== undefined ? 14 : def.environment.waterSurface !== undefined ? 30 : 55;
 
   // ---- Heights: natural terrain, flattened into a corridor around the road
   for (let j = 0; j <= res; j++) {
@@ -176,7 +221,7 @@ export function buildTerrain(scene: Scene, def: TrackDef, spline: TrackSpline, r
   const env = def.environment;
   const colors = new Float32Array((res + 1) * (res + 1) * 4);
   const polar = env.terrain === "antarctic";
-  const dry: [number, number, number] = polar ? [0.74, 0.84, 0.94] : [0.62, 0.55, 0.34];
+  const dry: [number, number, number] = polar ? [0.74, 0.84, 0.94] : env.terrain === "volcano" ? [0.08, 0.07, 0.065] : [0.62, 0.55, 0.34];
   for (let k = 0; k < (res + 1) * (res + 1); k++) {
     const x = positions[k * 3];
     const y = positions[k * 3 + 1];
@@ -194,6 +239,14 @@ export function buildTerrain(scene: Scene, def: TrackDef, spline: TrackSpline, r
     const rock = (smoothstep(0.86, 0.7, ny) + smoothstep(140, 260, y) * 0.8) * (polar ? 0.55 : 1);
     const rc: [number, number, number] = polar ? (y < 22 ? [0.55, 0.72, 0.84] : [0.74, 0.8, 0.88]) : env.rockColor;
     c = [lerp(c[0], rc[0], clamp(rock, 0, 1)), lerp(c[1], rc[1], clamp(rock, 0, 1)), lerp(c[2], rc[2], clamp(rock, 0, 1))];
+    if (env.terrain === "volcano") {
+      // Black basalt, rusty bands of scoria on the walls, scorched red at the lava's edge.
+      const band = 0.8 + 0.35 * Math.sin(y * 0.35 + n * 3);
+      const k = 1 + (band - 1) * clamp(rock, 0, 1);
+      c = [c[0] * k * (1 + 0.5 * clamp(rock, 0, 1) * smoothstep(0.5, 0.8, patch)), c[1] * k, c[2] * k];
+      const scorch = smoothstep((env.lavaLevel ?? 0) + 4, env.lavaLevel ?? 0, y);
+      c = [lerp(c[0], 0.32, scorch), lerp(c[1], 0.07, scorch), lerp(c[2], 0.03, scorch)];
+    }
     if (env.terrain === "desert") {
       // Sandstone strata: light and dark bands by height on the cliffs.
       const band = 0.85 + 0.25 * Math.sin(y * 0.9 + n * 2);

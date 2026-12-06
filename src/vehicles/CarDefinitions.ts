@@ -27,7 +27,7 @@ export interface BodyShape {
   wing: "none" | "ducktail" | "roof" | "gt";
   hoodVents: boolean;
   exhausts: 0 | 2 | 4;
-  livery: "stripes" | "slash" | "band";
+  livery: "stripes" | "slash" | "band" | "flames";
   /** Collision box override (heights above the ground): for cars whose wheels stick out */
   collision?: { bottom: number; width: number };
 }
@@ -83,9 +83,11 @@ export interface CarDef {
   price: number;
   unlockLevel: number;
   /** Special bodies with their own extra parts */
-  special?: "monster" | "shark" | "bat";
+  special?: "monster" | "shark" | "bat" | "sport";
   /** Only the player can drive it: never on the AI grid, outside the class balance */
   playerOnly?: boolean;
+  /** A mystery car: a black silhouette in the Garage until it is bought */
+  secret?: boolean;
   /** Monster truck: cars it hits are thrown away (extra impulse, m/s per m/s of closing speed) */
   knockback?: number;
 }
@@ -607,6 +609,57 @@ export const CARS: CarDef[] = [
     unlockLevel: 1,
     special: "bat",
     playerOnly: true,
+  },
+  {
+    // From a kid's garage drawing: a boxy hot rod with flames, a coin badge,
+    // a blue glass house at the back and a "SPORT" cannon on the hood.
+    id: "grsport",
+    name: "gRSport JSJ",
+    tagline: "Boxy flame-painted bruiser with a sport cannon on the hood. Fast: max%.",
+    carClass: "S",
+    drive: "AWD",
+    mass: 1420,
+    frontWeight: 0.47,
+    cogHeight: 0.46,
+    wheelbase: 2.8,
+    track: 1.78,
+    wheelRadius: 0.43,
+    wheelWidth: 0.36,
+    maxSteer: 0.58,
+    suspension: { restLength: 0.28, springFront: 86000, springRear: 92000, damperBump: 5000, damperRebound: 6500, antiRollFront: 26000, antiRollRear: 18000 },
+    tires: { mu: 1.42, rearLateral: 1.0 },
+    aero: { cdA: 0.78, clA: 1.5, frontBalance: 0.45 },
+    brakes: { torque: 3200, frontBias: 0.6, handbrakeTorque: 3400 },
+    engine: {
+      idleRpm: 900,
+      redlineRpm: 8400,
+      torqueCurve: [[900, 520], [3000, 820], [5500, 900], [7500, 860], [8600, 740]],
+      engineBrakeNm: 140,
+    },
+    gearbox: { ratios: [3.0, 2.15, 1.66, 1.34, 1.12, 0.95, 0.82], reverse: 3.0, finalDrive: 3.5, shiftTime: 0.05, efficiency: 0.9 },
+    body: {
+      length: 4.6,
+      width: 2.0,
+      rideHeight: 0.16,
+      top: [[0, 0.9], [0.025, 1.0], [0.1, 1.02], [0.5, 1.02], [0.9, 1.0], [0.97, 0.96], [1, 0.84]],
+      plan: [[0, 0.9], [0.03, 0.98], [0.15, 1], [0.85, 1], [0.97, 0.97], [1, 0.9]],
+      flare: 0.05,
+      fenderRise: 0.03,
+      tumblehome: 0.06,
+      cabin: { start: 0.06, end: 0.5, roofStart: 0.1, roofEnd: 0.36, roofHeight: 1.52, width: 0.8 },
+      wing: "none",
+      hoodVents: false,
+      exhausts: 2,
+      livery: "flames",
+    },
+    colors: { paint: "#f1eee6", accent: "#ff6d00", rim: "#161616", caliper: "#ffc107" },
+    stats: { topSpeedKmh: 380, zeroTo100: 2.1 },
+    cylinders: 8,
+    price: 3559,
+    unlockLevel: 4,
+    special: "sport",
+    playerOnly: true,
+    secret: true,
   },
 ];
 

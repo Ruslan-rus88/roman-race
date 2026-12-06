@@ -131,6 +131,8 @@ export class Vehicle {
   /** Highest speed allowed (m/s) and share of the throttle that gets through: the food weapon */
   speedCap = Infinity;
   throttleScale = 1;
+  /** Engine power while burning after driving through lava (1 = full) */
+  heatScale = 1;
   private wallTimer = 0;
   /** Seconds spent steering off a wall without getting clear: the help grows with it */
   private escapeTime = 0;
@@ -428,7 +430,7 @@ export class Vehicle {
     }
     this.prevShiftUp = input.shiftUp;
     this.prevShiftDown = input.shiftDown;
-    throttle *= this.throttleScale;
+    throttle *= this.throttleScale * this.heatScale;
 
     // ---- Wall escape: steering away from a barrier the car scrapes along
     if (this.wallTimer > 0) this.wallTimer -= dt;

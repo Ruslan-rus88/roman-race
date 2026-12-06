@@ -1,5 +1,5 @@
 import { AbstractEngine, PhysicsBody, Scene, Texture, Vector3, HavokPlugin, type PhysicsEngineV2 as PhysicsEngine } from "@babylonjs/core";
-import type { TrackDef, TimeOfDay, Weather } from "../tracks/TrackDefinitions";
+import { ownLight, type TrackDef, type TimeOfDay, type Weather } from "../tracks/TrackDefinitions";
 import { WeatherFx } from "../graphics/Weather";
 import { Color3, PBRMaterial } from "@babylonjs/core";
 import { TrackSpline } from "../tracks/TrackSpline";
@@ -13,13 +13,15 @@ import { RaceCamera } from "../graphics/Cameras";
 import { PostFX } from "../graphics/PostFX";
 import { Trackside } from "../tracks/Trackside";
 import { Antarctica } from "../tracks/Antarctica";
+import { Volcano } from "../tracks/Volcano";
+import { Ocean } from "../tracks/Ocean";
 import { SkidMarks, Sparks, createParticleTexture } from "../graphics/Effects";
 import type { SurfaceId } from "../physics/Surfaces";
 import type { CarVisual } from "../vehicles/CarVisual";
 import type { TransformNode } from "@babylonjs/core";
 
 /** Headlight beam direction in car space: ahead, tilted a little towards the road. */
-const HEAD_DIR = new Vector3(0, -0.11, 1).normalize();
+const HEAD_DIR = new Vector3(0, -0.07, 1).normalize();
 
 export const PHYSICS_DT = 1 / 120;
 
@@ -40,6 +42,10 @@ export class World {
   trackside!: Trackside;
   /** Wildlife and ice (Antarctica only) */
   fauna: Antarctica | null = null;
+  /** Lava, fire and smoke (Volcano only) */
+  volcano: Volcano | null = null;
+  /** The glass tube and the sea round it (Ocean only) */
+  ocean: Ocean | null = null;
 
   private constructor(
     readonly engine: AbstractEngine,
@@ -98,7 +104,9 @@ export class World {
     camera.groundAt = terrain.heightAt;
 
     const polar = def.environment.fauna === "penguins";
-    await progress(0.75, polar ? "Waking the penguins" : "Planting the olive groves");
+    const volcanic = def.environment.lavaLevel !== undefined;
+    const undersea = def.environment.waterSurface !== undefined;
+    await progress(0.75, polar ? "Waking the penguins" : volcanic ? "Cooling the basalt" : undersea ? "Growing the coral" : "Planting the olive groves");
     const decor = decorate(scene, def, spline, terrain, quality);
     if (polar) {
       w.fauna = new Antarctica(scene, def, spline, terrain, quality);
@@ -112,9 +120,18 @@ export class World {
     w.post = new PostFX(scene, camera.camera, quality, env.lighting.exposure);
     const tex = createParticleTexture(scene);
     w.particleTexture = tex;
+    if (volcanic) {
+      await progress(0.92, "Pouring the lava");
+      w.volcano = new Volcano(scene, def, spline, terrain, quality, tex);
+    }
+    if (undersea) {
+      await progress(0.92, "Filling the sea");
+      w.ocean = new Ocean(scene, def, spline, terrain, quality, tex, def.id);
+    }
     w.skids = new SkidMarks(scene, quality.skidmarkCapacity);
     w.sparks = new Sparks(scene, tex);
     w.weatherFx = new WeatherFx(scene, weather, quality, tex, env.lighting.skyColor, env.lighting.night ? 0.16 : 1);
+    if (ownLight(def.environment)) w.weatherFx.hideClouds();
     // Wet roads: smoother, darker and more reflective.
     const wet = w.weatherFx.look.wetness;
     if (wet > 0) {
@@ -141,7 +158,7 @@ export class World {
       // The scenery's materials never change from here on: freezing them skips
       // the per-draw readiness checks and uniform uploads (CPU time on every
       // frame). Cars, pick-ups and everything animated stay live.
-      const animated = new Set([...w.trackside.animatedMaterials, ...env.animatedMaterials, ...w.weatherFx.animatedMaterials]);
+      const animated = new Set([...w.trackside.animatedMaterials, ...env.animatedMaterials, ...w.weatherFx.animatedMaterials, ...(w.volcano?.animatedMaterials ?? []), ...(w.ocean?.animatedMaterials ?? [])]);
       for (const m of scene.materials) if (!animated.has(m)) m.freeze();
     }
     await progress(1, "Ready");
@@ -153,7 +170,7 @@ export class World {
     if (!body) return "asphalt";
     if (body === this.terrain.body) {
       const t = this.def.environment.terrain;
-      return t === "desert" ? "dirt" : t === "antarctic" ? "snow" : "grass";
+      return t === "desert" || t === "volcano" ? "dirt" : t === "antarctic" ? "snow" : t === "ocean" ? "sand" : "grass";
     }
     const s = this.track.surfaceOf(body);
     return this.def.environment.icyRoad && (s === "asphalt" || s === "curb") ? "iceRoad" : s;
@@ -170,6 +187,8 @@ export class World {
     this.trackside.update(dt);
     const cam = this.scene.activeCamera;
     if (cam && this.fauna) this.fauna.update(dt, cam.globalPosition);
+    if (cam && this.volcano) this.volcano.update(dt, cam.globalPosition);
+    if (cam && this.ocean) this.ocean.update(dt, cam.globalPosition);
     if (cam) this.weatherFx.update(dt, cam.globalPosition, cam.getDirection(Vector3.Forward()));
   }
 
@@ -185,7 +204,7 @@ export class World {
     const m = visual.root.computeWorldMatrix(true);
     Vector3.TransformCoordinatesToRef(visual.headlightPos, m, spot.position);
     Vector3.TransformNormalToRef(HEAD_DIR, m, spot.direction);
-    spot.intensity = 16 * this.env.darkness;
+    spot.intensity = 24 * Math.max(0.85, this.env.darkness);
   }
 
   stepPhysics(): void {
@@ -196,6 +215,8 @@ export class World {
     this.weatherFx?.dispose();
     this.trackside?.dispose();
     this.fauna?.dispose();
+    this.volcano?.dispose();
+    this.ocean?.dispose();
     this.post.dispose();
     this.env.dispose();
     this.scene.dispose();

@@ -179,6 +179,11 @@ export class WeatherFx {
   }
 
   /** Keeps the rain/snow around the viewer and drifts the clouds. */
+  /** No clouds (worlds with a sky of their own: inside the volcano, under the sea). */
+  hideClouds(): void {
+    this.dome.setEnabled(false);
+  }
+
   update(dt: number, cameraPos: Vector3, forward: Vector3): void {
     this.time += dt;
     this.emitter.set(cameraPos.x + forward.x * 10, cameraPos.y + (this.weather === "rain" ? 14 : 6), cameraPos.z + forward.z * 10);

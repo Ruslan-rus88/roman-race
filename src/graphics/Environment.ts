@@ -23,6 +23,9 @@ import type { EnvironmentDef, TimeOfDay, Weather } from "../tracks/TrackDefiniti
 import { WEATHER } from "./Weather";
 import type { QualityPreset } from "./Quality";
 import { waveNormalTexture } from "./Textures";
+import { createVolcanoSky } from "./Lava";
+import { createUnderwaterSky } from "./Underwater";
+import type { ShaderMaterial } from "@babylonjs/core";
 
 interface Lighting {
   elevation: number;
@@ -63,6 +66,23 @@ export const LIGHTING: Record<TimeOfDay, Lighting> = {
     skyColor: new Color3(0.2, 0.26, 0.42), groundColor: new Color3(0.05, 0.05, 0.06), ambient: 0.32,
     fogColor: new Color3(0.035, 0.05, 0.085), turbidity: 2, rayleigh: 0.5, exposure: 1.25, night: true,
   },
+};
+
+/**
+ * Inside the volcano (any time of day): a smoky red sky, a weak red "sun"
+ * through the ash, and strong orange light from below off the lava.
+ */
+const VOLCANO_LIGHTING: Lighting = {
+  elevation: 55 * DEG, azimuth: 200 * DEG, sunColor: new Color3(1, 0.5, 0.3), sunIntensity: 1.1,
+  skyColor: new Color3(0.55, 0.2, 0.1), groundColor: new Color3(1, 0.36, 0.1), ambient: 0.85,
+  fogColor: new Color3(0.13, 0.05, 0.03), turbidity: 2, rayleigh: 1, exposure: 1.15,
+};
+
+/** Under the sea (any time of day): blue-green light from above, a thick blue haze. */
+const OCEAN_LIGHTING: Lighting = {
+  elevation: 72 * DEG, azimuth: 150 * DEG, sunColor: new Color3(0.62, 0.92, 1), sunIntensity: 1.7,
+  skyColor: new Color3(0.25, 0.62, 0.78), groundColor: new Color3(0.08, 0.22, 0.25), ambient: 0.75,
+  fogColor: new Color3(0.03, 0.2, 0.3), turbidity: 2, rayleigh: 1, exposure: 1.1,
 };
 
 /** How dark it is: 0 in daylight, 1 at night (headlight strength). */
@@ -140,6 +160,8 @@ export class Environment {
   readonly darkness: number;
   /** Light that follows the player's car at night (null by day or on the low preset) */
   readonly headlight: SpotLight | null = null;
+  /** Volcano / ocean: the map's own sky (replaces the daylight sky) */
+  private volcanoSky: ShaderMaterial | null = null;
   private time = 0;
 
   constructor(
@@ -150,8 +172,10 @@ export class Environment {
     weather: Weather = "clear",
   ) {
     // Overcast weather: weaker sun, greyer sky light and fog, denser haze.
-    const base = LIGHTING[timeOfDay];
-    const wl = WEATHER[weather];
+    const volcanic = env.lavaLevel !== undefined;
+    const underwater = env.waterSurface !== undefined;
+    const base = volcanic ? VOLCANO_LIGHTING : underwater ? OCEAN_LIGHTING : LIGHTING[timeOfDay];
+    const wl = WEATHER[volcanic || underwater ? "clear" : weather];
     const grey = new Color3(0.58, 0.61, 0.66).scale(timeOfDay === "sunset" ? 0.75 : timeOfDay === "night" ? 0.12 : 1);
     const L = (this.lighting = {
       ...base,
@@ -192,6 +216,17 @@ export class Environment {
     this.skybox.infiniteDistance = true;
     this.skybox.isPickable = false;
     this.darkness = DARKNESS[timeOfDay] * (L.night ? 1 : 1 + 0.5 * wl.grey);
+    if (volcanic) {
+      this.volcanoSky = createVolcanoSky(scene, quality.tier);
+      this.skybox.material = this.volcanoSky;
+      // Dark enough for the cars to drive with their lights on.
+      this.darkness = 0.65;
+    }
+    if (underwater) {
+      this.volcanoSky = createUnderwaterSky(scene, quality.tier, L.fogColor);
+      this.skybox.material = this.volcanoSky;
+      this.darkness = 0.55;
+    }
     if (L.night) {
       for (const m of nightSky(scene, sunDir)) {
         // Hidden by clouds, fog and snow.
@@ -213,7 +248,7 @@ export class Environment {
 
     // ---- Atmosphere
     scene.fogMode = Scene.FOGMODE_EXP2;
-    scene.fogDensity = env.fogDensity * (timeOfDay === "morning" ? 1.4 : 1) * wl.fog;
+    scene.fogDensity = env.fogDensity * (timeOfDay === "morning" && !volcanic && !underwater ? 1.4 : 1) * wl.fog;
     scene.fogColor = L.fogColor;
     scene.clearColor = new Color4(L.fogColor.r, L.fogColor.g, L.fogColor.b, 1);
     scene.ambientColor = new Color3(0.1, 0.1, 0.1);
@@ -221,12 +256,14 @@ export class Environment {
     // ---- The player's headlights: a real light on the road at night. Made
     // now (before the scenery materials are compiled and frozen) so every
     // material includes it; off on the low preset (cars draw a light pool).
-    if (L.night && quality.tier !== "low") {
-      const spot = new SpotLight("headlights", new Vector3(0, 1, 0), new Vector3(0, -0.1, 1), 1.7, 9, scene);
+    // Also in the dark worlds (volcano, underwater), not only at night. A low
+    // exponent spreads the light to the sides instead of a bright centre spot.
+    if ((L.night || this.darkness >= 0.5) && quality.tier !== "low") {
+      const spot = new SpotLight("headlights", new Vector3(0, 1, 0), new Vector3(0, -0.1, 1), 2.1, 1.6, scene);
       spot.diffuse = new Color3(1, 0.94, 0.84);
       spot.specular = new Color3(0.6, 0.57, 0.5);
       spot.falloffType = Light.FALLOFF_STANDARD;
-      spot.range = 90;
+      spot.range = 170;
       spot.intensity = 0;
       this.headlight = spot;
     }
@@ -236,7 +273,7 @@ export class Environment {
     this.probe.renderList!.push(this.skybox);
     this.probe.refreshRate = 0; // RENDER_ONCE
     scene.environmentTexture = this.probe.cubeTexture;
-    scene.environmentIntensity = L.night ? 0.6 : 0.9;
+    scene.environmentIntensity = L.night ? 0.6 : volcanic ? 0.75 : 0.9;
 
     // ---- Shadows
     if (quality.shadows === "cascaded") {
@@ -303,12 +340,13 @@ export class Environment {
 
   /** Materials changed every frame: these must not be frozen. */
   get animatedMaterials(): Material[] {
-    return this.seaMat ? [this.sky, this.seaMat] : [this.sky];
+    return [this.sky, ...(this.seaMat ? [this.seaMat] : []), ...(this.volcanoSky ? [this.volcanoSky] : [])];
   }
 
   /** Keeps the shadow map around the player and animates the water. */
   update(dt: number, focus: Vector3): void {
     this.time += dt;
+    this.volcanoSky?.setFloat("time", this.time);
     if (this.seaMat?.bumpTexture) {
       const t = this.seaMat.bumpTexture as unknown as { uOffset: number; vOffset: number };
       t.uOffset = this.time * 0.004;

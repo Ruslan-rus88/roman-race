@@ -127,6 +127,45 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
         o.accent,
       );
       band(0.02, doorFront - 0.03, vSideLow + 0.005, vSideLow + 0.03, o.accent);
+    } else if (def.body.livery === "flames") {
+      // Hot-rod flames licking back from the nose: red edge, orange, yellow core.
+      // Tongues from top to bottom: [length (u), height in the panel (-1..1)].
+      // Three fat tongues on the sides, five on the hood. [length (u), height (-1..1), thickness]
+      const sideTips: [number, number, number][] = [[0.44, 0.48, 0.55], [0.5, -0.08, 0.55], [0.42, -0.62, 0.45]];
+      const hoodTips: [number, number, number][] = [[0.3, 0.7, 0.26], [0.42, 0.3, 0.26], [0.5, -0.1, 0.26], [0.4, -0.48, 0.26], [0.27, -0.8, 0.22]];
+      const flame = (tips: [number, number, number][], vMid: number, hs: number, u0: number, scale: number, squeeze: number, color: string, outline?: string) => {
+        for (const left of [false, true]) {
+          const P = (u: number, k: number): [number, number] => [X(u), Y(left ? 1 - (vMid + k * hs * squeeze) : vMid + k * hs * squeeze)];
+          ctx.beginPath();
+          ctx.moveTo(...P(u0, 0.98));
+          for (let i = 0; i < tips.length; i++) {
+            const [len, k, th] = tips[i];
+            const L = len * scale;
+            const next = i + 1 < tips.length ? tips[i + 1][1] : -0.98;
+            // Out along the upper edge to the tip (curling up), back along the lower edge to the valley.
+            ctx.quadraticCurveTo(...P(u0 - L * 0.6, k + th), ...P(u0 - L, k + th * 0.65));
+            ctx.quadraticCurveTo(...P(u0 - L * 0.55, k - th * 0.45), ...P(u0 - L * 0.28, (k + next) / 2 + 0.03));
+          }
+          ctx.lineTo(...P(u0, -0.98));
+          ctx.closePath();
+          ctx.fillStyle = color;
+          ctx.fill();
+          if (outline) {
+            ctx.lineWidth = 4;
+            ctx.lineJoin = "round";
+            ctx.strokeStyle = outline;
+            ctx.stroke();
+          }
+        }
+      };
+      const fire = (tips: [number, number, number][], vMid: number, hs: number, scale: number) => {
+        flame(tips, vMid, hs, 0.995, scale, 1, "#ff6d00", "#b71c1c");
+        flame(tips, vMid, hs, 0.995, scale * 0.72, 0.8, "#ffa000");
+        flame(tips, vMid, hs, 0.995, scale * 0.45, 0.58, "#ffe14d");
+      };
+      fire(sideTips, (vSideLow + vSideTop) / 2, (vSideTop - vSideLow) / 2, 1);
+      // Smaller fire on the hood, up to the cannon.
+      fire(hoodTips, (vEdge + 0.5) / 2, (0.5 - vEdge) / 2, 0.42);
     } else {
       // Rally style: lower side band + a hood stripe.
       band(0.03, 0.97, vSideLow, vSideLow + (vSideTop - vSideLow) * 0.32, o.accent);
@@ -173,9 +212,35 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
     const s1 = SPONSORS[o.seed % SPONSORS.length];
     const s2 = SPONSORS[(o.seed + 3) % SPONSORS.length];
     // The bat car is a night hunter, not a race car: no number or sponsors.
-    const decals = def.special !== "bat";
+    // The sport car wears its coin badge instead.
+    const decals = def.special !== "bat" && def.special !== "sport";
+    const coin = def.special === "sport";
     for (const left of [false, true]) {
-      sideText(ctx, def.name.toUpperCase(), X(frame.tFront - archHalf * 0.1), Y(left ? 1 - (vSideTop - 0.02) : vSideTop - 0.02), left, "bold 12px Georgia, serif", ink, sy);
+      if (coin) {
+        // Gold coin badge with the ¢ sign, behind the door.
+        const cx = X(Math.max(doorRear + 0.02, frame.tRear + archHalf * 2.2));
+        const cy = Y(left ? 1 - vSideLow - (vSideTop - vSideLow) * 0.55 : vSideLow + (vSideTop - vSideLow) * 0.55);
+        const cr = Math.min(46, sidePx * 0.36);
+        ctx.fillStyle = "#1a1a1a";
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, cr + 4, (cr + 4) * sy, 0, 0, Math.PI * 2);
+        ctx.fill();
+        const gg = ctx.createRadialGradient(cx - cr * 0.3, cy - cr * 0.3 * sy, 2, cx, cy, cr);
+        gg.addColorStop(0, "#fff1a8");
+        gg.addColorStop(0.6, "#f2b632");
+        gg.addColorStop(1, "#b7791f");
+        ctx.fillStyle = gg;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, cr, cr * sy, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = "#7a4a0a";
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, cr * 0.78, cr * 0.78 * sy, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        sideText(ctx, "¢", cx, cy + 2, left, `bold ${Math.round(cr * 1.2)}px Georgia, serif`, "#5a3606", sy);
+      }
+      sideText(ctx, coin ? def.name : def.name.toUpperCase(), X(frame.tFront - archHalf * 0.1), Y(left ? 1 - (vSideTop - 0.02) : vSideTop - 0.02), left, "bold 12px Georgia, serif", ink, sy);
       if (!decals) continue;
       const cx = X(doorMid);
       const cy = Y(left ? 1 - numV : numV);
@@ -226,9 +291,11 @@ export function cabinTexture(scene: Scene, def: CarDef, vRight: number[], paint:
     ctx.fillStyle = paint;
     ctx.fillRect(0, 0, W, H);
     const glass = ctx.createLinearGradient(0, 0, W, 0);
-    glass.addColorStop(0, "#0b1016");
-    glass.addColorStop(0.5, "#141c25");
-    glass.addColorStop(1, "#0b1016");
+    // The sport car's glass is bright blue, like the drawing it came from.
+    const blue = def.special === "sport";
+    glass.addColorStop(0, blue ? "#0d47a1" : "#0b1016");
+    glass.addColorStop(0.5, blue ? "#2f7fe0" : "#141c25");
+    glass.addColorStop(1, blue ? "#0d47a1" : "#0b1016");
     const vRoof = vRight[3];
     const poly = (pts: [number, number][], color: string | CanvasGradient, mirror = true) => {
       for (const left of mirror ? [false, true] : [false]) {
@@ -421,6 +488,21 @@ export function plateTexture(scene: Scene, text: string): DynamicTexture {
     ctx.fillStyle = "#111";
     ctx.font = "bold 34px Arial, sans-serif";
     ctx.fillText(text, 38 + (w - 42) / 2, h / 2 + 2);
+  });
+}
+
+/** Small sign plate: bold text on a yellow board with a black rim (the sport car's cannon). */
+export function signTexture(scene: Scene, text: string): DynamicTexture {
+  return texture(scene, `sign_${text}`, 256, 80, (ctx, w, h) => {
+    ctx.fillStyle = "#111";
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "#ffd21f";
+    ctx.fillRect(5, 5, w - 10, h - 10);
+    ctx.fillStyle = "#111";
+    ctx.font = "italic bold 52px Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, w / 2, h / 2 + 3);
   });
 }
 

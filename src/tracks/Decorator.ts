@@ -87,7 +87,7 @@ export function decorate(scene: Scene, def: TrackDef, spline: TrackSpline, terra
   const rnd = mulberry32(1234);
   const env = def.environment;
   const sea = env.seaLevel ?? -1000;
-  const keepOut = def.width / 2 + def.runoff + 4;
+  const keepOut = def.width / 2 + def.runoff + 4 + (def.environment.decorKeepOut ?? 0);
 
   const flora = env.flora;
   const speciesBase: { id: SpeciesId; count: number; minH: number; maxSlope: number; scale: [number, number]; caster: boolean; near: number; minD: number; maxD: number; clump: boolean }[] = [

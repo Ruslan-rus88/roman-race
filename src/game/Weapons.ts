@@ -28,7 +28,9 @@ export const WEAPON_RECHARGE = 10;
 /** How far ahead (m along the track) a target can be */
 export const WEAPON_RANGE = 250;
 /** How long each weapon holds its target (s) */
-const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10 };
+const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10, rocket: 20 };
+/** Rocket: how long the hit car burns (it smokes for the rest of the hold) */
+const ROCKET_FLAMES = 5;
 /** Dabcha: beats per second of the dance (128 BPM, the tempo of AudioManager.danceMusic) */
 export const DANCE_BPS = 128 / 60;
 /** Electro: arcs crackling over a shocked car, and how long they crackle hard */
@@ -117,9 +119,14 @@ export class Weapons {
       ice: [new Color4(0.85, 0.95, 1, 0.9), new Color4(0.55, 0.8, 1, 0.8), new Color4(0.6, 0.85, 1, 0)],
       electro: [new Color4(1, 0.97, 0.65, 1), new Color4(1, 0.8, 0.12, 0.9), new Color4(0.6, 0.35, 0, 0)],
       dabcha: [new Color4(1, 0.25, 0.6, 1), new Color4(0.25, 0.85, 1, 1), new Color4(1, 0.9, 0.2, 0)],
+      // Motor flame fading into grey exhaust smoke.
+      rocket: [new Color4(1, 0.72, 0.3, 1), new Color4(0.55, 0.52, 0.48, 0.75), new Color4(0.3, 0.3, 0.3, 0)],
     };
     const [c1, c2, dead] = colors[kind];
     const additive = kind === "fire" || kind === "ice" || kind === "electro";
+    // The rocket's explosion is fire, its trail is smoke.
+    const burstColors = kind === "rocket" ? colors.fire : colors[kind];
+    const burstAdditive = additive || kind === "rocket";
     const scale = Math.max(0.3, quality.particles);
 
     // Trail behind the projectile.
@@ -150,19 +157,17 @@ export class Weapons {
     b.emitter = this.burstPos;
     b.minEmitBox = new Vector3(-1, 0, -1.6);
     b.maxEmitBox = new Vector3(1, 1.2, 1.6);
-    b.minSize = kind === "ice" ? 0.08 : 0.15;
-    b.maxSize = kind === "ice" ? 0.22 : 0.5;
+    b.minSize = kind === "ice" ? 0.08 : kind === "rocket" ? 0.35 : 0.15;
+    b.maxSize = kind === "ice" ? 0.22 : kind === "rocket" ? 1.1 : 0.5;
     b.minLifeTime = 0.4;
     b.maxLifeTime = 1.1;
     b.minEmitPower = 3;
     b.maxEmitPower = 9;
     b.direction1 = new Vector3(-1, 0.6, -1);
     b.direction2 = new Vector3(1, 2, 1);
-    b.gravity = new Vector3(0, kind === "fire" ? 2 : kind === "wind" ? 0 : -12, 0);
-    b.color1 = c1;
-    b.color2 = c2;
-    b.colorDead = dead;
-    b.blendMode = additive ? ParticleSystem.BLENDMODE_ADD : ParticleSystem.BLENDMODE_STANDARD;
+    b.gravity = new Vector3(0, kind === "fire" || kind === "rocket" ? 2 : kind === "wind" ? 0 : -12, 0);
+    [b.color1, b.color2, b.colorDead] = burstColors;
+    b.blendMode = burstAdditive ? ParticleSystem.BLENDMODE_ADD : ParticleSystem.BLENDMODE_STANDARD;
     b.emitRate = 0;
     b.manualEmitCount = 0;
     b.start();
@@ -202,16 +207,22 @@ export class Weapons {
   fire(from: RaceCar, target: RaceCar): void {
     const p = from.pose.position;
     const fwd = from.pose.forward;
-    const start = p.add(fwd.scale(from.def.body.length / 2 + 0.6)).addInPlaceFromFloats(0, 0.7, 0);
+    // Out of the sport cannon's muzzle when the car has one, else just ahead of the nose.
+    const muzzle = from.visual.muzzlePos;
+    const start = muzzle
+      ? Vector3.TransformCoordinates(muzzle, from.visual.root.computeWorldMatrix(true))
+      : p.add(fwd.scale(from.def.body.length / 2 + 0.6)).addInPlaceFromFloats(0, 0.7, 0);
     const dist = Vector3.Distance(start, target.pose.position);
     // Lightning is fast; the others are thrown.
-    const flight = this.kind === "electro" ? Math.min(0.55, Math.max(0.2, dist / 160)) : Math.min(1.3, Math.max(0.45, dist / 75));
+    const flight =
+      this.kind === "electro" ? Math.min(0.55, Math.max(0.2, dist / 160)) : this.kind === "rocket" ? Math.min(1, Math.max(0.4, dist / 90)) : Math.min(1.3, Math.max(0.45, dist / 75));
     this.shot = { source: from, target, from: start, t: 0, flight };
     this.charge = 0;
     this.projectile.position.copyFrom(start);
+    if (this.kind === "rocket") this.projectile.lookAt(target.pose.position);
     this.projectile.setEnabled(true);
     this.trailPos.copyFrom(start);
-    this.trail.emitRate = this.kind === "wind" ? 90 : this.kind === "electro" ? 220 : 160;
+    this.trail.emitRate = this.kind === "wind" ? 90 : this.kind === "electro" ? 220 : this.kind === "rocket" ? 240 : 160;
   }
 
   /** Every other car at once (Dabcha): no projectile, the party starts now. */
@@ -247,9 +258,11 @@ export class Weapons {
     s.t += dt;
     const e = Math.min(1, s.t / s.flight);
     const to = s.target.pose.position.add(new Vector3(0, 0.6, 0));
-    const arc = this.kind === "food" ? 4 : 1.4;
+    const arc = this.kind === "food" ? 4 : this.kind === "rocket" ? 0.6 : 1.4;
     const pos = Vector3.Lerp(s.from, to, e);
     pos.y += Math.sin(Math.PI * e) * (this.kind === "electro" ? 0.4 : arc);
+    // The rocket flies nose first.
+    if (this.kind === "rocket" && Vector3.DistanceSquared(pos, this.projectile.position) > 1e-6) this.projectile.lookAt(pos.scale(2).subtractInPlace(this.projectile.position));
     this.projectile.position.copyFrom(pos);
     this.trailPos.copyFrom(pos);
     if (this.shotBolt) {
@@ -262,7 +275,7 @@ export class Weapons {
     if (this.kind === "food") {
       r.x += dt * 7;
       r.z += dt * 4;
-    } else r.y += dt * (this.kind === "wind" ? 14 : 6);
+    } else if (this.kind !== "rocket") r.y += dt * (this.kind === "wind" ? 14 : 6);
     if (e < 1) return;
     this.shot = null;
     this.projectile.setEnabled(false);
@@ -288,7 +301,7 @@ export class Weapons {
     }
     if (!hitsAll(this.kind)) {
       this.burstPos.copyFrom(car.pose.position);
-      this.burst.manualEmitCount = this.kind === "wind" ? 120 : 180;
+      this.burst.manualEmitCount = this.kind === "wind" ? 120 : this.kind === "rocket" ? 340 : 180;
       this.onHit(car);
     }
     if (old) return;
@@ -424,6 +437,28 @@ export class Weapons {
         this.disposables.push({ dispose: () => disposeBolt(this.shotBolt!) });
         break;
       }
+      case "rocket": {
+        // Along +z (lookAt points it): red body, white nose, four fins, glowing motor.
+        const red = flat("rocketBody", new Color3(0.85, 0.1, 0.08), 0.35);
+        const white = flat("rocketNose", new Color3(0.95, 0.95, 0.92), 0.3);
+        const body = MeshBuilder.CreateCylinder("rocketBody", { diameter: 0.24, height: 0.85, tessellation: 14 }, scene);
+        body.rotation.x = Math.PI / 2;
+        add(body, red);
+        const nose = MeshBuilder.CreateCylinder("rocketNose", { diameterTop: 0, diameterBottom: 0.24, height: 0.32, tessellation: 14 }, scene);
+        nose.rotation.x = Math.PI / 2;
+        add(nose, white).position.z = 0.585;
+        for (let i = 0; i < 4; i++) {
+          const fin = MeshBuilder.CreateBox("rocketFin", { width: 0.02, height: 0.36, depth: 0.26 }, scene);
+          const a = (i * Math.PI) / 2;
+          fin.position.set(Math.cos(a) * 0.15, Math.sin(a) * 0.15, -0.32);
+          fin.rotation.z = a + Math.PI / 2;
+          add(fin, white);
+        }
+        add(MeshBuilder.CreateSphere("rocketFlame", { diameter: 0.3, segments: 8 }, scene), glow("rocketFlame", new Color3(1, 0.75, 0.3))).position.z = -0.5;
+        root.scaling.setAll(1.6);
+        this.fireMat = own(createFireMaterial(scene, quality.tier, "weaponFire"));
+        break;
+      }
       case "dabcha": {
         this.danceMats = {
           skin: flat("dancerSkin", new Color3(0.95, 0.75, 0.6)),
@@ -454,6 +489,27 @@ export class Weapons {
     if (this.kind === "electro") {
       for (let i = 0; i < ELECTRO_ARCS; i++) h.bolts.push(makeBolt(scene, this.boltMats!, 6));
       h.smoke = smokeSystem(scene, this.particleTexture, h.smokePos, this.particleScale);
+      return;
+    }
+    if (this.kind === "rocket") {
+      // Burns a little on the body, then smokes while it stands.
+      const node = new TransformNode(`weaponHit_${car.id}`, scene);
+      h.node = node;
+      node.parent = car.pose;
+      node.position.y = ground + Math.min(0.9, b.cabin.roofHeight * 0.55);
+      h.layers.push(fireRing(scene, this.fireMat!, b.length * 0.3, b.width * 0.28, 1.3, 0, 0));
+      h.layers.push(fireRing(scene, this.fireMat!, b.length * 0.18, b.width * 0.16, 1.7, 0, 3.1));
+      for (const m of h.layers) {
+        m.parent = node;
+        m.isPickable = false;
+      }
+      node.scaling.setAll(0.01);
+      // Thicker, blacker smoke than a shocked car's: something burned here.
+      const smoke = (h.smoke = smokeSystem(scene, this.particleTexture, h.smokePos, this.particleScale));
+      smoke.emitRate = 34 * this.particleScale;
+      smoke.color1 = new Color4(0.12, 0.12, 0.12, 0.9);
+      smoke.color2 = new Color4(0.06, 0.06, 0.06, 0.85);
+      smoke.colorDead = new Color4(0.25, 0.25, 0.25, 0);
       return;
     }
     if (this.kind === "dabcha") {
@@ -514,6 +570,17 @@ export class Weapons {
     }
     if (this.kind === "electro") {
       this.drawShock(h);
+      return;
+    }
+    if (this.kind === "rocket") {
+      // Knocked up by the blast, flames dying down, smoke until the car drives on.
+      car.visual.root.position.y = h.t < 0.4 ? Math.sin((h.t / 0.4) * Math.PI) * 0.3 : 0;
+      const flames = Math.max(0, Math.min(1, h.t / 0.2, (ROCKET_FLAMES - h.t) / 1));
+      h.node!.setEnabled(flames > 0);
+      h.node!.scaling.set(Math.max(0.01, flames), Math.max(0.01, flames), Math.max(0.01, flames));
+      h.smokePos.copyFrom(car.pose.position);
+      h.smokePos.y += car.def.body.cabin.roofHeight * 0.6 - car.def.cogHeight;
+      if (h.smoke && h.t > h.length - 1.5) h.smoke.emitRate = 0;
       return;
     }
     if (this.kind === "dabcha") {
@@ -581,7 +648,7 @@ export class Weapons {
 const easeOut = (x: number) => 1 - (1 - x) * (1 - x);
 
 /** An elliptic band of flames standing on the road around a car. */
-function fireRing(scene: Scene, mat: ShaderMaterial, a: number, c: number, height: number, y0: number, u0: number): Mesh {
+export function fireRing(scene: Scene, mat: ShaderMaterial, a: number, c: number, height: number, y0: number, u0: number): Mesh {
   const steps = 56;
   const pos: number[] = [];
   const uv: number[] = [];

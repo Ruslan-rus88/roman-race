@@ -5,10 +5,10 @@ import type { TrackSpline } from "./TrackSpline";
 import type { BuiltTerrain } from "./Terrain";
 import type { QualityPreset } from "../graphics/Quality";
 
-type Rgb = [number, number, number];
+export type Rgb = [number, number, number];
 
 /** Paints every vertex from its position and normal (vertex colours). */
-function colorize(mesh: Mesh, fn: (p: Vector3, n: Vector3) => Rgb): Mesh {
+export function colorize(mesh: Mesh, fn: (p: Vector3, n: Vector3) => Rgb): Mesh {
   const pos = mesh.getVerticesData(VertexBuffer.PositionKind)!;
   const nrm = mesh.getVerticesData(VertexBuffer.NormalKind)!;
   const count = pos.length / 3;
@@ -26,7 +26,7 @@ function colorize(mesh: Mesh, fn: (p: Vector3, n: Vector3) => Rgb): Mesh {
 }
 
 /** Bakes position/rotation/scale into the vertices so parts can be merged. */
-function place(mesh: Mesh, pos: [number, number, number], rot: [number, number, number] = [0, 0, 0], scale: [number, number, number] = [1, 1, 1]): Mesh {
+export function place(mesh: Mesh, pos: [number, number, number], rot: [number, number, number] = [0, 0, 0], scale: [number, number, number] = [1, 1, 1]): Mesh {
   mesh.scaling.set(...scale);
   mesh.rotation.set(...rot);
   mesh.position.set(...pos);
@@ -34,7 +34,7 @@ function place(mesh: Mesh, pos: [number, number, number], rot: [number, number, 
   return mesh;
 }
 
-function merge(parts: Mesh[], name: string): Mesh {
+export function merge(parts: Mesh[], name: string): Mesh {
   const m = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
   m.name = name;
   return m;

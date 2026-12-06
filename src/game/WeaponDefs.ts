@@ -1,15 +1,31 @@
 /** The weapons the player can take into a race (see Weapons.ts for what they do). */
 
-export type WeaponId = "fire" | "wind" | "food" | "ice" | "electro" | "dabcha";
+export type WeaponId = "fire" | "wind" | "food" | "ice" | "electro" | "dabcha" | "rocket";
 
-export const WEAPONS: { id: WeaponId; name: string; icon: string; description: string }[] = [
+export interface WeaponDef {
+  id: WeaponId;
+  name: string;
+  icon: string;
+  description: string;
+  /** Only with this car (its own weapon); every car otherwise */
+  car?: string;
+}
+
+export const WEAPONS: WeaponDef[] = [
   { id: "fire", name: "Fire", icon: "🔥", description: "A fireball traps the car ahead in a ring of flames: it stops for 3 s." },
   { id: "wind", name: "Wind", icon: "🌪️", description: "A whirlwind stops the car ahead and spins it round for 3 s." },
   { id: "food", name: "Food", icon: "🍔", description: "A giant burger: the car ahead grows 3× bigger and goes 3× slower for 10 s." },
   { id: "ice", name: "Ice", icon: "🧊", description: "The car ahead is frozen in an ice cube: it stops for 3 s." },
   { id: "electro", name: "Electro", icon: "⚡", description: "A lightning bolt shocks the car ahead: it can't move for 20 s, sparking and smoking." },
   { id: "dabcha", name: "Dabcha", icon: "🕺", description: "Dance party! Every other car stops and hops in place for 10 s while its driver dances on the roof." },
+  { id: "rocket", name: "Sport Cannon", icon: "🚀", description: "The gRSport's own cannon fires a rocket at the car ahead: boom! It stops, burning, for 20 s.", car: "grsport" },
 ];
+
+/** The weapons that can be taken with a car: the common ones and the car's own. */
+export const weaponsFor = (carId: string): WeaponDef[] => WEAPONS.filter((w) => !w.car || w.car === carId);
+
+/** The weapon a car races with: the chosen one, or Fire if that one belongs to another car. */
+export const weaponFor = (id: WeaponId, carId: string): WeaponId => (weaponsFor(carId).some((w) => w.id === id) ? id : "fire");
 
 export const isWeaponId = (v: unknown): v is WeaponId => WEAPONS.some((w) => w.id === v);
 

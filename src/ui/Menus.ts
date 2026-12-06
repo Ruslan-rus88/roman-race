@@ -1,5 +1,5 @@
 import { CARS_BY_CLASS, classIndex, getCar, type CarClass, type CarDef } from "../vehicles/CarDefinitions";
-import { TRACKS, getTrack, type TimeOfDay, type Weather } from "../tracks/TrackDefinitions";
+import { TRACKS, getTrack, ownLight, type TimeOfDay, type Weather } from "../tracks/TrackDefinitions";
 import { WEATHER_NAMES } from "../graphics/Weather";
 import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from "../game/Difficulty";
 import type { RaceMode, RaceResult } from "../game/RaceSession";
@@ -7,14 +7,15 @@ import type { ChampionshipState, SaveManager, Settings } from "../save/SaveManag
 import { xpForLevel } from "../save/SaveManager";
 import { button, el, escapeHtml, formatTime } from "./dom";
 import { BIND_ACTIONS, clearBinding, defaultBindings, keyLabel, rebind } from "../input/Bindings";
-import { WEAPONS } from "../game/WeaponDefs";
+import { weaponFor, weaponsFor } from "../game/WeaponDefs";
+import { CUSTOM_MAPS, getCustomMap, type CustomMapDef, type CustomMapId } from "../game/CustomMaps";
 import { peakPowerKw } from "../physics/Drivetrain";
 import { MAX_UPGRADE_LEVEL, UPGRADES, applyUpgrades, performanceIndex, starRating, upgradeCost } from "../vehicles/Upgrades";
 import { PAINT_PRICES, findPaint, isPaintUnlocked, paintPrice, paintsFor, type PaintTier } from "../vehicles/Paints";
 import { CAREER, CHAMPIONSHIPS, CHAMPIONSHIP_POINTS, EVENT_TYPE_HELP, EVENT_TYPE_NAMES, type CareerEvent, type ChampionshipDef } from "../game/Career";
 
-/** "antarctica": the ice mode, a quick race on the frozen tracks only. */
-export type SetupKind = "quick" | "timetrial" | "antarctica";
+/** A custom map id: a quick race on that map's tracks only (see CustomMaps). */
+export type SetupKind = "quick" | "timetrial" | CustomMapId;
 
 export interface SetupChoice {
   mode: RaceMode;
@@ -133,7 +134,7 @@ export class Menus {
   showMain(actions: {
     career: () => void;
     race: () => void;
-    antarctica: () => void;
+    custom: () => void;
     championship: () => void;
     trial: () => void;
     garage: () => void;
@@ -163,7 +164,7 @@ export class Menus {
     col.append(
       button("Career", actions.career, "btn primary"),
       button("Quick Race", actions.race, "btn"),
-      button("❄ Antarctica", actions.antarctica, "btn ice"),
+      button("✦ Custom Race", actions.custom, "btn custom"),
       button("Championship", actions.championship, "btn"),
       button("Time Trial", actions.trial, "btn"),
       button("Garage", actions.garage, "btn"),
@@ -171,6 +172,28 @@ export class Menus {
       button("Settings", actions.settings, "btn"),
       button("Credits", actions.credits, "btn ghost"),
     );
+    this.show(s);
+  }
+
+  // ------------------------------------------------------------------ Custom Race
+  /** The special maps (Antarctica, Volcano, …): one card each. */
+  showCustomMaps(open: (map: CustomMapDef) => void, onBack: () => void): void {
+    const s = el("div", "screen setup custom-maps");
+    s.innerHTML = `
+      <div class="setup-head"><h2>Custom Race</h2><div class="custom-note">Special maps with their own rules. Pick one.</div></div>
+      <div class="map-grid"></div>
+      <div class="setup-foot"></div>`;
+    const grid = s.querySelector(".map-grid") as HTMLElement;
+    for (const m of CUSTOM_MAPS) {
+      const tracks = TRACKS.filter((t) => t.environment.id === m.environment).length;
+      const b = el("button", `map-card ${m.theme}`);
+      b.type = "button";
+      b.innerHTML = `<span class="map-icon">${m.icon}</span><span class="map-name">${escapeHtml(m.name)}</span>
+        <span class="map-tag">${escapeHtml(m.tagline)}</span><span class="map-sub">${tracks} track${tracks === 1 ? "" : "s"}</span>`;
+      b.addEventListener("click", () => open(m));
+      grid.appendChild(b);
+    }
+    (s.querySelector(".setup-foot") as HTMLElement).append(button("Back", onBack, "btn ghost"));
     this.show(s);
   }
 
@@ -191,14 +214,19 @@ export class Menus {
     }
   }
 
-  /** Weapon for races against opponents; the choice is saved with the settings. */
-  private weaponPicker(box: HTMLElement): void {
+  /**
+   * Weapon for races against opponents; the choice is saved with the settings.
+   * Some cars have a weapon of their own, listed only with that car.
+   */
+  private weaponPicker(box: HTMLElement, carId: string): void {
     const st = this.save.data.settings;
+    const list = weaponsFor(carId);
     const render = () => {
-      const w = WEAPONS.find((x) => x.id === st.weapon) ?? WEAPONS[0];
+      const current = weaponFor(st.weapon, carId);
+      const w = list.find((x) => x.id === current) ?? list[0];
       const key = keyLabel(st.keyBindings.weapon[0]);
       box.innerHTML = `<h3>Weapon</h3><div class="opts weapon-opts"></div><div class="diff-desc weapon-desc"></div>`;
-      this.renderOpts(box.querySelector(".weapon-opts") as HTMLElement, WEAPONS.map((x) => ({ id: x.id, label: `${x.icon} ${x.name}` })), () => st.weapon, (v) => {
+      this.renderOpts(box.querySelector(".weapon-opts") as HTMLElement, list.map((x) => ({ id: x.id, label: `${x.icon} ${x.name}`, sub: x.car ? "This car only" : undefined })), () => current, (v) => {
         st.weapon = v;
         this.save.save();
       }, render);
@@ -232,17 +260,17 @@ export class Menus {
     // Only paints unlocked for the car (the Garage may have left a color being tried on).
     if (!isPaintUnlocked(getCar(c.carId), this.save.data.garage.colors[c.carId], c.paint)) c.paint = this.save.data.garage.paint[c.carId] ?? getCar(c.carId).colors.paint;
     const quick = kind !== "timetrial";
-    const ice = kind === "antarctica";
-    const trackList = ice ? TRACKS.filter((t) => t.environment.icyRoad) : TRACKS;
+    const map = getCustomMap(kind);
+    const trackList = map ? TRACKS.filter((t) => t.environment.id === map.environment) : TRACKS;
     if (!trackList.some((t) => t.key === c.trackKey)) c.trackKey = trackList[0].key;
-    const s = el("div", "screen setup" + (ice ? " ice-mode" : ""));
+    const s = el("div", "screen setup" + (map ? ` ${map.theme}` : ""));
     s.innerHTML = `
-      <div class="setup-head"><h2>${ice ? "❄ Antarctica" : quick ? "Quick Race" : "Time Trial"}</h2>${ice ? `<div class="ice-note">Everything is ice: the road shines and slides, penguins watch from the snow. Brake early, steer gently.</div>` : ""}</div>
+      <div class="setup-head"><h2>${map ? `${map.icon} ${escapeHtml(map.name)}` : quick ? "Quick Race" : "Time Trial"}</h2>${map ? `<div class="map-note">${escapeHtml(map.note)}</div>` : ""}</div>
       <div class="setup-grid">
         <section class="panel">
           ${quick ? `<h3>Mode</h3><div class="opts mode"></div><div class="diff-desc mode-desc"></div>` : ""}
           <h3>Track</h3><div class="opts tracks"></div>
-          <div class="row-2"><div><h3>Time of day</h3><div class="opts tod"></div></div><div><h3>Weather</h3><div class="opts weather"></div></div></div>
+          <div class="row-2 sky-row"><div><h3>Time of day</h3><div class="opts tod"></div></div><div><h3>Weather</h3><div class="opts weather"></div></div></div>
           ${quick ? `<h3>Difficulty</h3><div class="opts diff"></div><div class="diff-desc"></div>` : ""}
           <div class="row-2">
             <div class="laps-box"><h3>Laps</h3><div class="stepper laps"></div></div>
@@ -267,6 +295,8 @@ export class Menus {
       this.renderOpts(q(".tod"), [{ id: "morning" as TimeOfDay, label: "Morning" }, { id: "noon" as TimeOfDay, label: "Noon" }, { id: "sunset" as TimeOfDay, label: "Sunset" }, { id: "night" as TimeOfDay, label: "Night" }], () => c.timeOfDay, (v) => (c.timeOfDay = v), refresh);
       const weathers = getTrack(c.trackKey).environment.weathers;
       if (!weathers.includes(c.weather)) c.weather = "clear";
+      // A map with its own light (the volcano): nothing to pick.
+      q(".sky-row").style.display = map?.fixedSky || ownLight(getTrack(c.trackKey).environment) ? "none" : "";
       this.renderOpts(q(".weather"), weathers.map((w) => ({ id: w, label: WEATHER_NAMES[w] })), () => c.weather, (v) => (c.weather = v), refresh);
       if (quick) {
         this.renderOpts(q(".diff"), DIFFICULTY_ORDER.map((d) => ({ id: d, label: DIFFICULTIES[d].name })), () => c.difficulty, (v) => (c.difficulty = v), refresh);
@@ -275,7 +305,7 @@ export class Menus {
         q(".opp-box").style.display = solo ? "none" : "";
         q(".laps-box").style.display = c.mode === "elimination" ? "none" : "";
         q(".weapon-box").style.display = solo ? "none" : "";
-        if (!solo) this.weaponPicker(q(".weapon-box"));
+        if (!solo) this.weaponPicker(q(".weapon-box"), c.carId);
         if (!solo) this.stepper(q(".opp"), () => c.opponents, (v) => (c.opponents = v), c.mode === "elimination" ? 2 : 1, 7, refresh);
       }
       this.stepper(q(".laps"), () => c.laps, (v) => (c.laps = v), 1, 10, refresh);
@@ -335,16 +365,18 @@ export class Menus {
       <div class="gs-info">
         <div class="gs-title"></div>
         <div class="gs-actions"></div>
-        <div class="gs-dots"></div>
       </div>
+      <div class="gs-dots"></div>
       <aside class="gs-drawer" aria-live="polite"></aside>`;
     const q = (sel: string) => s.querySelector(sel) as HTMLElement;
     const locked = (car: CarDef) => !g.owned.includes(car.id) && this.save.data.profile.level < car.unlockLevel;
+    /** Shown as a black silhouette with no details: locked, or a secret car not bought yet */
+    const hidden = (car: CarDef) => locked(car) || (!!car.secret && !g.owned.includes(car.id));
     const savedPaint = (car: CarDef) => g.paint[car.id] ?? car.colors.paint;
-    const canOpen = (kind: NonNullable<typeof drawer>, car: CarDef) => (kind === "details" ? !locked(car) : g.owned.includes(car.id));
+    const canOpen = (kind: NonNullable<typeof drawer>, car: CarDef) => (kind === "details" ? !hidden(car) : g.owned.includes(car.id));
     const show3d = () => {
       const car = cars[index];
-      preview(car.id, tryPaint ?? savedPaint(car), locked(car));
+      preview(car.id, tryPaint ?? savedPaint(car), hidden(car));
     };
     const go = (step: number) => {
       index = (index + step + cars.length) % cars.length;
@@ -372,14 +404,15 @@ export class Menus {
       const def = this.upgraded(car.id);
       const owned = g.owned.includes(car.id);
       const isLocked = locked(car);
+      const isHidden = hidden(car);
       q(".credits").textContent = `${p.credits.toLocaleString()} ¢ · Level ${p.level}`;
 
       // Name, class, star rating, state
       const state = owned
         ? g.selected === car.id ? `<span class="gs-state ok">✓ Your car</span>` : `<span class="gs-state ok">Owned</span>`
         : isLocked ? `<span class="gs-state">🔒 Reach level ${car.unlockLevel} to unlock it</span>` : `<span class="gs-state price">${car.price.toLocaleString()} ¢</span>`;
-      q(".gs-title").innerHTML = isLocked
-        ? `<div class="gs-name"><span class="cls locked-cls">?</span>Locked car</div>${state}`
+      q(".gs-title").innerHTML = isHidden
+        ? `<div class="gs-name"><span class="cls locked-cls">?</span>${car.secret ? "Secret car" : "Locked car"}</div>${car.secret && !isLocked ? `<div class="gs-tag">Buy it to see what it is.</div>` : ""}${state}`
         : `<div class="gs-name"><span class="cls cls-${car.carClass}">${car.carClass}</span>${escapeHtml(car.name)}</div>
            <div class="gs-rating">${rating(starRating(def))}<span class="pi">PI ${performanceIndex(def)}</span></div>
            <div class="gs-tag">${escapeHtml(car.tagline)}</div>${state}`;
@@ -390,7 +423,7 @@ export class Menus {
       const tab = (kind: NonNullable<typeof drawer>, label: string) => {
         const b = button(label, () => open(kind), "btn gs-tab" + (drawer === kind ? " on" : ""));
         b.disabled = !canOpen(kind, car);
-        if (b.disabled) b.title = isLocked ? "Locked car" : "Buy the car first";
+        if (b.disabled) b.title = isHidden ? "Locked car" : "Buy the car first";
         return b;
       };
       actions.append(tab("details", "Details"), tab("upgrades", "Upgrades"), tab("paint", "Paint"));
@@ -419,9 +452,9 @@ export class Menus {
       const dots = q(".gs-dots");
       dots.innerHTML = "";
       cars.forEach((c, i) => {
-        const d = el("button", "gs-dot" + (i === index ? " on" : "") + (g.owned.includes(c.id) ? " owned" : locked(c) ? " locked" : ""));
+        const d = el("button", "gs-dot" + (i === index ? " on" : "") + (g.owned.includes(c.id) ? " owned" : hidden(c) ? " locked" : ""));
         d.type = "button";
-        d.setAttribute("aria-label", locked(c) ? "Locked car" : c.name);
+        d.setAttribute("aria-label", hidden(c) ? (c.secret ? "Secret car" : "Locked car") : c.name);
         d.addEventListener("click", () => go(i - index));
         dots.appendChild(d);
       });
@@ -625,10 +658,10 @@ export class Menus {
       });
       startBtn.disabled = !ok;
       q(".car-card").innerHTML = ok ? carCard(this.upgraded(carId)) : "";
+      const weaponBox = s.querySelector(".weapon-box") as HTMLElement | null;
+      if (weaponBox) this.weaponPicker(weaponBox, carId);
     };
     q(".setup-foot").append(button("Back", onBack, "btn ghost"), startBtn);
-    const weaponBox = s.querySelector(".weapon-box") as HTMLElement | null;
-    if (weaponBox) this.weaponPicker(weaponBox);
     this.show(s);
     refresh();
     preview(carId);
@@ -642,10 +675,10 @@ export class Menus {
     const s = el("div", "screen setup champs");
     s.innerHTML = `<div class="setup-head"><h2>Championships</h2></div><div class="champ-list"></div><div class="setup-foot"></div>`;
     const list = s.querySelector(".champ-list") as HTMLElement;
-    const weaponBox = el("section", "panel champ weapon-box");
-    this.weaponPicker(weaponBox);
-    list.appendChild(weaponBox);
     const current = pr.championship;
+    const weaponBox = el("section", "panel champ weapon-box");
+    this.weaponPicker(weaponBox, current?.carId ?? carId);
+    list.appendChild(weaponBox);
     if (current) {
       const def = CHAMPIONSHIPS.find((c) => c.id === current.id)!;
       const box = el("section", "panel champ active");

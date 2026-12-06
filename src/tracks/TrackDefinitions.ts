@@ -22,7 +22,7 @@ export interface EnvironmentDef {
   /** Sea level (m), or null for no water */
   seaLevel: number | null;
   /** Terrain style */
-  terrain: "coastal" | "alpine" | "desert" | "hills" | "antarctic";
+  terrain: "coastal" | "alpine" | "desert" | "hills" | "antarctic" | "volcano" | "ocean";
   description: string;
   grassColor: [number, number, number];
   rockColor: [number, number, number];
@@ -43,7 +43,24 @@ export interface EnvironmentDef {
   fauna?: "penguins";
   /** The road (and curbs) are ice */
   icyRoad?: boolean;
+  /**
+   * Inside a volcano: a lake of flowing lava at this height (m), lava rivers
+   * beside the road, fire everywhere and lava falling onto the road. Its own
+   * smoky red light: the time of day and the weather do not apply.
+   */
+  lavaLevel?: number;
+  /**
+   * Under the sea: the road runs in a glass tube on the sea bed, the water
+   * surface is this high (m). Fish and sharks outside, leaks in the roof.
+   * Its own blue light: the time of day and the weather do not apply.
+   */
+  waterSurface?: number;
+  /** Extra metres between the road and the scenery (rocks), e.g. to keep them outside the tube */
+  decorKeepOut?: number;
 }
+
+/** The map lights itself (volcano, ocean): no time of day or weather to pick. */
+export const ownLight = (e: EnvironmentDef): boolean => e.lavaLevel !== undefined || e.waterSurface !== undefined;
 
 export interface TrackDef {
   id: string;
@@ -150,6 +167,45 @@ export const ANTARCTIC: EnvironmentDef = {
   weathers: ["clear", "cloudy", "fog", "snow"],
   fauna: "penguins",
   icyRoad: true,
+};
+
+export const VOLCANO: EnvironmentDef = {
+  id: "volcano",
+  name: "Volcano",
+  description: "A basalt causeway inside a live crater: rivers of lava, walls of fire and a smoking cone.",
+  seaLevel: null,
+  terrain: "volcano",
+  grassColor: [0.17, 0.155, 0.145],
+  rockColor: [0.13, 0.105, 0.095],
+  sandColor: [0.1, 0.085, 0.08],
+  fogDensity: 0.0017,
+  vegetation: 1,
+  ruins: false,
+  flora: { rock: 1.6 },
+  dryness: 1,
+  snowLine: 9999,
+  weathers: ["clear"],
+  lavaLevel: 11,
+};
+
+export const OCEAN: EnvironmentDef = {
+  id: "ocean",
+  name: "Ocean",
+  description: "A glass tube on the sea bed: reefs, kelp forests, fish schools and sharks all round.",
+  seaLevel: null,
+  terrain: "ocean",
+  grassColor: [0.72, 0.66, 0.5],
+  rockColor: [0.36, 0.38, 0.36],
+  sandColor: [0.78, 0.72, 0.56],
+  fogDensity: 0.0052,
+  vegetation: 1,
+  ruins: false,
+  flora: { rock: 1.3 },
+  dryness: 0,
+  snowLine: 9999,
+  weathers: ["clear"],
+  waterSurface: 92,
+  decorKeepOut: 7,
 };
 
 /** Via Marina: start on the seafront, climb into the hills, sweep back down. ~3.1 km. */
@@ -259,6 +315,52 @@ const POLO_SUD: TrackControlPoint[] = [
   { x: -342, z: -232, y: 15, width: 14 },
 ];
 
+/**
+ * Cratere: a loop round the smoking cone in the middle of the crater, on a
+ * causeway a few metres above the lava. Kept almost level (the lava is flat). ~3.2 km.
+ */
+const CRATERE: TrackControlPoint[] = [
+  { x: -230, z: -300, y: 16 },
+  { x: 40, z: -322, y: 16 },
+  { x: 250, z: -292, y: 16.5 },
+  { x: 362, z: -192, y: 17, width: 14 },
+  { x: 380, z: -42, y: 18 },
+  { x: 292, z: 48, y: 18.5 },
+  { x: 340, z: 170, y: 18 },
+  { x: 252, z: 290, y: 17.5, width: 13 },
+  { x: 102, z: 268, y: 17 },
+  { x: 22, z: 172, y: 16 },
+  { x: -88, z: 228, y: 16 },
+  { x: -208, z: 318, y: 16.5 },
+  { x: -340, z: 250, y: 17, width: 13 },
+  { x: -380, z: 110, y: 17.5 },
+  { x: -290, z: 12, y: 17 },
+  { x: -380, z: -118, y: 16.5 },
+  { x: -350, z: -250, y: 16, width: 14 },
+];
+
+/** Abisso: a long straight, a fast S through the reef and a hairpin by the trench. ~3.2 km, level (a tube on the sea bed). */
+const ABISSO: TrackControlPoint[] = [
+  { x: -260, z: -280, y: 13 },
+  { x: 20, z: -302, y: 13 },
+  { x: 240, z: -262, y: 13.5 },
+  { x: 332, z: -150, y: 14, width: 14 },
+  { x: 262, z: -42, y: 14.5 },
+  { x: 332, z: 60, y: 15 },
+  { x: 382, z: 190, y: 15, width: 13 },
+  { x: 272, z: 302, y: 14.5 },
+  { x: 122, z: 252, y: 14 },
+  { x: 32, z: 122, y: 13.5 },
+  { x: -60, z: 42, y: 13 },
+  { x: -170, z: 112, y: 13 },
+  { x: -222, z: 250, y: 13.5, width: 13 },
+  { x: -352, z: 232, y: 14 },
+  { x: -392, z: 92, y: 14 },
+  { x: -332, z: -40, y: 13.5 },
+  { x: -382, z: -170, y: 13 },
+  { x: -352, z: -262, y: 13, width: 14 },
+];
+
 const reverse = (pts: TrackControlPoint[]) => [pts[0], ...pts.slice(1).reverse()];
 
 /** Every road is this much wider than its layout says (more room to overtake) */
@@ -282,9 +384,13 @@ export const TRACKS: TrackDef[] = [
   track("alpine", "alpine_aquila_rev", "Passo Aquila", "Reverse", "Climb the descent, dive down the hairpins.", ALPINE, reverse(PASSO_AQUILA), "noon", 12, 6),
   track("antarctic", "antarctic_polo", "Antarctica", "Grand Prix", "Race the ice cliffs past emperor penguin colonies, round the frozen bay and over the snowfields.", ANTARCTIC, POLO_SUD, "noon", 13, 8),
   track("antarctic", "antarctic_polo_rev", "Antarctica", "Reverse", "The ice run backwards, low polar sun in your eyes.", ANTARCTIC, reverse(POLO_SUD), "morning", 13, 8),
+  track("volcano", "volcano_cratere", "Cratere", "Grand Prix", "Round the burning cone on a causeway over rivers of lava. Watch the sky: lava falls on the road.", VOLCANO, CRATERE, "night", 13, 8),
+  track("volcano", "volcano_cratere_rev", "Cratere", "Reverse", "The crater the other way round, against the flow of the lava.", VOLCANO, reverse(CRATERE), "night", 13, 8),
+  track("ocean", "ocean_abisso", "Abisso", "Grand Prix", "Race through a glass tube on the sea bed. Sharks overhead, leaks in the roof, fish on the road.", OCEAN, ABISSO, "noon", 13, 8),
+  track("ocean", "ocean_abisso_rev", "Abisso", "Reverse", "The tube the other way round: the hairpin comes first.", OCEAN, reverse(ABISSO), "noon", 13, 8),
 ];
 
-export const ENVIRONMENTS: EnvironmentDef[] = [COASTAL, HILLS, DESERT, ALPINE, ANTARCTIC];
+export const ENVIRONMENTS: EnvironmentDef[] = [COASTAL, HILLS, DESERT, ALPINE, ANTARCTIC, VOLCANO, OCEAN];
 
 export function getTrack(key: string): TrackDef {
   return TRACKS.find((t) => t.key === key) ?? TRACKS[0];

@@ -136,6 +136,10 @@ export class Hazards {
     used: [number, number][],
     quality: QualityPreset,
     particleTexture: Texture,
+    /** Puddles of water (none inside the volcano) */
+    water = true,
+    /** The fire section (none under the sea) */
+    fire = true,
   ) {
     const n = spline.count;
     const rand = rng(seed);
@@ -164,7 +168,7 @@ export class Hazards {
         best = k;
       }
     }
-    if (best >= 0) {
+    if (best >= 0 && fire) {
       this.fireK0 = best;
       this.fireK1 = best + fireLen;
       used.push([best - 4, best + fireLen + 4]);
@@ -187,8 +191,10 @@ export class Hazards {
         count--;
       }
     };
-    place(true, 2);
-    place(false, 4);
+    if (water) {
+      place(true, 2);
+      place(false, 4);
+    }
 
     this.waves = waveNormalTexture(scene, quality.tier === "low" ? 128 : 256);
     this.waves.uScale = this.waves.vScale = 0.35;

@@ -8,6 +8,8 @@ import { CarVisual } from "../vehicles/CarVisual";
 import { CARS, classIndex, getCar, type CarDef } from "../vehicles/CarDefinitions";
 import { BOOST_TIME, Pickups, type CoinKind } from "./Pickups";
 import { Hazards, PUDDLE_SLOWDOWN } from "./Hazards";
+import { BURN_TIME, LavaDrops } from "./LavaDrops";
+import { OceanLeaks } from "./OceanLeaks";
 import { Weapons, hitsAll, type WeaponId } from "./Weapons";
 import type { DifficultyDef } from "./Difficulty";
 import { AIDriver, AI_NAMES, type RaceCarState } from "../ai/AIDriver";
@@ -164,6 +166,12 @@ export class RaceSession {
   readonly pickups: Pickups;
   /** Fire section and puddles */
   readonly hazards: Hazards;
+  /** Volcano: lava falling on the road */
+  readonly lava: LavaDrops | null = null;
+  /** The player drove through lava and is burning */
+  onLavaBurn: () => void = () => undefined;
+  /** Ocean: leaks from the tube roof and fish on the road */
+  readonly leaks: OceanLeaks | null = null;
   readonly replay: ReplayRecorder;
   /** Physics steps since the start (for sampling) */
   private steps = 0;
@@ -183,7 +191,42 @@ export class RaceSession {
     const spline = world.spline;
     const solo = config.mode === "timetrial" || config.mode === "drift";
     this.pickups = new Pickups(world.scene, spline, config.track.key);
-    this.hazards = new Hazards(world.scene, spline, config.track.key, this.pickups.used, world.quality, world.particleTexture);
+    const env = world.def.environment;
+    const undersea = env.waterSurface !== undefined;
+    this.hazards = new Hazards(world.scene, spline, config.track.key, this.pickups.used, world.quality, world.particleTexture, env.lavaLevel === undefined && !undersea, !undersea);
+    if (world.ocean) {
+      const leaks = (this.leaks = new OceanLeaks(world.scene, spline, world.ocean.leakSites, world.quality, world.particleTexture));
+      leaks.onPuddle = (car) => {
+        this.splashBurst(car, 70);
+        if (!car.isPlayer) return;
+        this.audio.splash(Math.min(1, car.vehicle.absSpeed / 30));
+        this.input.rumble(0.4, 200);
+        this.onMessage("💧 The tube is leaking! −30% speed");
+      };
+      leaks.onFish = (car) => {
+        if (!car.isPlayer) return;
+        this.audio.impact(0.15);
+        this.input.rumble(0.3, 140);
+        this.onMessage("🐟 Fish on the road!");
+      };
+      leaks.onFishLanded = (p) => {
+        const d = Vector3.Distance(p, world.camera.camera.position);
+        if (d < 60) this.audio.splash(0.5 * (1 - d / 60));
+      };
+    }
+    if (world.def.environment.lavaLevel !== undefined) {
+      const lava = (this.lava = new LavaDrops(world.scene, spline, world.quality, world.particleTexture));
+      lava.onBurn = (car) => {
+        if (!car.isPlayer) return;
+        this.audio.fireRoar(BURN_TIME * 0.8);
+        this.input.rumble(0.6, 300);
+        this.onLavaBurn();
+      };
+      lava.onImpact = (p) => {
+        const d = Vector3.Distance(p, world.camera.camera.position);
+        if (d < 70) this.audio.impact(0.35 * (1 - d / 70));
+      };
+    }
     if (config.weapon && !solo) {
       const w = (this.weapons = new Weapons(world.scene, config.weapon, world.quality, world.particleTexture));
       w.onHit = (car) => this.onWeaponHit(w.kind, car.name);
@@ -778,7 +821,7 @@ export class RaceSession {
         } else w.skids.lift(key);
       }
       // Spray while driving through water
-      if (car.puddle >= 0) this.splashBurst(car, 900 * dt);
+      if (car.puddle >= 0 || this.leaks?.inPuddle(car)) this.splashBurst(car, 900 * dt);
       // Particles only near the camera
       if (car.particles) {
         if (car.isPlayer || Vector3.DistanceSquared(v.position, cam) < 90 * 90) car.particles.update(v);
@@ -818,6 +861,8 @@ export class RaceSession {
     this.ghost?.update(this.time - this.ghostLapStart);
     this.pickups.update(dt, this.time);
     this.hazards.update(dt);
+    this.lava?.update(dt, this.runningCars, this.player, this.phase === "racing");
+    this.leaks?.update(dt, this.runningCars, this.phase === "racing");
     this.weapons?.update(dt);
     this.guide?.update(this.player.state.trackIndex, pv.absSpeed, this.phase !== "finished" && !this.player.ai);
   }
@@ -850,6 +895,8 @@ export class RaceSession {
     this.guide?.dispose();
     this.pickups.dispose();
     this.hazards.dispose();
+    this.lava?.dispose();
+    this.leaks?.dispose();
     this.audio.stopRaceLayers();
   }
 }

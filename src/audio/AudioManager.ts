@@ -487,6 +487,12 @@ export class AudioManager {
 
   /** Weapon thrown: a whoosh, coloured by the weapon. */
   weaponLaunch(kind: string): void {
+    if (kind === "rocket") {
+      // The cannon: a deep boom, then the rocket motor hissing away.
+      this.boom(1, 1);
+      this.noiseBurst("bandpass", 900, 2600, 0.9, 0.22, 1.5, 0.08);
+      return;
+    }
     if (kind === "electro") {
       // A crackling zap.
       this.sweep("sawtooth", 2400, 180, 0.35, 0.16);
@@ -530,7 +536,56 @@ export class AudioManager {
       case "dabcha":
         this.danceMusic(10);
         break;
+      case "rocket":
+        // The explosion, then the fire crackling for a moment.
+        this.boom(0.8, 1.4);
+        this.fireRoar(2.5);
+        break;
     }
+  }
+
+  /** A gun or explosion boom: a hard crack, a falling low thump and a rumbling tail. */
+  private boom(gain: number, seconds: number): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    // Rumble: lowpassed noise with an instant attack and a long decay.
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = "lowpass";
+    f.frequency.setValueAtTime(2200, t);
+    f.frequency.exponentialRampToValueAtTime(120, t + seconds);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.9 * gain, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + seconds);
+    src.connect(f).connect(g).connect(this.sfx);
+    src.start(t, Math.random());
+    src.stop(t + seconds + 0.05);
+    // Thump: a sine dropping from 120 Hz.
+    const o = ctx.createOscillator();
+    o.type = "sine";
+    o.frequency.setValueAtTime(120, t);
+    o.frequency.exponentialRampToValueAtTime(32, t + 0.45);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.85 * gain, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+    o.connect(og).connect(this.sfx);
+    o.start(t);
+    o.stop(t + 0.6);
+    // Crack at the start.
+    const c = ctx.createBufferSource();
+    c.buffer = this.noise;
+    const cf = ctx.createBiquadFilter();
+    cf.type = "highpass";
+    cf.frequency.value = 1800;
+    const cg = ctx.createGain();
+    cg.gain.setValueAtTime(0.5 * gain, t);
+    cg.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+    c.connect(cf).connect(cg).connect(this.sfx);
+    c.start(t, Math.random());
+    c.stop(t + 0.12);
   }
 
   /** Mains hum and crackle: a shocked car. */

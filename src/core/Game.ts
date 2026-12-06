@@ -7,6 +7,7 @@ import { Input } from "../input/Input";
 import { AudioManager } from "../audio/AudioManager";
 import { DynamicResolution, PRESETS, detectTier, isMobileDevice, type QualityPreset, type Tier } from "../graphics/Quality";
 import { Menus, ordinal, type ResultsInfo, type SetupChoice, type SetupKind } from "../ui/Menus";
+import { isCustomMap } from "../game/CustomMaps";
 import { Hud } from "../ui/Hud";
 import { RaceSession, type RaceConfig, type RaceMode } from "../game/RaceSession";
 import { getTrack, TRACKS, type TimeOfDay, type Weather } from "../tracks/TrackDefinitions";
@@ -23,7 +24,7 @@ import { showBanner } from "../ui/Banner";
 import { formatTime } from "../ui/dom";
 import { shapeAxis } from "../input/Filters";
 import { COIN_KINDS } from "../game/Pickups";
-import type { WeaponId } from "../game/WeaponDefs";
+import { weaponFor, type WeaponId } from "../game/WeaponDefs";
 import { keyLabel } from "../input/Bindings";
 
 type State = "boot" | "menu" | "loading" | "race" | "paused" | "results" | "replay";
@@ -44,6 +45,7 @@ const WEAPON_HIT_TEXT: Record<WeaponId, (name: string) => string> = {
   ice: (n) => `🧊 ${n} is frozen!`,
   electro: (n) => `⚡ ${n} is shocked!`,
   dabcha: () => "🕺 Dabcha! Everybody dance!",
+  rocket: (n) => `🚀 Boom! ${n} is on fire!`,
 };
 
 export class Game {
@@ -333,7 +335,7 @@ export class Game {
     this.menus.showMain({
       career: () => this.showCareer(),
       race: () => this.showSetup("quick"),
-      antarctica: () => this.showSetup("antarctica"),
+      custom: () => this.showCustomMaps(),
       championship: () => this.showChampionships(),
       trial: () => this.showSetup("timetrial"),
       garage: () => this.showGarage(),
@@ -357,8 +359,13 @@ export class Game {
         this.setup = c;
         void this.startRace(c, kind === "timetrial" ? { kind: "timetrial" } : { kind: "quick" });
       },
-      () => this.showMenu(),
+      // A custom map goes back to the list of maps.
+      () => (isCustomMap(kind) ? this.showCustomMaps() : this.showMenu()),
     );
+  }
+
+  private showCustomMaps(): void {
+    this.menus.showCustomMaps((m) => this.showSetup(m.id), () => this.showMenu());
   }
 
   private showGarage(): void {
@@ -566,7 +573,8 @@ export class Game {
     config.playerName = this.save.data.settings.playerName || "You";
     // Weapons are for races against opponents.
     const versus = (config.mode === "race" || config.mode === "elimination") && config.opponents > 0;
-    config.weapon = versus ? this.save.data.settings.weapon : undefined;
+    // A car's own weapon (the gRSport cannon) only goes with that car.
+    config.weapon = versus ? weaponFor(this.save.data.settings.weapon, config.carId) : undefined;
     this.activity = activity;
     this.lastConfig = config;
     await this.ensureWorld(config.track.key, config.timeOfDay, config.weather);
@@ -623,6 +631,8 @@ export class Game {
       this.audio.coin(best);
       this.input.rumble(0.15, 40);
     };
+    session.onLavaBurn = () => this.hud?.message("🔥 Lava! Your car is burning: −20% speed", 1.8);
+    session.onMessage = (text) => this.hud?.message(text, 1.6);
     session.onBoost = () => {
       this.audio.boost();
       this.input.rumble(0.35, 180);

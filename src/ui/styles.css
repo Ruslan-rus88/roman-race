@@ -420,14 +420,35 @@ body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::aft
   .garage-show.drawer-open .gs-info { align-self: flex-start; width: calc(100% - min(390px, 100vw - 24px) - 12px); }
   .garage-show.drawer-open .gs-tag { display: none; }
 }
+/*
+ * Phones in landscape: the car stays alone in the middle. Name, rating and
+ * the buttons (Details, Upgrades, Paint, Select / Buy) stack in a column on
+ * the left; only the dots stay centred at the bottom; drawers open narrower
+ * on the right.
+ */
 @media (max-height: 520px) {
+  .garage-show { --gs-side: min(180px, 27vw); }
   .gs-head h2 { font-size: 22px; }
-  .gs-name { font-size: 22px; }
   .gs-tag { display: none; }
   .gs-arrow { width: 44px; height: 44px; font-size: 28px; }
-  .gs-info { gap: 5px; }
-  .gs-drawer { top: calc(52px + var(--safe-t)); }
-  .rating { font-size: 16px; }
+  .gs-stage { padding-left: calc(var(--gs-side) + 6px); }
+  .gs-info, .garage-show.drawer-open .gs-info {
+    position: absolute; left: calc(10px + var(--safe-l)); top: calc(54px + var(--safe-t)); width: var(--gs-side);
+    align-items: stretch; text-align: left; gap: 8px; align-self: auto;
+    padding: 8px; border-radius: 12px; background: rgba(18, 12, 8, 0.55); border: 1px solid rgba(227, 176, 75, 0.18);
+  }
+  .gs-title { align-items: flex-start; gap: 2px; }
+  .gs-name { font-size: 18px; gap: 7px; line-height: 1.15; }
+  .gs-name .cls { flex-shrink: 0; }
+  .gs-rating { gap: 6px; flex-wrap: wrap; }
+  .rating { font-size: 14px; letter-spacing: 2px; }
+  .gs-state { font-size: 12px; }
+  .gs-actions { flex-direction: column; flex-wrap: nowrap; gap: 6px; }
+  .gs-actions .btn { width: 100%; padding: 7px 10px; font-size: 14px; }
+  .gs-dots { padding-bottom: calc(4px + var(--safe-b)); }
+  .gs-drawer { top: calc(52px + var(--safe-t)); width: min(340px, 46vw); }
+  /* With a drawer open the arrows would sit on the car: swipe, or close the drawer. */
+  .garage-show.drawer-open .gs-arrow { visibility: hidden; }
 }
 
 /* ---------- Controls */
@@ -512,14 +533,47 @@ input[type="range"] { accent-color: var(--gold); }
   .steer-slider { background: rgba(18, 12, 8, 0.16); border-color: rgba(255, 255, 255, 0.16); }
 }
 
-/* ---------- Antarctica (ice mode) */
-.btn.ice { background: linear-gradient(180deg, #d9f0ff, #7fb6dc); color: #0d2a40; border-color: #eaf7ff; font-weight: 800; text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6); }
-.btn.ice:hover, .btn.ice:focus-visible { background: linear-gradient(180deg, #f2faff, #96c6e6); border-color: #fff; }
+/* ---------- Custom Race: special maps */
+.btn.custom { background: linear-gradient(100deg, #7fb6dc 0%, #3b5f86 42%, #8a2a10 58%, #e0601a 100%); border-color: #f0c890; font-weight: 800; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
+.btn.custom:hover, .btn.custom:focus-visible { filter: brightness(1.15); border-color: #fff; }
+.custom-note, .map-note { color: var(--muted); font-size: 14px; max-width: 560px; }
+.map-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 320px)); gap: 16px; justify-content: center; width: min(1100px, 100%); }
+.map-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px; text-align: left; font: inherit; color: var(--ink); cursor: pointer;
+  min-height: 200px; padding: 18px 20px; border-radius: 16px; border: 1px solid var(--line); background: var(--glass);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.map-card:hover, .map-card:focus-visible { transform: translateY(-3px); outline: none; }
+.map-icon { font-size: 44px; line-height: 1; }
+.map-name { font-family: Georgia, serif; font-size: 26px; }
+.map-tag { color: var(--muted); font-size: 14px; flex: 1; }
+.map-sub { font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.8; }
+.map-card.ice-mode { background: linear-gradient(160deg, rgba(190, 230, 255, 0.28), rgba(20, 40, 60, 0.85)); border-color: rgba(190, 230, 255, 0.55); }
+.map-card.ice-mode:hover { box-shadow: 0 0 24px rgba(150, 210, 255, 0.5); }
+.map-card.ice-mode .map-name { color: #d8f0ff; }
+.map-card.lava-mode { background: linear-gradient(160deg, rgba(255, 110, 20, 0.35), rgba(40, 8, 2, 0.9) 65%); border-color: rgba(255, 140, 50, 0.6); }
+.map-card.lava-mode:hover { box-shadow: 0 0 28px rgba(255, 100, 20, 0.6); }
+.map-card.lava-mode .map-name { color: #ffb36b; text-shadow: 0 0 14px rgba(255, 90, 10, 0.7); }
+/* Antarctica (ice mode) */
 .setup.ice-mode { background: radial-gradient(ellipse at top, rgba(160, 210, 240, 0.28), transparent 60%); }
 .setup.ice-mode h2 { color: #d8f0ff; text-shadow: 0 0 18px rgba(150, 210, 255, 0.6); }
 .setup.ice-mode .panel { border-color: rgba(180, 225, 255, 0.35); }
 .setup.ice-mode .opt.on { border-color: #bfe6ff; box-shadow: 0 0 0 1px #bfe6ff inset; }
-.ice-note { color: #bfe2f7; font-size: 14px; max-width: 520px; }
+.setup.ice-mode .map-note { color: #bfe2f7; }
+/* Volcano (lava mode) */
+.setup.lava-mode { background: radial-gradient(ellipse at bottom, rgba(255, 80, 10, 0.3), transparent 60%), radial-gradient(ellipse at center, rgba(30, 8, 4, 0.55), rgba(10, 3, 2, 0.92)); }
+.setup.lava-mode h2 { color: #ffb36b; text-shadow: 0 0 18px rgba(255, 90, 10, 0.75); }
+.setup.lava-mode .panel { border-color: rgba(255, 130, 50, 0.4); }
+.setup.lava-mode .opt.on { border-color: #ff9a4a; background: rgba(255, 110, 30, 0.2); box-shadow: 0 0 0 1px #ff9a4a inset; }
+.setup.lava-mode .map-note { color: #ffc89a; }
+.map-card.ocean-mode { background: linear-gradient(160deg, rgba(40, 200, 230, 0.35), rgba(2, 24, 44, 0.92) 65%); border-color: rgba(90, 210, 240, 0.6); }
+.map-card.ocean-mode:hover { box-shadow: 0 0 28px rgba(40, 190, 255, 0.55); }
+.map-card.ocean-mode .map-name { color: #8fe6ff; text-shadow: 0 0 14px rgba(20, 160, 255, 0.7); }
+.setup.ocean-mode { background: radial-gradient(ellipse at top, rgba(60, 200, 255, 0.28), transparent 60%), radial-gradient(ellipse at center, rgba(2, 30, 50, 0.55), rgba(1, 10, 20, 0.92)); }
+.setup.ocean-mode h2 { color: #8fe6ff; text-shadow: 0 0 18px rgba(20, 160, 255, 0.75); }
+.setup.ocean-mode .panel { border-color: rgba(90, 200, 240, 0.4); }
+.setup.ocean-mode .opt.on { border-color: #5fd4ff; background: rgba(40, 170, 230, 0.2); box-shadow: 0 0 0 1px #5fd4ff inset; }
+.setup.ocean-mode .map-note { color: #b5ecff; }
 
 /* ---------- Coins and boost pads */
 .hud-coins .val { color: #ffd54f; }

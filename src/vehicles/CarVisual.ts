@@ -3,7 +3,7 @@ import type { CarDef } from "./CarDefinitions";
 import { findPaint } from "./Paints";
 import type { Vehicle } from "../physics/Vehicle";
 import { BodyFrame, buildBodyMesh, buildCabinMesh, buildRearLamp, buildSurfacePatch, endFaceZ, sideXAt } from "./CarBody";
-import { brakeDiscTexture, cabinTexture, grilleTexture, headlightTextures, liveryTexture, plateTexture, taillightTextures, tireTexture, ventTexture } from "./CarTextures";
+import { brakeDiscTexture, cabinTexture, grilleTexture, headlightTextures, liveryTexture, plateTexture, signTexture, taillightTextures, tireTexture, ventTexture } from "./CarTextures";
 
 /** Textures shared by every car in a scene. */
 interface SharedTextures {
@@ -56,21 +56,21 @@ function beamMaterial(scene: Scene): StandardMaterial {
   // Canvas top = far end of the quad. Two overlapping lobes (left and right
   // lamp) that fade out with distance, brightest a few metres ahead.
   ctx.save();
-  ctx.translate(W / 2, H * 0.72);
-  ctx.scale(1, 2.4);
+  ctx.translate(W / 2, H * 0.8);
+  ctx.scale(1, 2.2);
   const g = ctx.createRadialGradient(0, 0, 2, 0, 0, W * 0.5);
   g.addColorStop(0, "rgba(255,255,255,1)");
-  g.addColorStop(0.45, "rgba(150,150,150,1)");
+  g.addColorStop(0.5, "rgba(170,170,170,1)");
   g.addColorStop(1, "rgba(0,0,0,1)");
   ctx.fillStyle = g;
   ctx.fillRect(-W / 2, -H, W, H * 2);
   ctx.restore();
   // Fade in from the bumper so the pool does not start with a hard edge.
-  const fade = ctx.createLinearGradient(0, H, 0, H * 0.82);
+  const fade = ctx.createLinearGradient(0, H, 0, H * 0.9);
   fade.addColorStop(0, "rgba(0,0,0,1)");
   fade.addColorStop(1, "rgba(0,0,0,0)");
   ctx.fillStyle = fade;
-  ctx.fillRect(0, H * 0.82, W, H * 0.18);
+  ctx.fillRect(0, H * 0.9, W, H * 0.1);
   tex.update(true);
   tex.wrapU = tex.wrapV = Texture.CLAMP_ADDRESSMODE;
   m = new StandardMaterial("headBeam", scene);
@@ -103,6 +103,7 @@ const RIM_STYLES: Record<string, RimStyle> = {
   titan: "five",
   squalo: "turbine",
   pipistrello: "blade",
+  grsport: "five",
 };
 
 /**
@@ -313,6 +314,8 @@ export class CarVisual {
   private beam: Mesh | null = null;
   /** Car-local point in front of the nose, between the headlights (where the beam starts) */
   readonly headlightPos: Vector3;
+  /** Car-local muzzle of the sport cannon (where weapons fire from), if the car has one */
+  muzzlePos: Vector3 | null = null;
   /** Plain paint for parts without livery UVs (shark fins) */
   private readonly skinMat: PBRMaterial;
   private readonly number: number;
@@ -581,6 +584,7 @@ export class CarVisual {
     if (special === "monster") this.monsterParts(part, { dark, chrome, accent, led });
     if (special === "shark") this.sharkParts(part, { dark, led });
     if (special === "bat") this.batParts(part, { dark, chrome });
+    if (special === "sport") this.sportParts(part, { dark, chrome });
 
     const detailLevel = new Map<PBRMaterial, 1 | 2>([
       [plate, 1],
@@ -868,6 +872,60 @@ export class CarVisual {
    * an afterburner glow in the tail, a blade under the nose with slanted amber
    * eyes, a spine along the rear deck and armour blades on the doors.
    */
+  /** The sport cannon: a turret on the hood with a long barrel and a "SPORT" sign. */
+  private sportParts(part: (m: Mesh, mat: PBRMaterial) => Mesh, m: { dark: PBRMaterial; chrome: PBRMaterial }): void {
+    const { scene, id } = this;
+    const f = this.frame;
+    const g = f.groundY;
+    const gun = pbr(scene, `cannon_${id}`, new Color3(0.06, 0.06, 0.07), 0.85, 0.32);
+    const t = 0.76;
+    const z = f.zAt(t);
+    const y = g + f.top(t);
+    // Turret ring and the mount block on it.
+    const ring = MeshBuilder.CreateCylinder(`cannonRing_${id}`, { diameter: 0.5, height: 0.08, tessellation: 24 }, scene);
+    ring.position.set(0, y + 0.03, z);
+    part(ring, m.dark);
+    const mount = MeshBuilder.CreateBox(`cannonMount_${id}`, { width: 0.26, height: 0.22, depth: 0.6 }, scene);
+    mount.position.set(0, y + 0.17, z + 0.02);
+    part(mount, gun);
+    // Barrel: tilted up a little, reaching past the nose; reinforcing rings and a muzzle brake.
+    const tilt = 0.1;
+    const len = 1.45;
+    const by = y + 0.2;
+    const along = (d: number) => new Vector3(0, by + Math.sin(tilt) * d, z + 0.1 + Math.cos(tilt) * d);
+    const barrel = MeshBuilder.CreateCylinder(`cannonBarrel_${id}`, { diameterTop: 0.13, diameterBottom: 0.17, height: len, tessellation: 20 }, scene);
+    barrel.rotation.x = Math.PI / 2 - tilt;
+    barrel.position.copyFrom(along(len / 2));
+    part(barrel, gun);
+    for (const [d, dia] of [[0.32, 0.2], [0.75, 0.18]] as const) {
+      const band = MeshBuilder.CreateTorus(`cannonBand_${id}`, { diameter: dia, thickness: 0.035, tessellation: 20 }, scene);
+      band.rotation.x = Math.PI / 2 - tilt;
+      band.position.copyFrom(along(d));
+      part(band, m.chrome);
+    }
+    const brake = MeshBuilder.CreateCylinder(`cannonMuzzle_${id}`, { diameter: 0.21, height: 0.2, tessellation: 20 }, scene);
+    brake.rotation.x = Math.PI / 2 - tilt;
+    brake.position.copyFrom(along(len - 0.06));
+    part(brake, m.chrome);
+    const bore = MeshBuilder.CreateDisc(`cannonBore_${id}`, { radius: 0.07, tessellation: 16 }, scene);
+    bore.rotation.x = -tilt + Math.PI; // facing forward
+    bore.position.copyFrom(along(len + 0.045));
+    part(bore, m.dark);
+    this.muzzlePos = along(len + 0.1);
+    // "SPORT" sign boards on both sides of the mount, readable from either side.
+    const sign = pbr(scene, `sign_${id}`, Color3.White(), 0, 0.45);
+    sign.albedoTexture = signTexture(scene, "SPORT");
+    sign.emissiveTexture = sign.albedoTexture;
+    sign.emissiveColor = new Color3(0.18, 0.18, 0.18);
+    this.ownTextures.push(sign.albedoTexture);
+    for (const side of [1, -1]) {
+      const board = MeshBuilder.CreatePlane(`cannonSign_${id}`, { width: 0.56, height: 0.175 }, scene);
+      board.rotation.y = -side * Math.PI / 2;
+      board.position.set(side * 0.135, y + 0.19, z + 0.02);
+      part(board, sign);
+    }
+  }
+
   private batParts(part: (m: Mesh, mat: PBRMaterial) => Mesh, m: { dark: PBRMaterial; chrome: PBRMaterial }): void {
     const { scene, id } = this;
     const f = this.frame;
@@ -1077,8 +1135,8 @@ export class CarVisual {
       return;
     }
     if (!this.beam) {
-      const len = 17;
-      const beam = MeshBuilder.CreateGround(`beam_${this.id}`, { width: 7.5, height: len }, this.scene);
+      const len = 42;
+      const beam = MeshBuilder.CreateGround(`beam_${this.id}`, { width: 22, height: len }, this.scene);
       beam.material = beamMaterial(this.scene);
       beam.parent = this.root;
       beam.position.set(0, this.frame.groundY + 0.06, this.frame.zAt(1) + len / 2 - 0.3);

@@ -1,0 +1,60 @@
+/**
+ * Custom Race: special maps with their own rules and look, grouped under one
+ * menu entry. To add a map: give its environment's tracks (TrackDefinitions)
+ * and one entry here; the menu and the race setup pick it up.
+ */
+export type CustomMapId = "antarctica" | "volcano" | "ocean";
+
+export interface CustomMapDef {
+  id: CustomMapId;
+  name: string;
+  icon: string;
+  /** Environment id (TrackDefinitions) whose tracks this map races on */
+  environment: string;
+  /** One line on the map's card */
+  tagline: string;
+  /** What to expect, shown on the race setup */
+  note: string;
+  /** CSS class for the card and the setup screen */
+  theme: string;
+  /** The map has its own light: no time of day or weather to pick */
+  fixedSky?: boolean;
+}
+
+export const CUSTOM_MAPS: CustomMapDef[] = [
+  {
+    id: "antarctica",
+    name: "Antarctica",
+    icon: "❄",
+    environment: "antarctic",
+    tagline: "A road of ice past penguin colonies, ice cliffs and icebergs.",
+    note: "Everything is ice: the road shines and slides, penguins watch from the snow. Brake early, steer gently.",
+    theme: "ice-mode",
+  },
+  {
+    id: "volcano",
+    name: "Volcano",
+    icon: "🌋",
+    environment: "volcano",
+    tagline: "Inside a live crater: rivers of lava, fire everywhere, lava falling on the road.",
+    note: "A causeway over the lava. A red ring on the road means lava is about to land there. Drive through a burning pool and your car catches fire: −20% speed while it burns.",
+    theme: "lava-mode",
+    fixedSky: true,
+  },
+  {
+    id: "ocean",
+    name: "Ocean",
+    icon: "🌊",
+    environment: "ocean",
+    tagline: "A glass tube on the sea bed: reefs, kelp, fish schools and sharks all round.",
+    note: "The tube has cracks: now and then one leaks and a puddle grows under it (−30% speed). A fish may come down with the water: hit it and your car brakes.",
+    theme: "ocean-mode",
+    fixedSky: true,
+  },
+];
+
+export const isCustomMap = (id: string): id is CustomMapId => CUSTOM_MAPS.some((m) => m.id === id);
+
+export function getCustomMap(id: string): CustomMapDef | undefined {
+  return CUSTOM_MAPS.find((m) => m.id === id);
+}
