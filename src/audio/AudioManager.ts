@@ -376,6 +376,40 @@ export class AudioManager {
     notes.forEach((m, i) => setTimeout(() => this.beep(base * m, 0.18 + i * 0.04, 0.15), 60 + i * 70));
   }
 
+  /** An asteroid hitting the road (`strength` 0..1 with the distance). */
+  asteroid(strength: number): void {
+    if (!this.ctx || strength <= 0) return;
+    this.boom(0.35 + 0.65 * strength, 1.1);
+  }
+
+  /** Space: the bubble carries the car away: a warping sweep and a sparkle. */
+  bubble(): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = "sine";
+    o.frequency.setValueAtTime(1400, t);
+    o.frequency.exponentialRampToValueAtTime(160, t + 0.35);
+    o.frequency.exponentialRampToValueAtTime(1800, t + 0.8);
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 22;
+    const lg = ctx.createGain();
+    lg.gain.value = 60;
+    lfo.connect(lg).connect(o.frequency);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.2, t + 0.04);
+    g.gain.setValueAtTime(0.2, t + 0.6);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.95);
+    o.connect(g).connect(this.sfx);
+    o.start(t);
+    lfo.start(t);
+    o.stop(t + 1);
+    lfo.stop(t + 1);
+    [2093, 2637, 3136].forEach((f, i) => setTimeout(() => this.beep(f, 0.12, 0.07), 520 + i * 70));
+  }
+
   /** Boost pad: a rising whoosh. */
   boost(): void {
     if (!this.ctx) return;

@@ -3,7 +3,7 @@
  * menu entry. To add a map: give its environment's tracks (TrackDefinitions)
  * and one entry here; the menu and the race setup pick it up.
  */
-export type CustomMapId = "antarctica" | "volcano" | "ocean";
+export type CustomMapId = "antarctica" | "volcano" | "ocean" | "space";
 
 export interface CustomMapDef {
   id: CustomMapId;
@@ -49,6 +49,16 @@ export const CUSTOM_MAPS: CustomMapDef[] = [
     tagline: "A glass tube on the sea bed: reefs, kelp, fish schools and sharks all round.",
     note: "The tube has cracks: now and then one leaks and a puddle grows under it (−30% speed). A fish may come down with the water: hit it and your car brakes.",
     theme: "ocean-mode",
+    fixedSky: true,
+  },
+  {
+    id: "space",
+    name: "Space",
+    icon: "🚀",
+    environment: "space",
+    tagline: "From the Earth to the Moon on a road of light, past the planets and the Sun.",
+    note: "A one-way road through space. An orange ring on the road means an asteroid is about to hit it: a hit or its burning crater slows you down. Every lap ends on the Moon, where a bubble carries you back to the Earth. The last lap ends on the Moon.",
+    theme: "space-mode",
     fixedSky: true,
   },
 ];

@@ -39,7 +39,9 @@ export function defaultBindings(): KeyBindings {
     brake: ["KeyS", "ArrowDown"],
     left: ["KeyA", "ArrowLeft"],
     right: ["KeyD", "ArrowRight"],
-    handbrake: ["Space"],
+    // Right Shift next to the arrows: most laptop keyboards can't send
+    // ↑ + ← + Space together (key ghosting), but modifier keys never ghost.
+    handbrake: ["Space", "ShiftRight"],
     shiftUp: ["KeyE", "ShiftLeft"],
     shiftDown: ["KeyQ", "ControlLeft"],
     camera: ["KeyC", "KeyV"],
@@ -69,6 +71,7 @@ export function addNewDefaults(b: KeyBindings): KeyBindings {
   if (!used.has("KeyV") && b.camera.length < 2) b.camera.push("KeyV");
   if (!used.has("KeyL") && b.lights.length === 0) b.lights.push("KeyL");
   if (!used.has("KeyF") && b.weapon.length === 0) b.weapon.push("KeyF");
+  if (!used.has("ShiftRight") && b.handbrake.length < 2) b.handbrake.push("ShiftRight");
   return b;
 }
 

@@ -106,6 +106,7 @@ export class ReplayPlayer {
     const step = Math.max(1, Math.round(110 / spline.spacing));
     for (let k = 0, side = 1; k < spline.count; k += step, side = -side) {
       const s = spline.samples[k];
+      if (s.gap) continue;
       const flat = Math.hypot(s.right.x, s.right.z) || 1;
       const off = s.width / 2 + runoff + 5;
       const x = s.pos.x + (s.right.x / flat) * off * side;

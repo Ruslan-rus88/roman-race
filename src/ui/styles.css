@@ -574,6 +574,15 @@ input[type="range"] { accent-color: var(--gold); }
 .setup.ocean-mode .panel { border-color: rgba(90, 200, 240, 0.4); }
 .setup.ocean-mode .opt.on { border-color: #5fd4ff; background: rgba(40, 170, 230, 0.2); box-shadow: 0 0 0 1px #5fd4ff inset; }
 .setup.ocean-mode .map-note { color: #b5ecff; }
+/* Space */
+.map-card.space-mode { background: radial-gradient(circle at 78% 22%, rgba(255, 220, 140, 0.35), transparent 22%), radial-gradient(circle at 20% 85%, rgba(70, 120, 255, 0.35), transparent 40%), linear-gradient(160deg, rgba(60, 30, 120, 0.55), rgba(3, 4, 16, 0.95) 70%); border-color: rgba(170, 140, 255, 0.6); }
+.map-card.space-mode:hover { box-shadow: 0 0 28px rgba(150, 110, 255, 0.6); }
+.map-card.space-mode .map-name { color: #d7c8ff; text-shadow: 0 0 14px rgba(140, 90, 255, 0.8); }
+.setup.space-mode { background: radial-gradient(ellipse at top right, rgba(255, 210, 120, 0.18), transparent 45%), radial-gradient(ellipse at bottom left, rgba(60, 110, 255, 0.25), transparent 55%), radial-gradient(ellipse at center, rgba(16, 8, 40, 0.6), rgba(2, 2, 10, 0.94)); }
+.setup.space-mode h2 { color: #d7c8ff; text-shadow: 0 0 18px rgba(140, 90, 255, 0.8); }
+.setup.space-mode .panel { border-color: rgba(160, 130, 255, 0.4); }
+.setup.space-mode .opt.on { border-color: #a98bff; background: rgba(120, 80, 255, 0.2); box-shadow: 0 0 0 1px #a98bff inset; }
+.setup.space-mode .map-note { color: #d9ceff; }
 
 /* ---------- Coins and boost pads */
 .hud-coins .val { color: #ffd54f; }

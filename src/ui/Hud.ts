@@ -166,6 +166,7 @@ export class Hud {
     let minZ = Infinity;
     let maxZ = -Infinity;
     for (const s of spline.samples) {
+      if (s.gap) continue;
       minX = Math.min(minX, s.pos.x);
       maxX = Math.max(maxX, s.pos.x);
       minZ = Math.min(minZ, s.pos.z);
@@ -175,12 +176,22 @@ export class Hud {
     const s = size / Math.max(maxX - minX, maxZ - minZ);
     this.mapXf = { s, ox: 12 + (size - (maxX - minX) * s) / 2 - minX * s, oz: 12 + (size - (maxZ - minZ) * s) / 2 + maxZ * s };
     const p = new Path2D();
-    spline.samples.forEach((smp, i) => {
+    // An open road (Space) is drawn from its start to its end, without the gap.
+    const n = spline.count;
+    const from = spline.hasGap ? spline.onRoad(spline.startIndex - Math.round(200 / spline.spacing)) : 0;
+    let pen = false;
+    for (let i = 0; i < n; i++) {
+      const smp = spline.samples[(from + i) % n];
+      if (smp.gap) {
+        pen = false;
+        continue;
+      }
       const [x, y] = this.toMap(smp.pos.x, smp.pos.z);
-      if (i === 0) p.moveTo(x, y);
+      if (!pen) p.moveTo(x, y);
       else p.lineTo(x, y);
-    });
-    p.closePath();
+      pen = true;
+    }
+    if (!spline.hasGap) p.closePath();
     // The track outline never changes: draw it once, then copy it each frame.
     const bg = document.createElement("canvas");
     bg.width = this.map.width;

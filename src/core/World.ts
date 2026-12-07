@@ -15,6 +15,8 @@ import { Trackside } from "../tracks/Trackside";
 import { Antarctica } from "../tracks/Antarctica";
 import { Volcano } from "../tracks/Volcano";
 import { Ocean } from "../tracks/Ocean";
+import { Space, spaceFloor } from "../tracks/Space";
+import { buildSpaceTrack } from "../tracks/SpaceTrack";
 import { SkidMarks, Sparks, createParticleTexture } from "../graphics/Effects";
 import type { SurfaceId } from "../physics/Surfaces";
 import type { CarVisual } from "../vehicles/CarVisual";
@@ -46,6 +48,8 @@ export class World {
   volcano: Volcano | null = null;
   /** The glass tube and the sea round it (Ocean only) */
   ocean: Ocean | null = null;
+  /** Planets, bubbles, ships and rockets (Space only) */
+  space: Space | null = null;
 
   private constructor(
     readonly engine: AbstractEngine,
@@ -94,20 +98,22 @@ export class World {
     w.camera = camera;
 
     await progress(0.38, "Laying the asphalt");
-    const track = buildTrack(scene, def, spline, quality);
+    const inSpace = !!def.environment.space;
+    const spaceTrack = inSpace ? buildSpaceTrack(scene, def, spline, quality) : null;
+    const track = spaceTrack ?? buildTrack(scene, def, spline, quality);
     w.track = track;
     w.trackside = new Trackside(scene, def, spline);
 
-    await progress(0.55, "Shaping the coast");
-    const terrain = buildTerrain(scene, def, spline, quality.terrainResolution);
+    await progress(0.55, inSpace ? "Rolling out the road to the Moon" : "Shaping the coast");
+    const terrain = inSpace ? spaceFloor(scene) : buildTerrain(scene, def, spline, quality.terrainResolution);
     w.terrain = terrain;
     camera.groundAt = terrain.heightAt;
 
     const polar = def.environment.fauna === "penguins";
     const volcanic = def.environment.lavaLevel !== undefined;
     const undersea = def.environment.waterSurface !== undefined;
-    await progress(0.75, polar ? "Waking the penguins" : volcanic ? "Cooling the basalt" : undersea ? "Growing the coral" : "Planting the olive groves");
-    const decor = decorate(scene, def, spline, terrain, quality);
+    await progress(0.75, polar ? "Waking the penguins" : volcanic ? "Cooling the basalt" : undersea ? "Growing the coral" : inSpace ? "Lighting the stars" : "Planting the olive groves");
+    const decor = inSpace ? { casters: [] } : decorate(scene, def, spline, terrain, quality);
     if (polar) {
       w.fauna = new Antarctica(scene, def, spline, terrain, quality);
       for (const m of w.fauna.casters) env.addShadowCaster(m, false);
@@ -127,6 +133,11 @@ export class World {
     if (undersea) {
       await progress(0.92, "Filling the sea");
       w.ocean = new Ocean(scene, def, spline, terrain, quality, tex, def.id);
+    }
+    if (spaceTrack) {
+      await progress(0.92, "Fuelling the rockets");
+      w.space = new Space(scene, def, spline, spaceTrack, quality, tex);
+      for (const m of w.space.casters) env.addShadowCaster(m, false);
     }
     w.skids = new SkidMarks(scene, quality.skidmarkCapacity);
     w.sparks = new Sparks(scene, tex);
@@ -158,7 +169,7 @@ export class World {
       // The scenery's materials never change from here on: freezing them skips
       // the per-draw readiness checks and uniform uploads (CPU time on every
       // frame). Cars, pick-ups and everything animated stay live.
-      const animated = new Set([...w.trackside.animatedMaterials, ...env.animatedMaterials, ...w.weatherFx.animatedMaterials, ...(w.volcano?.animatedMaterials ?? []), ...(w.ocean?.animatedMaterials ?? [])]);
+      const animated = new Set([...w.trackside.animatedMaterials, ...env.animatedMaterials, ...w.weatherFx.animatedMaterials, ...(w.volcano?.animatedMaterials ?? []), ...(w.ocean?.animatedMaterials ?? []), ...(w.space?.animatedMaterials ?? [])]);
       for (const m of scene.materials) if (!animated.has(m)) m.freeze();
     }
     await progress(1, "Ready");
@@ -170,7 +181,7 @@ export class World {
     if (!body) return "asphalt";
     if (body === this.terrain.body) {
       const t = this.def.environment.terrain;
-      return t === "desert" || t === "volcano" ? "dirt" : t === "antarctic" ? "snow" : t === "ocean" ? "sand" : "grass";
+      return t === "desert" || t === "volcano" ? "dirt" : t === "antarctic" ? "snow" : t === "ocean" ? "sand" : t === "space" ? "asphalt" : "grass";
     }
     const s = this.track.surfaceOf(body);
     return this.def.environment.icyRoad && (s === "asphalt" || s === "curb") ? "iceRoad" : s;
@@ -189,6 +200,7 @@ export class World {
     if (cam && this.fauna) this.fauna.update(dt, cam.globalPosition);
     if (cam && this.volcano) this.volcano.update(dt, cam.globalPosition);
     if (cam && this.ocean) this.ocean.update(dt, cam.globalPosition);
+    if (cam && this.space) this.space.update(dt, cam.globalPosition);
     if (cam) this.weatherFx.update(dt, cam.globalPosition, cam.getDirection(Vector3.Forward()));
   }
 
@@ -217,6 +229,7 @@ export class World {
     this.fauna?.dispose();
     this.volcano?.dispose();
     this.ocean?.dispose();
+    this.space?.dispose();
     this.post.dispose();
     this.env.dispose();
     this.scene.dispose();

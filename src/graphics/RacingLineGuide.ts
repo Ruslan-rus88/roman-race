@@ -20,6 +20,7 @@ export class RacingLineGuide {
     const nrm: number[] = [];
     for (let k = 0; k < spline.count; k += step) {
       const s = spline.samples[k];
+      if (s.gap) continue;
       const p = line.points[k];
       const t = s.tangent;
       const r = s.right;

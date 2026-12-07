@@ -62,14 +62,17 @@ export class Trackside {
     private readonly def: TrackDef,
     private readonly spline: TrackSpline,
   ) {
-    const taken: number[] = [0]; // distances already used (start arch)
+    const taken: number[] = [0, spline.startDist]; // distances already used (start arch)
+    // Split the race route: the whole lap, or (Space) from the start to the finish.
+    const route = spline.length - spline.startDist;
     for (const f of CHECKPOINT_FRACTIONS) {
-      const k = this.straightestNear(f * spline.length, 70);
+      const k = this.straightestNear(spline.startDist + f * route, 70);
       this.checkpoints.push({ dist: spline.samples[k].dist, sample: k });
       taken.push(spline.samples[k].dist);
       this.buildGate(k, this.checkpoints.length);
     }
-    this.buildBanners(taken);
+    // No banners in space (nothing to stand them on).
+    if (!spline.hasGap) this.buildBanners(taken);
     for (const m of this.meshes) {
       m.isPickable = false;
       if (!m.name.startsWith("cpRing")) m.freezeWorldMatrix();

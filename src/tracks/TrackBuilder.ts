@@ -22,7 +22,7 @@ import type { QualityPreset } from "../graphics/Quality";
 import { lookRotation } from "../core/MathUtil";
 
 /** One cross-section vertex: lateral offset (m, + = right), height (m), texture u. */
-interface ProfilePoint {
+export interface ProfilePoint {
   lat: number;
   h: number;
   u: number;
@@ -42,7 +42,7 @@ export interface BuiltTrack {
 }
 
 /** Builds a strip mesh by sweeping a cross-section along the track samples. */
-function buildStrip(
+export function buildStrip(
   name: string,
   scene: Scene,
   samples: TrackSample[],
@@ -112,7 +112,7 @@ function buildStrip(
 }
 
 /** Splits sample indices into contiguous runs where `pred` holds (handles wrap-around). */
-function runs(n: number, pred: (k: number) => boolean): number[][] {
+export function runs(n: number, pred: (k: number) => boolean): number[][] {
   const out: number[][] = [];
   let cur: number[] = [];
   let start = 0;

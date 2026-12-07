@@ -971,7 +971,8 @@ export class Menus {
     s.innerHTML = `<h2>Controls & driving aids</h2>
       <div class="controls-grid">
         <section class="panel keys-panel"><h3>Keyboard</h3><div class="key-table"></div><div class="menu-row key-tools"></div>
-          <p class="hint">Click a key to change it, then press the new key (Esc cancels). Each key does one thing.</p></section>
+          <p class="hint">Click a key to change it, then press the new key (Esc cancels). Each key does one thing.</p>
+          <p class="hint">Laptop keyboards often can't send ↑ + ← + Space together (the turn or the handbrake is lost, sometimes with a beep). Use W A S D, or Right Shift for the handbrake.</p></section>
         <div class="controls-col">
           <section class="panel settings-grid one">
             <h3>Steering</h3>

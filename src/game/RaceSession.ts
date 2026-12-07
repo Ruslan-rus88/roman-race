@@ -10,6 +10,8 @@ import { BOOST_TIME, Pickups, type CoinKind } from "./Pickups";
 import { Hazards, PUDDLE_SLOWDOWN } from "./Hazards";
 import { BURN_TIME, LavaDrops } from "./LavaDrops";
 import { OceanLeaks } from "./OceanLeaks";
+import { Asteroids } from "./Asteroids";
+import { ARRIVAL_DIST, BUBBLE_DIST } from "../tracks/Space";
 import { Weapons, hitsAll, type WeaponId } from "./Weapons";
 import type { DifficultyDef } from "./Difficulty";
 import { AIDriver, AI_NAMES, type RaceCarState } from "../ai/AIDriver";
@@ -172,6 +174,12 @@ export class RaceSession {
   onLavaBurn: () => void = () => undefined;
   /** Ocean: leaks from the tube roof and fish on the road */
   readonly leaks: OceanLeaks | null = null;
+  /** Space: asteroids falling on the road */
+  readonly asteroids: Asteroids | null = null;
+  /** The player was slowed by an asteroid (`direct`: hit by it, else drove through its crater) */
+  onAsteroid: (direct: boolean) => void = () => undefined;
+  /** Space: the bubble on the Moon carried the player back to the Earth */
+  onBubble: () => void = () => undefined;
   readonly replay: ReplayRecorder;
   /** Physics steps since the start (for sampling) */
   private steps = 0;
@@ -193,7 +201,21 @@ export class RaceSession {
     this.pickups = new Pickups(world.scene, spline, config.track.key);
     const env = world.def.environment;
     const undersea = env.waterSurface !== undefined;
-    this.hazards = new Hazards(world.scene, spline, config.track.key, this.pickups.used, world.quality, world.particleTexture, env.lavaLevel === undefined && !undersea, !undersea);
+    this.hazards = new Hazards(world.scene, spline, config.track.key, this.pickups.used, world.quality, world.particleTexture, env.lavaLevel === undefined && !undersea && !env.space, !undersea && !env.space);
+    if (world.space) {
+      const rocks = (this.asteroids = new Asteroids(world.scene, spline, world.quality, world.particleTexture));
+      rocks.onHit = (car, direct) => {
+        if (!car.isPlayer) return;
+        this.audio.impact(direct ? 0.9 : 0.4);
+        if (!direct) this.audio.fireRoar(1.2);
+        this.input.rumble(direct ? 0.8 : 0.45, direct ? 350 : 200);
+        this.onAsteroid(direct);
+      };
+      rocks.onImpact = (p) => {
+        const d = Vector3.Distance(p, world.camera.camera.position);
+        if (d < 110) this.audio.asteroid(1 - d / 110);
+      };
+    }
     if (world.ocean) {
       const leaks = (this.leaks = new OceanLeaks(world.scene, spline, world.ocean.leakSites, world.quality, world.particleTexture));
       leaks.onPuddle = (car) => {
@@ -279,8 +301,9 @@ export class RaceSession {
       const near = spline.nearest(node.position.x, node.position.y, node.position.z);
       state.trackIndex = near.index;
       state.lateral = near.lateral;
-      // Cars behind the start line begin with negative progress.
-      state.progress = near.dist > spline.length / 2 ? near.dist - spline.length : near.dist;
+      // Cars behind the start line begin with negative progress (relative to it
+      // when the start is not the finish line: Space).
+      state.progress = spline.startDist + spline.delta(spline.startDist, near.dist);
       const car: RaceCar = {
         id,
         name: isPlayer ? config.playerName || "You" : config.aiNames?.[aiIndex] ?? names[slot % names.length],
@@ -384,6 +407,11 @@ export class RaceSession {
         this.lastCount = n;
         this.onCountdown(n);
         this.audio.beep(n === 0 ? 1320 : 660, n === 0 ? 0.5 : 0.18, 0.3);
+        // Space: the rocket beside the grid lifts off with the start.
+        if (n === 2 && this.world.space) {
+          this.world.space.launchPadRocket();
+          this.audio.fireRoar(6);
+        }
       }
       if (this.time >= 0) {
         this.phase = "racing";
@@ -397,7 +425,10 @@ export class RaceSession {
     const hold: VehicleInput = emptyInput();
     for (const car of active) {
       let input: VehicleInput;
-      car.vehicle.parked = this.phase === "countdown";
+      // Space: a car that has finished stops on the Moon.
+      const parkOnMoon = car.finished && !!this.world.space;
+      car.vehicle.parked = this.phase === "countdown" || parkOnMoon;
+      if (parkOnMoon) car.vehicle.speedCap = Math.max(0, Math.min(car.vehicle.speedCap, car.vehicle.absSpeed) - 14 * dt);
       if (this.phase === "countdown") input = hold;
       else if (car.ai) {
         // A car held by a weapon isn't stuck: no reset to the track for it.
@@ -600,6 +631,13 @@ export class RaceSession {
       }
     }
 
+    // Space: past the finish line on the Moon, the bubble carries a car still
+    // racing back to the start on the Earth (the last lap ends on the Moon).
+    if (this.world.space && !car.finished && near.dist >= BUBBLE_DIST && near.dist < BUBBLE_DIST + 90) {
+      this.beamToEarth(car, near.lateral, near.dist);
+      return;
+    }
+
     // Upside down or far outside the track -> reset.
     const up = car.vehicle.node.getWorldMatrix().getRow(1)!;
     if (up.y < 0.3 && car.vehicle.absSpeed < 3) car.upsideDown += dt;
@@ -700,7 +738,8 @@ export class RaceSession {
 
   resetCar(car: RaceCar): void {
     const spline = this.world.spline;
-    const idx = (car.state.trackIndex - 3 + spline.count) % spline.count;
+    // (Never into the stretch with no road: Space.)
+    const idx = spline.onRoad((car.state.trackIndex - 3 + spline.count) % spline.count);
     const s = spline.sample(idx);
     const lat = car.ai ? this.world.line.offsets[idx] : 0;
     const pos = new Vector3(s.pos.x + s.right.x * lat, s.pos.y + s.right.y * lat + car.def.cogHeight + 0.4, s.pos.z + s.right.z * lat);
@@ -713,6 +752,68 @@ export class RaceSession {
       this.world.camera.snap();
       this.input.reset();
       for (let i = 0; i < 4; i++) this.world.skids.lift(`${car.id}${i}`);
+    }
+  }
+
+  /**
+   * Space: moves a car from the bubble on the Moon to the start on the Earth,
+   * at the same speed and in the same lane, a little past the start line.
+   * Its progress counts the stretch with no road as driven.
+   */
+  private beamToEarth(car: RaceCar, lateral: number, fromDist: number): void {
+    const spline = this.world.spline;
+    const L = spline.length;
+    const base = spline.startDist + ARRIVAL_DIST + Math.max(0, fromDist - BUBBLE_DIST);
+    const place = (extra: number, l: number) => {
+      const k = spline.indexAt(base + extra);
+      const s = spline.sample(k);
+      const right = new Vector3(s.right.x, s.right.y, s.right.z);
+      const up = new Vector3(s.up.x, s.up.y, s.up.z);
+      const room = s.width / 2 - 1.6;
+      const lat = Math.max(-room, Math.min(room, l));
+      const pos = new Vector3(s.pos.x, s.pos.y, s.pos.z).addInPlace(right.scale(lat)).addInPlace(up.scale(car.def.cogHeight + 0.1));
+      // Room to the nearest car (other cars may be passing the start: never on top of one).
+      let clear = Infinity;
+      for (const o of this.runningCars) if (o !== car) clear = Math.min(clear, Vector3.Distance(o.vehicle.node.position, pos));
+      return { k, s, lat, pos, up, clear };
+    };
+    // The same lane and distance if it is free, else the nearest free spot (a little further on or across).
+    let best = place(0, lateral);
+    if (best.clear < 7) {
+      search: for (const extra of [0, 8, 16, 24, 32, 40]) {
+        for (const l of [lateral, lateral - 4.5, lateral + 4.5, lateral - 9, lateral + 9, 0]) {
+          const c = place(extra, l);
+          if (c.clear >= 7) {
+            best = c;
+            break search;
+          }
+          if (c.clear > best.clear) best = c;
+        }
+      }
+    }
+    const { k, s, lat, pos, up } = best;
+    const tangent = new Vector3(s.tangent.x, s.tangent.y, s.tangent.z);
+    const rot = lookRotation(tangent, up);
+    const v = car.vehicle;
+    v.teleport(pos, rot, tangent.scale(Math.max(0, v.speed)));
+    car.state.progress += ((((s.dist - fromDist) % L) + L) % L);
+    car.lastDist = s.dist;
+    car.state.trackIndex = k;
+    car.state.lateral = lat;
+    car.prevPos.copyFrom(pos);
+    car.prevRot.copyFrom(rot);
+    car.pose.position.copyFrom(pos);
+    car.pose.rotationQuaternion?.copyFrom(rot);
+    car.upsideDown = 0;
+    car.ai?.clearStuck();
+    for (let i = 0; i < 4; i++) this.world.skids.lift(`${car.id}${i}`);
+    const cam = this.world.camera.camera.position;
+    const near = car.isPlayer || Vector3.DistanceSquared(pos, cam) < 150 * 150;
+    this.world.space?.beam(near);
+    if (car.isPlayer) {
+      this.world.camera.snap();
+      this.audio.bubble();
+      this.onBubble();
     }
   }
 
@@ -862,6 +963,7 @@ export class RaceSession {
     this.pickups.update(dt, this.time);
     this.hazards.update(dt);
     this.lava?.update(dt, this.runningCars, this.player, this.phase === "racing");
+    this.asteroids?.update(dt, this.runningCars, this.player, this.phase === "racing");
     this.leaks?.update(dt, this.runningCars, this.phase === "racing");
     this.weapons?.update(dt);
     this.guide?.update(this.player.state.trackIndex, pv.absSpeed, this.phase !== "finished" && !this.player.ai);
@@ -897,6 +999,7 @@ export class RaceSession {
     this.hazards.dispose();
     this.lava?.dispose();
     this.leaks?.dispose();
+    this.asteroids?.dispose();
     this.audio.stopRaceLayers();
   }
 }

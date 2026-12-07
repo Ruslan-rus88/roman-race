@@ -1,4 +1,5 @@
 import type { TrackControlPoint } from "./TrackSpline";
+import { SPACE_ROAD } from "./SpaceLayout";
 
 export type TimeOfDay = "morning" | "noon" | "sunset" | "night";
 export type Weather = "clear" | "cloudy" | "rain" | "fog" | "snow";
@@ -22,7 +23,7 @@ export interface EnvironmentDef {
   /** Sea level (m), or null for no water */
   seaLevel: number | null;
   /** Terrain style */
-  terrain: "coastal" | "alpine" | "desert" | "hills" | "antarctic" | "volcano" | "ocean";
+  terrain: "coastal" | "alpine" | "desert" | "hills" | "antarctic" | "volcano" | "ocean" | "space";
   description: string;
   grassColor: [number, number, number];
   rockColor: [number, number, number];
@@ -57,10 +58,16 @@ export interface EnvironmentDef {
   waterSurface?: number;
   /** Extra metres between the road and the scenery (rocks), e.g. to keep them outside the tube */
   decorKeepOut?: number;
+  /**
+   * Space: a one-way road from the Earth to the Moon past the planets, with
+   * nothing under it. Asteroids fall on the road; a bubble past the finish
+   * line carries the cars back to the start. Its own light (the Sun).
+   */
+  space?: boolean;
 }
 
 /** The map lights itself (volcano, ocean): no time of day or weather to pick. */
-export const ownLight = (e: EnvironmentDef): boolean => e.lavaLevel !== undefined || e.waterSurface !== undefined;
+export const ownLight = (e: EnvironmentDef): boolean => e.lavaLevel !== undefined || e.waterSurface !== undefined || !!e.space;
 
 export interface TrackDef {
   id: string;
@@ -206,6 +213,25 @@ export const OCEAN: EnvironmentDef = {
   weathers: ["clear"],
   waterSurface: 92,
   decorKeepOut: 7,
+};
+
+export const SPACE: EnvironmentDef = {
+  id: "space",
+  name: "Space",
+  description: "A road of light from the Earth to the Moon, past Mars, Saturn and Jupiter.",
+  seaLevel: null,
+  terrain: "space",
+  grassColor: [0.2, 0.22, 0.3],
+  rockColor: [0.45, 0.43, 0.42],
+  sandColor: [0.5, 0.5, 0.52],
+  fogDensity: 0.00006,
+  vegetation: 0,
+  ruins: false,
+  flora: {},
+  dryness: 0,
+  snowLine: 9999,
+  weathers: ["clear"],
+  space: true,
 };
 
 /** Via Marina: start on the seafront, climb into the hills, sweep back down. ~3.1 km. */
@@ -388,9 +414,11 @@ export const TRACKS: TrackDef[] = [
   track("volcano", "volcano_cratere_rev", "Cratere", "Reverse", "The crater the other way round, against the flow of the lava.", VOLCANO, reverse(CRATERE), "night", 13, 8),
   track("ocean", "ocean_abisso", "Abisso", "Grand Prix", "Race through a glass tube on the sea bed. Sharks overhead, leaks in the roof, fish on the road.", OCEAN, ABISSO, "noon", 13, 8),
   track("ocean", "ocean_abisso_rev", "Abisso", "Reverse", "The tube the other way round: the hairpin comes first.", OCEAN, reverse(ABISSO), "noon", 13, 8),
+  // One way only: from the Earth to the Moon.
+  track("space", "space_luna", "Earth to Moon", "Grand Prix", "Launch from the Earth, climb past Mars, Saturn and Jupiter and land on the Moon. Asteroids fall on the road.", SPACE, SPACE_ROAD, "noon", 13, 8),
 ];
 
-export const ENVIRONMENTS: EnvironmentDef[] = [COASTAL, HILLS, DESERT, ALPINE, ANTARCTIC, VOLCANO, OCEAN];
+export const ENVIRONMENTS: EnvironmentDef[] = [COASTAL, HILLS, DESERT, ALPINE, ANTARCTIC, VOLCANO, OCEAN, SPACE];
 
 export function getTrack(key: string): TrackDef {
   return TRACKS.find((t) => t.key === key) ?? TRACKS[0];

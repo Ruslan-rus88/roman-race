@@ -80,6 +80,8 @@ export class RacingLine {
     // Radius of curvature from three points (circumcircle).
     const h = 4;
     this.radius = this.points.map((_, k) => {
+      // No road here (Space: the cars are carried across): nothing to slow down for.
+      if (S[k].gap) return 1e5;
       const p0 = this.points[(k - h + n) % n];
       const p1 = this.points[k];
       const p2 = this.points[(k + h) % n];

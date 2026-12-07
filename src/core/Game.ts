@@ -632,6 +632,8 @@ export class Game {
       this.input.rumble(0.15, 40);
     };
     session.onLavaBurn = () => this.hud?.message("🔥 Lava! Your car is burning: −20% speed", 1.8);
+    session.onAsteroid = (direct) => this.hud?.message(direct ? "☄️ Asteroid hit! −40% speed" : "🔥 Burning crater! −22% speed", 1.6);
+    session.onBubble = () => this.hud?.message(`🫧 Back to the Earth! Lap ${Math.min(session.laps, session.player.lapsDone + 1)}/${session.laps}`, 1.8);
     session.onMessage = (text) => this.hud?.message(text, 1.6);
     session.onBoost = () => {
       this.audio.boost();

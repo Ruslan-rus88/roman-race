@@ -93,8 +93,9 @@ export class Pickups {
       const b = S(k + 8);
       return (b.tangent.x - a.tangent.x) * a.right.x + (b.tangent.z - a.tangent.z) * a.right.z;
     };
-    // Keep the start/finish area and the grid clear.
-    const first = Math.round(40 / spline.spacing);
+    // Keep the start/finish area and the grid clear (and, in Space, the
+    // stretch from the finish to the start, which is not raced).
+    const first = spline.startIndex + Math.round(40 / spline.spacing);
     const last = n - Math.round(110 / spline.spacing);
     const used = this.used;
     const free = (k0: number, k1: number) => used.every(([a, b]) => k1 < a || k0 > b);

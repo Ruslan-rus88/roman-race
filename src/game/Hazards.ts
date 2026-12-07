@@ -149,7 +149,7 @@ export class Hazards {
       const b = S(k + 8);
       return (b.tangent.x - a.tangent.x) * a.right.x + (b.tangent.z - a.tangent.z) * a.right.z;
     };
-    const first = Math.round(60 / spline.spacing);
+    const first = spline.startIndex + Math.round(60 / spline.spacing);
     const last = n - Math.round(120 / spline.spacing);
     const free = (k0: number, k1: number) => used.every(([a, b]) => k1 < a || k0 > b);
 

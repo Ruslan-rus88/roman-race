@@ -28,6 +28,17 @@ describe("key bindings", () => {
     expect(b.pause).toContain("Escape");
   });
 
+  it("old saves get Right Shift as a second handbrake key (arrow keys + Space ghost on many keyboards)", () => {
+    const old = { ...defaultBindings(), handbrake: ["Space"] };
+    const save = migrate({ settings: { keyBindings: old, bindingsRevision: 2 } } as never, false);
+    expect(save.settings.keyBindings.handbrake).toEqual(["Space", "ShiftRight"]);
+    // A player who already put Right Shift on something else keeps it there.
+    const taken = { ...defaultBindings(), handbrake: ["Space"], lookBack: ["ShiftRight"] };
+    const kept = migrate({ settings: { keyBindings: taken, bindingsRevision: 2 } } as never, false);
+    expect(kept.settings.keyBindings.handbrake).toEqual(["Space"]);
+    expect(kept.settings.keyBindings.lookBack).toEqual(["ShiftRight"]);
+  });
+
   it("repairs bad or missing data from old saves", () => {
     const b = normalizeBindings({ accelerate: ["KeyI"], left: "nope", extra: 1 });
     expect(b.accelerate).toEqual(["KeyI"]);

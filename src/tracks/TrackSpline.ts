@@ -18,6 +18,13 @@ export interface TrackControlPoint {
   width?: number;
   /** Extra banking (rad, + raises the right edge) on top of the automatic banking */
   bank?: number;
+  /**
+   * No road from this point to the next one (Space: the cars are carried
+   * across by the bubble). The rest of the loop is a one-way road.
+   */
+  gap?: boolean;
+  /** The start line is here. Default: the first point, which is always the finish line. */
+  start?: boolean;
 }
 
 export interface TrackSample {
@@ -34,6 +41,8 @@ export interface TrackSample {
   dist: number;
   /** Signed curvature (1/m): negative = left turn, positive = right turn */
   curvature: number;
+  /** No road here (see TrackControlPoint.gap) */
+  gap: boolean;
 }
 
 export interface NearestResult {
@@ -64,6 +73,11 @@ function catmull(p0: number, p1: number, p2: number, p3: number, t: number): num
 export class TrackSpline {
   readonly samples: TrackSample[] = [];
   readonly length: number;
+  /** Sample and distance of the start line: 0 unless the start is not the finish (Space) */
+  readonly startIndex: number;
+  readonly startDist: number;
+  /** Part of the loop has no road (Space) */
+  readonly hasGap: boolean;
   private readonly grid = new Map<string, number[]>();
   private readonly cell = 24;
 
@@ -75,8 +89,9 @@ export class TrackSpline {
   ) {
     // 1. Dense evaluation of the closed spline.
     const n = points.length;
-    const dense: { p: V3; w: number; b: number }[] = [];
+    const dense: { p: V3; w: number; b: number; g: boolean }[] = [];
     const steps = 60;
+    const startPoint = Math.max(0, points.findIndex((p) => p.start));
     for (let i = 0; i < n; i++) {
       const p0 = points[(i - 1 + n) % n];
       const p1 = points[i];
@@ -88,6 +103,7 @@ export class TrackSpline {
           p: v(catmull(p0.x, p1.x, p2.x, p3.x, t), catmull(p0.y, p1.y, p2.y, p3.y, t), catmull(p0.z, p1.z, p2.z, p3.z, t)),
           w: (p1.width ?? defaultWidth) + ((p2.width ?? defaultWidth) - (p1.width ?? defaultWidth)) * (t * t * (3 - 2 * t)),
           b: (p1.bank ?? 0) + ((p2.bank ?? 0) - (p1.bank ?? 0)) * (t * t * (3 - 2 * t)),
+          g: !!p1.gap,
         });
       }
     }
@@ -103,7 +119,7 @@ export class TrackSpline {
 
     // 3. Uniform resampling.
     let j = 0;
-    const raw: { p: V3; w: number; b: number }[] = [];
+    const raw: { p: V3; w: number; b: number; g: boolean }[] = [];
     for (let k = 0; k < count; k++) {
       const d = k * step;
       while (cum[j + 1] < d) j++;
@@ -114,8 +130,12 @@ export class TrackSpline {
         p: v(a.p.x + (b.p.x - a.p.x) * f, a.p.y + (b.p.y - a.p.y) * f, a.p.z + (b.p.z - a.p.z) * f),
         w: a.w + (b.w - a.w) * f,
         b: a.b + (b.b - a.b) * f,
+        g: a.g,
       });
     }
+    this.startIndex = Math.round(cum[startPoint * steps] / step) % count;
+    this.startDist = this.startIndex * step;
+    this.hasGap = raw.some((r) => r.g);
 
     // 4. Tangents and curvature (smoothed).
     const tangents = raw.map((_, k) => norm(sub(raw[(k + 1) % count].p, raw[(k - 1 + count) % count].p)));
@@ -139,7 +159,7 @@ export class TrackSpline {
       const s = Math.sin(bank);
       const right = norm(v(flatRight.x * c, s, flatRight.z * c));
       const up = norm(cross(t, right));
-      this.samples.push({ pos: raw[k].p, tangent: t, right, up, width: raw[k].w, bank, dist: k * step, curvature: curv[k] });
+      this.samples.push({ pos: raw[k].p, tangent: t, right, up, width: raw[k].w, bank, dist: k * step, curvature: curv[k], gap: raw[k].g });
     }
     // Make sure "up" points up (cross order depends on handedness conventions).
     for (const s of this.samples) {
@@ -242,6 +262,27 @@ export class TrackSpline {
       }
     }
     return { d: Math.sqrt(bestD), index: best };
+  }
+
+  /** The sample with road nearest to `index` along the loop (`index` itself unless it is in the gap). */
+  onRoad(index: number): number {
+    const n = this.samples.length;
+    const k0 = ((index % n) + n) % n;
+    if (!this.samples[k0].gap) return k0;
+    for (let o = 1; o < n; o++) {
+      if (!this.samples[(k0 + o) % n].gap) return (k0 + o) % n;
+      if (!this.samples[(k0 - o + n) % n].gap) return (k0 - o + n) % n;
+    }
+    return k0;
+  }
+
+  /** Is sample `index` on the race route (from the start line to the finish), at least `margin` m from either end? */
+  inRace(index: number, margin = 0): boolean {
+    const n = this.samples.length;
+    const k = ((index % n) + n) % n;
+    const d = k * (this.length / n);
+    if (this.startIndex === 0) return d >= margin && d <= this.length - margin;
+    return d >= this.startDist + margin && d <= this.length - margin;
   }
 
   /** Signed distance along the track from a to b, in (-L/2, L/2]. */

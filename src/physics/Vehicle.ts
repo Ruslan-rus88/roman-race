@@ -148,6 +148,10 @@ export class Vehicle {
   private readonly angVel = new Vector3();
   private readonly fzNominal: number;
   private teleportSteps = 0;
+  /** Moved by teleport(): the next suspension update must not see the jump as motion */
+  private justTeleported = false;
+  /** Velocity to give the car once the teleport is done (a moving teleport) */
+  private pendingVelocity: Vector3 | null = null;
   private prevShiftUp = false;
   private prevShiftDown = false;
 
@@ -359,7 +363,12 @@ export class Vehicle {
     this.body.setLinearVelocity(v);
   }
 
-  teleport(position: Vector3, rotation: Quaternion): void {
+  /**
+   * Moves the car. Stopped, in first gear; or, with `velocity`, still moving
+   * (in the same gear) at that velocity once the move is done: a velocity set
+   * while the body is being moved kicks it into a roll.
+   */
+  teleport(position: Vector3, rotation: Quaternion, velocity?: Vector3): void {
     this.node.position.copyFrom(position);
     if (!this.node.rotationQuaternion) this.node.rotationQuaternion = new Quaternion();
     this.node.rotationQuaternion.copyFrom(rotation);
@@ -368,8 +377,12 @@ export class Vehicle {
     this.body.setLinearVelocity(Vector3.Zero());
     this.body.setAngularVelocity(Vector3.Zero());
     this.teleportSteps = 2;
-    this.drivetrain.gear = 1;
-    this.drivetrain.rpm = this.def.engine.idleRpm;
+    this.justTeleported = true;
+    this.pendingVelocity = velocity ? velocity.clone() : null;
+    if (!velocity) {
+      this.drivetrain.gear = 1;
+      this.drivetrain.rpm = this.def.engine.idleRpm;
+    }
     this.steerAngle = 0;
     for (const w of this.wheels) {
       w.prevCompression = w.compression;
@@ -382,6 +395,10 @@ export class Vehicle {
   step(dt: number, input: VehicleInput): void {
     if (this.teleportSteps > 0 && --this.teleportSteps === 0) {
       this.body.setPrestepType(PhysicsPrestepType.DISABLED);
+      if (this.pendingVelocity) {
+        this.body.setLinearVelocity(this.pendingVelocity);
+        this.pendingVelocity = null;
+      }
     }
     const def = this.def;
     const node = this.node;
@@ -537,8 +554,11 @@ export class Vehicle {
         w.grounded = false;
         w.compression = 0;
       }
+      // Just moved somewhere else: no damper kick from the old compression.
+      if (this.justTeleported) w.prevCompression = w.compression;
       w.hubOffset = s.restLength - w.compression;
     }
+    this.justTeleported = false;
 
     // ---- Per-wheel forces
     const driveShare = this.driveShares();
