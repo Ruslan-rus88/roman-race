@@ -116,6 +116,15 @@ h1, h2, h3, .brand, .loading-title { font-family: Georgia, "Times New Roman", se
 .swatch.on { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(227, 176, 75, 0.4); }
 .swatch.locked::after { content: "🔒"; position: absolute; right: -6px; bottom: -6px; font-size: 12px; filter: drop-shadow(0 1px 1px #000); }
 .swatch.locked:not(.on) { opacity: 0.75; }
+.swatch.glass { border-radius: 8px; }
+.swatch.rim { box-shadow: inset 0 0 0 7px rgba(0, 0, 0, 0.55), inset 0 0 0 9px rgba(255, 255, 255, 0.15); }
+.swatch.rim.on { box-shadow: inset 0 0 0 7px rgba(0, 0, 0, 0.55), inset 0 0 0 9px rgba(255, 255, 255, 0.15), 0 0 0 3px rgba(227, 176, 75, 0.4); }
+.swatch.glow { box-shadow: 0 0 10px 1px var(--glow); }
+.swatch.glow.on { box-shadow: 0 0 0 3px rgba(227, 176, 75, 0.4), 0 0 12px 2px var(--glow); }
+.swatch.glow.animated { animation: glow-spin 3s linear infinite; }
+@keyframes glow-spin { to { filter: hue-rotate(360deg); } }
+.swatch.glow-off { background: linear-gradient(135deg, transparent 45%, #e74c3c 45%, #e74c3c 55%, transparent 55%), #1b1d21; }
+@media (prefers-reduced-motion: reduce) { .swatch.glow.animated { animation: none; } }
 /* Start/Back stay visible while the options scroll (short phone screens). */
 .setup-foot {
   display: flex; gap: 12px; justify-content: flex-end; width: min(1100px, 100%);
@@ -388,6 +397,8 @@ body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::aft
 .gs-state.price { color: var(--gold); }
 .gs-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .gs-tab.on { border-color: var(--gold); background: rgba(227, 176, 75, 0.25); }
+/* An open drawer covers the right side: the car info and buttons move into the space left of it. */
+.garage-show.drawer-open .gs-info { align-self: flex-start; width: calc(100% - min(390px, 100vw - 24px) - 12px); }
 .gs-dots { display: flex; gap: 6px; }
 .gs-dot { width: 10px; height: 10px; padding: 0; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.12); cursor: pointer; }
 .gs-dot.owned { background: rgba(127, 217, 154, 0.55); }
@@ -415,9 +426,8 @@ body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::aft
 .paint-bar small { display: block; color: var(--muted); font-size: 12px; }
 .rating { position: relative; display: inline-block; font-size: 20px; line-height: 1; letter-spacing: 3px; color: rgba(255, 255, 255, 0.2); white-space: nowrap; }
 .rating-on { position: absolute; left: 0; top: 0; overflow: hidden; color: var(--gold); text-shadow: 0 0 8px rgba(227, 176, 75, 0.5); }
-/* Narrow screens: the car info moves into the space left of the open drawer. */
+/* Narrow screens: no tagline beside the open drawer. */
 @media (max-width: 1000px) {
-  .garage-show.drawer-open .gs-info { align-self: flex-start; width: calc(100% - min(390px, 100vw - 24px) - 12px); }
   .garage-show.drawer-open .gs-tag { display: none; }
 }
 /*
@@ -443,8 +453,10 @@ body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::aft
   .gs-rating { gap: 6px; flex-wrap: wrap; }
   .rating { font-size: 14px; letter-spacing: 2px; }
   .gs-state { font-size: 12px; }
-  .gs-actions { flex-direction: column; flex-wrap: nowrap; gap: 6px; }
-  .gs-actions .btn { width: 100%; padding: 7px 10px; font-size: 14px; }
+  /* Six drawers and Buy/Select: two columns of buttons, Buy/Select across both. */
+  .gs-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .gs-actions .btn { width: 100%; padding: 6px 6px; font-size: 13px; }
+  .gs-actions .btn.primary { grid-column: 1 / -1; }
   .gs-dots { padding-bottom: calc(4px + var(--safe-b)); }
   .gs-drawer { top: calc(52px + var(--safe-t)); width: min(340px, 46vw); }
   /* With a drawer open the arrows would sit on the car: swipe, or close the drawer. */

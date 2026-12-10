@@ -1,5 +1,5 @@
 // Photographs every car from several angles on the menu scene (for checking
-// the car models). Usage: node tools/car-shots.mjs [carId] [--trees]
+// the car models). Usage: node tools/car-shots.mjs [carId|id,id|all] [--trees] [--lights]
 // Screenshots go to .playwright/car-<id>-<view>.png
 import { createServer } from "vite";
 import { chromium } from "playwright-core";
@@ -12,6 +12,7 @@ if (process.platform === "win32") root = root[0].toUpperCase() + root.slice(1);
 const out = path.join(root, ".playwright");
 const only = process.argv.find((a, i) => i >= 2 && !a.startsWith("--"));
 const trees = process.argv.includes("--trees");
+const lights = process.argv.includes("--lights");
 const exe = ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find((p) => fs.existsSync(p));
 
 const server = await createServer({ root, server: { port: 5193 }, logLevel: "error" });
@@ -27,7 +28,16 @@ await page.evaluate(() => {
   document.querySelectorAll(".banner-box").forEach((b) => b.remove());
 });
 
-const views = trees
+const views = lights
+  ? {
+      front34: [3.4, 1.25, 4.4, 0, 0.45, 0],
+      rear34: [-3.6, 1.4, -4.6, 0, 0.45, 0],
+      headlight: [1.9, 0.95, 4.1, 0.55, 0.5, 1.9],
+      taillight: [-1.9, 1.05, -4.1, -0.55, 0.6, -1.9],
+      "headlight-off": [1.9, 0.95, 4.1, 0.55, 0.5, 1.9],
+      "taillight-off": [-1.9, 1.05, -4.1, -0.55, 0.6, -1.9],
+    }
+  : trees
   ? { trees1: [6, 2.2, -14, 0, 3, 20], trees2: [-20, 6, 10, 10, 4, 40] }
   : {
       front34: [3.4, 1.25, 4.4, 0, 0.45, 0],
@@ -37,7 +47,8 @@ const views = trees
       rear: [0, 1.1, -6, 0, 0.55, 0],
       wheel: [2.2, 0.55, 2.6, 0.8, 0.35, 1.3],
     };
-const cars = only ? [only] : ["gladius", "aurelia", "praetor"];
+const allCars = ["gladius", "aurelia", "praetor", "fiora", "centurion", "vesta", "lupa", "vulcano", "titan", "squalo", "pipistrello", "grsport"];
+const cars = only === "all" ? allCars : only ? only.split(",") : ["gladius", "aurelia", "praetor"];
 for (const id of cars) {
   await page.evaluate((carId) => {
     const g = window.romanRace;
@@ -49,7 +60,7 @@ for (const id of cars) {
   await page.waitForTimeout(1500);
   for (const [name, [x, y, z, tx, ty, tz]] of Object.entries(views)) {
     await page.evaluate(
-      ([x, y, z, tx, ty, tz]) => {
+      ([x, y, z, tx, ty, tz, name]) => {
         const g = window.romanRace;
         const node = g.showcaseNode;
         const m = node.getWorldMatrix();
@@ -60,8 +71,9 @@ for (const id of cars) {
         cam.position.copyFrom(pos);
         cam.setTarget(target);
         cam.fov = 0.75;
+        g.showcaseCar?.setHeadlights(!name.endsWith("-off"));
       },
-      [x, y, z, tx, ty, tz],
+      [x, y, z, tx, ty, tz, name],
     );
     await page.waitForTimeout(700);
     await page.screenshot({ path: path.join(out, `car-${id}-${name}.png`) });

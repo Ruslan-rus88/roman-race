@@ -1,0 +1,577 @@
+import { DynamicTexture, Scene, Texture } from "@babylonjs/core";
+
+/**
+ * Headlight and tail-light designs. Every car has its own pair: the lens
+ * outline is drawn into the texture (the rest is transparent, alpha-tested),
+ * so a lamp can be a teardrop, a pair of round lamps, an arrow, a hexagon…
+ * instead of the shape of the body patch it sits on. Drawing is done in
+ * metres on the lamp itself, so circles stay round on any car.
+ */
+
+type Ctx = CanvasRenderingContext2D;
+type Pt = [number, number];
+
+export type HeadStyle = "blade" | "oval" | "twinRound" | "hex" | "almond" | "pixel" | "chevron" | "quad" | "arrow" | "fang" | "square";
+export type TailStyle = "cShape" | "round" | "hex" | "lines" | "slats" | "pixel" | "wing" | "bar";
+
+export interface LightStyle {
+  head: HeadStyle;
+  tail: TailStyle;
+}
+
+/** The lights of each car (a car not listed gets the first design). */
+export const CAR_LIGHTS: Record<string, LightStyle> = {
+  gladius: { head: "blade", tail: "cShape" },
+  aurelia: { head: "oval", tail: "round" },
+  praetor: { head: "hex", tail: "hex" },
+  fiora: { head: "almond", tail: "lines" },
+  centurion: { head: "twinRound", tail: "slats" },
+  vesta: { head: "pixel", tail: "pixel" },
+  lupa: { head: "chevron", tail: "wing" },
+  vulcano: { head: "quad", tail: "bar" },
+  titan: { head: "twinRound", tail: "round" },
+  squalo: { head: "arrow", tail: "lines" },
+  pipistrello: { head: "fang", tail: "wing" },
+  grsport: { head: "square", tail: "slats" },
+};
+
+export function carLights(id: string): LightStyle {
+  return CAR_LIGHTS[id] ?? CAR_LIGHTS.gladius;
+}
+
+/** Body patch every headlight is drawn on: stations t0..t1, section indices s0..s1 (side → hood). */
+export const HEAD_PATCH = { t0: 0.885, t1: 0.996, s0: 7.5, s1: 11.8 };
+
+/** Headlight designs with a thin LED bar across the nose between the lamps. */
+export const NOSE_BAR: ReadonlySet<HeadStyle> = new Set(["pixel", "quad"]);
+
+/**
+ * Tail lamp strip of each design: height (m), where it starts on the rear face
+ * (fraction of the half width from the centre), how far it wraps onto the
+ * sides (station) and whether a light bar joins the two lamps.
+ */
+export const TAIL_LAYOUT: Record<TailStyle, { height: number; inner: number; wrap: number; bar: boolean }> = {
+  cShape: { height: 0.16, inner: 0.42, wrap: 0.05, bar: false },
+  round: { height: 0.18, inner: 0.42, wrap: 0.025, bar: false },
+  hex: { height: 0.16, inner: 0.4, wrap: 0.04, bar: false },
+  lines: { height: 0.15, inner: 0.36, wrap: 0.06, bar: false },
+  slats: { height: 0.15, inner: 0.32, wrap: 0.03, bar: false },
+  pixel: { height: 0.13, inner: 0.3, wrap: 0.05, bar: true },
+  wing: { height: 0.16, inner: 0.4, wrap: 0.06, bar: false },
+  bar: { height: 0.11, inner: 0.3, wrap: 0.05, bar: true },
+};
+
+// ---------------------------------------------------------------------------
+// Drawing
+
+const HEAD = { led: "#e6ebf2", lit: "#ffffff", glow: "rgba(170, 205, 255, 0.95)" };
+const TAIL = { led: "#c0281c", lit: "#ff2a14", glow: "rgba(255, 30, 10, 0.95)" };
+
+/**
+ * Draws one lamp in metres: x along the lamp (headlight: rear → front;
+ * tail light: inner end → corner → side), y up (0 at the bottom edge).
+ * `lit` draws the emissive layer: only what glows, on black.
+ */
+class Pen {
+  constructor(
+    readonly ctx: Ctx,
+    readonly L: number,
+    readonly H: number,
+    readonly lit: boolean,
+    readonly kind: typeof HEAD,
+    /** Tail lights: where the lamp turns round the corner (m) */
+    readonly corner = L,
+  ) {}
+
+  /** Point from fractions of the lamp size. */
+  P = (fx: number, fy: number): Pt => [fx * this.L, fy * this.H];
+
+  private glowOn(px: number): void {
+    if (!this.lit) return;
+    this.ctx.shadowColor = this.kind.glow;
+    this.ctx.shadowBlur = px;
+  }
+
+  private glowOff(): void {
+    this.ctx.shadowBlur = 0;
+    this.ctx.shadowColor = "transparent";
+  }
+
+  /** LED strip along a polyline (width in m). */
+  led(pts: Pt[], w: number): void {
+    const c = this.ctx;
+    c.beginPath();
+    c.moveTo(pts[0][0], pts[0][1]);
+    for (const p of pts.slice(1)) c.lineTo(p[0], p[1]);
+    c.lineWidth = w;
+    c.lineJoin = "round";
+    c.lineCap = "round";
+    c.strokeStyle = this.lit ? this.kind.lit : this.kind.led;
+    this.glowOn(10);
+    c.stroke();
+    this.glowOff();
+  }
+
+  /** LED strip along a path built by `build` (curves). */
+  ledPath(build: (c: Ctx) => void, w: number): void {
+    const c = this.ctx;
+    c.beginPath();
+    build(c);
+    c.lineWidth = w;
+    c.lineCap = "round";
+    c.strokeStyle = this.lit ? this.kind.lit : this.kind.led;
+    this.glowOn(10);
+    c.stroke();
+    this.glowOff();
+  }
+
+  /** Filled LED shape. */
+  ledFill(build: (c: Ctx) => void): void {
+    const c = this.ctx;
+    c.beginPath();
+    build(c);
+    c.fillStyle = this.lit ? this.kind.lit : this.kind.led;
+    this.glowOn(8);
+    c.fill();
+    this.glowOff();
+  }
+
+  /** LED ring (halo) of radius r. */
+  ring(x: number, y: number, r: number, w: number): void {
+    this.ledPath((c) => c.arc(x, y, r, 0, Math.PI * 2), w);
+  }
+
+  /** Chrome reflector bowl (dark when lit). */
+  bowl(build: (c: Ctx) => void, x: number, y: number, r: number): void {
+    const c = this.ctx;
+    c.beginPath();
+    build(c);
+    if (this.lit) {
+      c.fillStyle = this.kind === HEAD ? "#05070a" : "#1a0000";
+    } else {
+      const g = c.createRadialGradient(x, y + r * 0.3, r * 0.1, x, y, r);
+      g.addColorStop(0, this.kind === HEAD ? "#f2f4f8" : "#8a2a22");
+      g.addColorStop(0.55, this.kind === HEAD ? "#9ba3ad" : "#5a1410");
+      g.addColorStop(1, this.kind === HEAD ? "#3c434c" : "#2a0606");
+      c.fillStyle = g;
+    }
+    c.fill();
+  }
+
+  /** Projector lens: glass ball in a chrome ring; lit, a white-blue glow. */
+  lens(x: number, y: number, r: number): void {
+    const c = this.ctx;
+    this.bowl((k) => k.arc(x, y, r, 0, Math.PI * 2), x, y, r);
+    c.beginPath();
+    c.arc(x, y, r * 0.68, 0, Math.PI * 2);
+    if (this.lit) {
+      const g = c.createRadialGradient(x, y, 0, x, y, r * 0.68);
+      g.addColorStop(0, "#ffffff");
+      g.addColorStop(0.55, "#dfe9ff");
+      g.addColorStop(1, "#6f8fd0");
+      c.fillStyle = g;
+      this.glowOn(12);
+    } else {
+      const g = c.createRadialGradient(x - r * 0.2, y + r * 0.25, r * 0.05, x, y, r * 0.68);
+      g.addColorStop(0, "#ffffff");
+      g.addColorStop(0.25, "#7d8794");
+      g.addColorStop(1, "#14171b");
+      c.fillStyle = g;
+    }
+    c.fill();
+    this.glowOff();
+  }
+
+  /** Small square LED projector (side s). */
+  cube(x: number, y: number, s: number): void {
+    const c = this.ctx;
+    c.beginPath();
+    roundRect(c, x - s / 2, y - s / 2, s, s, s * 0.18);
+    if (this.lit) c.fillStyle = "#05070a";
+    else c.fillStyle = "#aab2bc";
+    c.fill();
+    c.beginPath();
+    roundRect(c, x - s * 0.34, y - s * 0.34, s * 0.68, s * 0.68, s * 0.12);
+    if (this.lit) {
+      c.fillStyle = "#ffffff";
+      this.glowOn(10);
+    } else {
+      const g = c.createLinearGradient(x, y - s / 2, x, y + s / 2);
+      g.addColorStop(0, "#1a1e23");
+      g.addColorStop(1, "#5b6470");
+      c.fillStyle = g;
+    }
+    c.fill();
+    this.glowOff();
+  }
+
+  /** A part that is not lit by the position lights (reversing light, indicator). */
+  dark(build: (c: Ctx) => void, color: string): void {
+    const c = this.ctx;
+    c.beginPath();
+    build(c);
+    c.fillStyle = this.lit ? "#000" : color;
+    c.fill();
+  }
+}
+
+function roundRect(c: Ctx, x: number, y: number, w: number, h: number, r: number): void {
+  r = Math.min(r, w / 2, h / 2);
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
+}
+
+/** Polygon with rounded corners (radius r in m) added to the current path. */
+function roundPoly(c: Ctx, pts: Pt[], r: number): void {
+  const n = pts.length;
+  const m: Pt = [(pts[n - 1][0] + pts[0][0]) / 2, (pts[n - 1][1] + pts[0][1]) / 2];
+  c.moveTo(m[0], m[1]);
+  for (let i = 0; i < n; i++) {
+    const p = pts[i];
+    const q = pts[(i + 1) % n];
+    const lim = Math.min(Math.hypot(q[0] - p[0], q[1] - p[1]), Math.hypot(p[0] - pts[(i + n - 1) % n][0], p[1] - pts[(i + n - 1) % n][1])) * 0.45;
+    c.arcTo(p[0], p[1], q[0], q[1], Math.min(r, lim));
+  }
+  c.closePath();
+}
+
+const circle = (x: number, y: number, r: number) => (c: Ctx) => {
+  c.moveTo(x + r, y);
+  c.arc(x, y, r, 0, Math.PI * 2);
+};
+
+interface Design {
+  /** Adds the lens outline(s) to the current path. */
+  outline(c: Ctx, p: Pen): void;
+  /** Lenses and LEDs inside the outline. */
+  draw(p: Pen): void;
+}
+
+const pts = (p: Pen, list: [number, number][]): Pt[] => list.map(([x, y]) => p.P(x, y));
+
+const HEADS: Record<HeadStyle, Design> = {
+  // Swept blade: two projectors under an L-shaped LED eyebrow.
+  blade: {
+    outline: (c, p) => roundPoly(c, pts(p, [[0.04, 0.78], [0.5, 0.9], [0.985, 0.93], [0.99, 0.5], [0.9, 0.27], [0.6, 0.33], [0.3, 0.5]]), 0.018),
+    draw: (p) => {
+      const r = Math.min(0.048, p.H * 0.14);
+      p.lens(...p.P(0.62, 0.58), r);
+      p.lens(...p.P(0.82, 0.6), r);
+      p.led(pts(p, [[0.12, 0.76], [0.5, 0.85], [0.93, 0.87], [0.95, 0.42]]), 0.014);
+    },
+  },
+  // Grand tourer: a tilted oval with a big projector in an LED halo.
+  oval: {
+    outline: (c, p) => {
+      const [x, y] = p.P(0.55, 0.55);
+      c.ellipse(x, y, p.L * 0.43, p.H * 0.37, 0.12, 0, Math.PI * 2);
+    },
+    draw: (p) => {
+      const [x, y] = p.P(0.55, 0.55);
+      p.bowl((c) => c.ellipse(x, y, p.L * 0.39, p.H * 0.32, 0.12, 0, Math.PI * 2), x, y, p.L * 0.4);
+      const r = Math.min(0.07, p.H * 0.24);
+      const [lx, ly] = p.P(0.7, 0.56);
+      p.ring(lx, ly, r * 1.25, 0.01);
+      p.lens(lx, ly, r);
+      p.lens(...p.P(0.36, 0.58), r * 0.6);
+      p.ledPath((c) => c.ellipse(x, y, p.L * 0.39, p.H * 0.31, 0.12, Math.PI * 0.62, Math.PI * 0.95), 0.009);
+    },
+  },
+  // Retro pair of round lamps with LED halo rings.
+  twinRound: {
+    outline: (c, p) => {
+      const r = Math.min(p.L * 0.21, p.H * 0.42);
+      for (const fx of [0.3, 0.73]) circle(...p.P(fx, 0.52), r)(c);
+    },
+    draw: (p) => {
+      const r = Math.min(p.L * 0.21, p.H * 0.42);
+      for (const fx of [0.3, 0.73]) {
+        const [x, y] = p.P(fx, 0.52);
+        p.bowl(circle(x, y, r * 0.92), x, y, r);
+        p.ring(x, y, r * 0.76, 0.009);
+        p.lens(x, y, r * 0.46);
+      }
+    },
+  },
+  // Rally hexagon: three LED cubes above a light strip.
+  hex: {
+    outline: (c, p) => roundPoly(c, pts(p, [[0.05, 0.52], [0.2, 0.9], [0.9, 0.92], [0.99, 0.55], [0.88, 0.14], [0.2, 0.13]]), 0.012),
+    draw: (p) => {
+      const s = Math.min(0.06, p.H * 0.2);
+      for (const fx of [0.42, 0.6, 0.78]) p.cube(...p.P(fx, 0.6), s);
+      p.led(pts(p, [[0.18, 0.3], [0.86, 0.28], [0.94, 0.52]]), 0.012);
+    },
+  },
+  // Teardrop: one big projector, LED along the lower curve.
+  almond: {
+    outline: (c, p) => {
+      const P = p.P;
+      c.moveTo(...P(0.03, 0.72));
+      c.bezierCurveTo(...P(0.35, 0.99), ...P(0.8, 0.98), ...P(0.97, 0.8));
+      c.bezierCurveTo(...P(1.02, 0.5), ...P(0.95, 0.16), ...P(0.75, 0.14));
+      c.bezierCurveTo(...P(0.45, 0.14), ...P(0.2, 0.45), ...P(0.03, 0.72));
+      c.closePath();
+    },
+    draw: (p) => {
+      const P = p.P;
+      const r = Math.min(0.075, p.H * 0.26);
+      p.lens(...P(0.72, 0.56), r);
+      p.lens(...P(0.44, 0.64), r * 0.55);
+      p.ledPath((c) => {
+        c.moveTo(...P(0.12, 0.66));
+        c.bezierCurveTo(...P(0.3, 0.4), ...P(0.5, 0.24), ...P(0.76, 0.24));
+        c.bezierCurveTo(...P(0.88, 0.24), ...P(0.94, 0.4), ...P(0.95, 0.56));
+      }, 0.011);
+    },
+  },
+  // Electric: a thin full-length LED slit over a pixel-matrix block.
+  pixel: {
+    outline: (c, p) => {
+      roundRect(c, ...p.P(0.02, 0.72), p.L * 0.97, p.H * 0.18, 0.02);
+      roundRect(c, ...p.P(0.42, 0.24), p.L * 0.55, p.H * 0.36, 0.012);
+    },
+    draw: (p) => {
+      p.ledFill((c) => roundRect(c, ...p.P(0.04, 0.76), p.L * 0.93, p.H * 0.1, 0.02));
+      const s = 0.011;
+      const x0 = p.L * 0.45;
+      const x1 = p.L * 0.95;
+      const cols = Math.max(4, Math.floor((x1 - x0) / (s * 1.8)));
+      for (let i = 0; i < cols; i++)
+        for (let j = 0; j < 3; j++) {
+          const x = x0 + ((i + 0.5) / cols) * (x1 - x0);
+          const y = p.H * (0.3 + j * 0.11);
+          p.ledFill((c) => c.rect(x - s / 2, y - s / 2, s, s));
+        }
+    },
+  },
+  // Narrow wedge with a "<" LED and a small projector.
+  chevron: {
+    outline: (c, p) => roundPoly(c, pts(p, [[0.0, 0.86], [0.6, 0.95], [0.99, 0.96], [0.99, 0.38], [0.86, 0.18], [0.55, 0.4]]), 0.01),
+    draw: (p) => {
+      p.lens(...p.P(0.86, 0.66), Math.min(0.045, p.H * 0.15));
+      p.led(pts(p, [[0.1, 0.85], [0.92, 0.9], [0.62, 0.58], [0.88, 0.28]]), 0.013);
+    },
+  },
+  // Hypercar slit with four LED cubes and an LED edge on top.
+  quad: {
+    outline: (c, p) => roundPoly(c, pts(p, [[0.06, 0.6], [0.3, 0.8], [0.99, 0.93], [0.99, 0.42], [0.7, 0.34], [0.3, 0.4]]), 0.01),
+    draw: (p) => {
+      const s = Math.min(0.042, p.H * 0.15);
+      for (let k = 0; k < 4; k++) p.cube(...p.P(0.42 + k * 0.16, 0.55 + k * 0.035), s);
+      p.led(pts(p, [[0.12, 0.62], [0.32, 0.77], [0.97, 0.89]]), 0.011);
+    },
+  },
+  // Arrow pointing forward, a projector at the tip.
+  arrow: {
+    outline: (c, p) => roundPoly(c, pts(p, [[0.0, 0.6], [0.35, 0.88], [0.99, 0.92], [0.99, 0.28], [0.35, 0.32]]), 0.02),
+    draw: (p) => {
+      p.lens(...p.P(0.84, 0.6), Math.min(0.055, p.H * 0.18));
+      p.led(pts(p, [[0.06, 0.6], [0.66, 0.6]]), 0.012);
+      p.led(pts(p, [[0.46, 0.8], [0.68, 0.6], [0.46, 0.4]]), 0.012);
+    },
+  },
+  // Fang: a slanted strip with a hook down at the front.
+  fang: {
+    outline: (c, p) => roundPoly(c, pts(p, [[0.04, 0.86], [0.98, 0.96], [0.99, 0.14], [0.86, 0.05], [0.8, 0.52], [0.2, 0.64]]), 0.01),
+    draw: (p) => {
+      const r = Math.min(0.034, p.L * 0.075);
+      p.lens(...p.P(0.9, 0.62), r);
+      p.lens(...p.P(0.56, 0.74), r * 0.85);
+      p.led(pts(p, [[0.1, 0.82], [0.94, 0.9], [0.92, 0.16]]), 0.012);
+    },
+  },
+  // Boxy: square lamp, four square projectors in an LED frame.
+  square: {
+    outline: (c, p) => roundRect(c, ...p.P(0.08, 0.16), p.L * 0.9, p.H * 0.76, 0.025),
+    draw: (p) => {
+      p.ledPath((c) => roundRect(c, ...p.P(0.13, 0.24), p.L * 0.8, p.H * 0.6, 0.018), 0.011);
+      const s = Math.min(0.06, p.H * 0.19);
+      for (const fx of [0.42, 0.72]) for (const fy of [0.4, 0.66]) p.cube(...p.P(fx, fy), s);
+    },
+  },
+};
+
+const TAILS: Record<TailStyle, Design> = {
+  // "[" of LEDs opening towards the corner, a line along the side, reversing light.
+  cShape: {
+    outline: (c, p) => roundRect(c, 0, p.H * 0.04, p.L, p.H * 0.92, 0.02),
+    draw: (p) => {
+      const cx = p.corner;
+      p.led([[cx, p.H * 0.8], [p.L * 0.08, p.H * 0.8], [p.L * 0.08, p.H * 0.2], [cx, p.H * 0.2]], 0.012);
+      p.led([[cx + 0.03, p.H * 0.5], [p.L - 0.02, p.H * 0.5]], 0.01);
+      p.dark((c) => roundRect(c, p.L * 0.13, p.H * 0.36, p.L * 0.12, p.H * 0.28, 0.008), "#d8d8d8");
+    },
+  },
+  // Two round lamps on each side and a side marker.
+  round: {
+    outline: (c, p) => {
+      const r = p.H * 0.47;
+      for (const f of [0.3, 0.74]) circle(p.corner * f, p.H / 2, r)(c);
+      roundRect(c, p.corner + 0.01, p.H * 0.34, Math.max(0.02, p.L - p.corner - 0.02), p.H * 0.32, 0.01);
+    },
+    draw: (p) => {
+      const r = p.H * 0.47;
+      for (const f of [0.3, 0.74]) {
+        const x = p.corner * f;
+        p.bowl(circle(x, p.H / 2, r * 0.95), x, p.H / 2, r);
+        p.ring(x, p.H / 2, r * 0.72, 0.012);
+        if (f < 0.5) p.dark(circle(x, p.H / 2, r * 0.38), "#dcdcdc");
+        else p.ledFill(circle(x, p.H / 2, r * 0.3));
+      }
+      p.ledFill((c) => roundRect(c, p.corner + 0.02, p.H * 0.42, Math.max(0.01, p.L - p.corner - 0.04), p.H * 0.16, 0.006));
+    },
+  },
+  // Pointed strip with three hexagon LED rings.
+  hex: {
+    outline: (c, p) => roundPoly(c, [[0, p.H / 2], [0.05, p.H * 0.97], [p.L - 0.05, p.H * 0.97], [p.L, p.H / 2], [p.L - 0.05, p.H * 0.03], [0.05, p.H * 0.03]], 0.01),
+    draw: (p) => {
+      const r = p.H * 0.36;
+      for (const f of [0.28, 0.6, 0.9]) {
+        const x = p.corner * f;
+        const hex: Pt[] = [];
+        for (let k = 0; k <= 6; k++) hex.push([x + r * Math.cos((k * Math.PI) / 3), p.H / 2 + r * Math.sin((k * Math.PI) / 3)]);
+        p.led(hex, 0.011);
+      }
+      p.led([[p.corner + 0.03, p.H / 2], [p.L - 0.06, p.H / 2]], 0.01);
+    },
+  },
+  // Three staggered LED lines, like speed lines.
+  lines: {
+    outline: (c, p) => roundRect(c, 0, p.H * 0.05, p.L, p.H * 0.9, 0.015),
+    draw: (p) => {
+      p.led([[0.04, p.H * 0.76], [p.L - 0.02, p.H * 0.76]], 0.012);
+      p.led([[p.L * 0.22, p.H * 0.5], [p.L - 0.02, p.H * 0.5]], 0.01);
+      p.led([[p.L * 0.42, p.H * 0.24], [p.L - 0.02, p.H * 0.24]], 0.01);
+      p.dark((c) => roundRect(c, 0.02, p.H * 0.18, p.L * 0.14, p.H * 0.38, 0.006), "#d8d8d8");
+    },
+  },
+  // Vertical LED slats across the whole lamp.
+  slats: {
+    outline: (c, p) => roundRect(c, 0, p.H * 0.04, p.L, p.H * 0.92, 0.012),
+    draw: (p) => {
+      const step = 0.032;
+      for (let x = 0.03; x < p.L - 0.02; x += step) p.ledFill((c) => c.rect(x - 0.007, p.H * 0.2, 0.014, p.H * 0.6));
+      p.led([[0.02, p.H * 0.88], [p.L - 0.02, p.H * 0.88]], 0.006);
+    },
+  },
+  // Electric: two rows of LED pixels.
+  pixel: {
+    outline: (c, p) => roundRect(c, 0, p.H * 0.06, p.L, p.H * 0.88, 0.012),
+    draw: (p) => {
+      const s = 0.016;
+      for (let x = 0.02; x < p.L - 0.015; x += s * 1.55) for (const fy of [0.3, 0.7]) p.ledFill((c) => c.rect(x, p.H * fy - s / 2, s, s));
+    },
+  },
+  // Wedge with a top line and two diagonals down to the corner.
+  wing: {
+    outline: (c, p) => roundPoly(c, [[0, p.H * 0.96], [p.L, p.H * 0.96], [p.L, p.H * 0.5], [p.corner, p.H * 0.04], [p.corner * 0.25, p.H * 0.04]], 0.01),
+    draw: (p) => {
+      p.led([[0.04, p.H * 0.82], [p.L - 0.02, p.H * 0.82]], 0.012);
+      p.led([[p.corner * 0.35, p.H * 0.82], [p.corner * 0.62, p.H * 0.22], [p.corner * 0.96, p.H * 0.22]], 0.01);
+      p.led([[p.corner * 0.58, p.H * 0.82], [p.corner * 0.82, p.H * 0.42], [p.L - 0.04, p.H * 0.6]], 0.008);
+    },
+  },
+  // Slim lamp, one strong LED line (joined across the car by the light bar).
+  bar: {
+    outline: (c, p) => roundRect(c, 0, p.H * 0.1, p.L, p.H * 0.8, 0.01),
+    draw: (p) => {
+      p.led([[0, p.H * 0.6], [p.L - 0.02, p.H * 0.6]], 0.018);
+      for (let x = p.L * 0.3; x < p.corner; x += 0.05) p.ledFill((c) => c.rect(x, p.H * 0.22, 0.03, p.H * 0.12));
+    },
+  },
+};
+
+function drawLamp(ctx: Ctx, W: number, Hpx: number, L: number, H: number, design: Design, kind: typeof HEAD, lit: boolean, corner?: number): void {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (lit) {
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, W, Hpx);
+  } else ctx.clearRect(0, 0, W, Hpx);
+  // Metres, y up.
+  ctx.setTransform(W / L, 0, 0, -Hpx / H, 0, Hpx);
+  const p = new Pen(ctx, L, H, lit, kind, corner);
+  ctx.beginPath();
+  design.outline(ctx, p);
+  // Housing: dark smoked glass (head: grey, tail: red); lit, only a faint glow for the tail.
+  if (lit) ctx.fillStyle = kind === HEAD ? "#000" : "#3a0303";
+  else {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    if (kind === HEAD) {
+      g.addColorStop(0, "#0b0d10");
+      g.addColorStop(0.6, "#22272d");
+      g.addColorStop(1, "#3b424a");
+    } else {
+      g.addColorStop(0, "#260404");
+      g.addColorStop(0.55, "#3e0808");
+      g.addColorStop(1, "#621414");
+    }
+    ctx.fillStyle = g;
+  }
+  ctx.fill();
+  ctx.save();
+  ctx.clip();
+  design.draw(p);
+  ctx.restore();
+  // Dark bezel round the lens.
+  if (!lit) {
+    ctx.beginPath();
+    design.outline(ctx, p);
+    ctx.lineWidth = 0.006;
+    ctx.strokeStyle = "#050506";
+    ctx.stroke();
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+export interface LampTextures {
+  /** Unlit look, transparent outside the lens (alpha-tested) */
+  albedo: DynamicTexture;
+  /** What glows */
+  emissive: DynamicTexture;
+}
+
+const cache = new WeakMap<Scene, Map<string, LampTextures>>();
+
+function lampTextures(scene: Scene, key: string, W: number, Hpx: number, L: number, H: number, design: Design, kind: typeof HEAD, corner?: number): LampTextures {
+  let map = cache.get(scene);
+  if (!map) {
+    cache.set(scene, (map = new Map()));
+    scene.onDisposeObservable.addOnce(() => cache.delete(scene));
+  }
+  let t = map.get(key);
+  if (!t) {
+    const make = (lit: boolean) => {
+      const tex = new DynamicTexture(`${key}_${lit ? "e" : "a"}`, { width: W, height: Hpx }, scene, true);
+      drawLamp(tex.getContext() as unknown as Ctx, W, Hpx, L, H, design, kind, lit, corner);
+      tex.update(true);
+      tex.hasAlpha = !lit;
+      tex.wrapU = tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+      tex.anisotropicFilteringLevel = 8;
+      return tex;
+    };
+    t = { albedo: make(false), emissive: make(true) };
+    map.set(key, t);
+  }
+  return t;
+}
+
+/** Headlight textures for a lamp of L × H metres (shared by cars with the same design and size). */
+export function headlightTextures(scene: Scene, style: HeadStyle, L: number, H: number): LampTextures {
+  const r = (v: number) => Math.round(v * 50) / 50;
+  L = r(L);
+  H = r(H);
+  return lampTextures(scene, `head_${style}_${L}_${H}`, 512, 256, L, H, HEADS[style], HEAD);
+}
+
+/** Tail-light textures; `corner` is where the lamp turns round the corner (fraction of L). */
+export function taillightTextures(scene: Scene, style: TailStyle, L: number, H: number, corner: number): LampTextures {
+  const r = (v: number) => Math.round(v * 50) / 50;
+  L = r(L);
+  H = r(H);
+  corner = Math.round(corner * 20) / 20;
+  return lampTextures(scene, `tail_${style}_${L}_${H}_${corner}`, 1024, 192, L, H, TAILS[style], TAIL, corner * L);
+}

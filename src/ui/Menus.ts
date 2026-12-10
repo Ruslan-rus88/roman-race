@@ -12,6 +12,9 @@ import { CUSTOM_MAPS, getCustomMap, type CustomMapDef, type CustomMapId } from "
 import { peakPowerKw } from "../physics/Drivetrain";
 import { MAX_UPGRADE_LEVEL, UPGRADES, applyUpgrades, performanceIndex, starRating, upgradeCost } from "../vehicles/Upgrades";
 import { PAINT_PRICES, findPaint, isPaintUnlocked, paintPrice, paintsFor, type PaintTier } from "../vehicles/Paints";
+import { GLASS_PRICE, factoryGlass, glassSwatch, glassesFor, isGlassUnlocked } from "../vehicles/Glass";
+import { FACTORY_RIM, RIM_PRICE, isRimUnlocked, rimSwatch, rimsFor } from "../vehicles/Rims";
+import { GLOWS, GLOW_PRICES, findGlow, glowPrice, glowSwatch, isGlowUnlocked, type GlowTier } from "../vehicles/Underglow";
 import { CAREER, CHAMPIONSHIPS, CHAMPIONSHIP_POINTS, EVENT_TYPE_HELP, EVENT_TYPE_NAMES, type CareerEvent, type ChampionshipDef } from "../game/Career";
 
 /** A custom map id: a quick race on that map's tracks only (see CustomMaps). */
@@ -349,15 +352,25 @@ export class Menus {
   /**
    * Garage: a slide show of every car on the turntable (the 3D car turns
    * behind this screen). Locked cars are a black shape without any details.
-   * Details, Upgrades and Paint open a side drawer so the car stays in view.
+   * Details, Upgrades, Paint, Glass and Underglow open a side drawer so the
+   * car stays in view.
    */
-  showGarage(initialCarId: string, preview: (carId: string, paint: string, locked: boolean) => void, onBack: () => void): void {
+  showGarage(
+    initialCarId: string,
+    preview: (carId: string, look: { paint: string; glass?: string; glow?: string | null; rim?: string }, locked: boolean) => void,
+    onBack: () => void,
+  ): void {
     const g = this.save.data.garage;
     const cars = CARS_BY_CLASS();
     let index = Math.max(0, cars.findIndex((c) => c.id === initialCarId));
-    let drawer: "details" | "upgrades" | "paint" | null = null;
-    /** Paint tried on in the Paint drawer before it is bought */
+    let drawer: "details" | "upgrades" | "paint" | "glass" | "rim" | "glow" | null = null;
+    /** Paint, window tint and underglow tried on before they are bought (null: none) */
     let tryPaint: string | null = null;
+    let tryGlass: string | null = null;
+    let tryGlow: string | null = null;
+    let tryRim: string | null = null;
+    const trying = () => tryPaint !== null || tryGlass !== null || tryGlow !== null || tryRim !== null;
+    const stopTrying = () => (tryPaint = tryGlass = tryGlow = tryRim = null);
     const s = el("div", "screen garage-show");
     s.innerHTML = `
       <div class="gs-head"><div class="gs-back"></div><h2>Garage</h2><div class="credits"></div></div>
@@ -376,19 +389,19 @@ export class Menus {
     const canOpen = (kind: NonNullable<typeof drawer>, car: CarDef) => (kind === "details" ? !hidden(car) : g.owned.includes(car.id));
     const show3d = () => {
       const car = cars[index];
-      preview(car.id, tryPaint ?? savedPaint(car), hidden(car));
+      preview(car.id, { paint: tryPaint ?? savedPaint(car), glass: tryGlass ?? undefined, glow: tryGlow ?? undefined, rim: tryRim ?? undefined }, hidden(car));
     };
     const go = (step: number) => {
       index = (index + step + cars.length) % cars.length;
-      tryPaint = null;
+      stopTrying();
       if (drawer && !canOpen(drawer, cars[index])) drawer = null;
       show3d();
       refresh();
     };
     const open = (kind: typeof drawer) => {
       drawer = drawer === kind ? null : kind;
-      if (tryPaint) {
-        tryPaint = null;
+      if (trying()) {
+        stopTrying();
         show3d();
       }
       refresh();
@@ -426,7 +439,7 @@ export class Menus {
         if (b.disabled) b.title = isHidden ? "Locked car" : "Buy the car first";
         return b;
       };
-      actions.append(tab("details", "Details"), tab("upgrades", "Upgrades"), tab("paint", "Paint"));
+      actions.append(tab("details", "Details"), tab("upgrades", "Upgrades"), tab("paint", "Paint"), tab("glass", "Glass"), tab("rim", "Rims"), tab("glow", "Underglow"));
       if (!owned) {
         const affordable = p.credits >= car.price;
         const b = button(isLocked ? `🔒 Level ${car.unlockLevel}` : `Buy · ${car.price.toLocaleString()} ¢`, () => {
@@ -465,12 +478,31 @@ export class Menus {
       s.classList.toggle("drawer-open", drawer !== null);
       box.innerHTML = "";
       if (!drawer) return;
-      const head = el("div", "gs-drawer-head", `<h3>${drawer === "details" ? "Specifications" : drawer === "upgrades" ? "Upgrades" : "Paint"}</h3>`);
+      const titles = { details: "Specifications", upgrades: "Upgrades", paint: "Paint", glass: "Window tint", rim: "Rims", glow: "Underglow" };
+      const head = el("div", "gs-drawer-head", `<h3>${titles[drawer]}</h3>`);
       head.appendChild(button("✕", () => open(null), "btn ghost small gs-close"));
       const body = el("div", "gs-drawer-body");
       box.append(head, body);
       if (drawer === "details") body.innerHTML = specSheet(car, def, !!Object.values(g.upgrades[car.id] ?? {}).some((v) => v));
       else if (drawer === "upgrades") this.upgradeRows(body, car, refresh);
+      else if (drawer === "glass")
+        this.glassPicker(body, car, () => tryGlass, (id) => {
+          tryGlass = id;
+          show3d();
+          refresh();
+        });
+      else if (drawer === "rim")
+        this.rimPicker(body, car, () => tryRim, (id) => {
+          tryRim = id;
+          show3d();
+          refresh();
+        });
+      else if (drawer === "glow")
+        this.glowPicker(body, car, () => tryGlow, (id) => {
+          tryGlow = id;
+          show3d();
+          refresh();
+        });
       else this.paintPicker(body, car, () => tryPaint, (hex) => {
         tryPaint = hex;
         show3d();
@@ -575,6 +607,144 @@ export class Menus {
       bar.innerHTML = `<div><b>${escapeHtml(current === car.colors.paint ? `${paint?.name ?? "Factory"} (factory)` : paint?.name ?? current)}</b><small>On the car now. 🔒 colors can be tried on before you buy.</small></div>`;
     }
     box.appendChild(bar);
+  }
+
+  /**
+   * Bottom bar of a shop drawer: what is being tried on with Unlock/Cancel,
+   * or what is on the car now.
+   */
+  private shopBar(box: HTMLElement, tryingName: string | null, price: number, buy: () => boolean, cancel: () => void, currentName: string, hint: string): void {
+    const credits = this.save.data.profile.credits;
+    const bar = el("div", "paint-bar");
+    if (tryingName !== null) {
+      bar.innerHTML = `<div><b>${escapeHtml(tryingName)}</b><small>Trying it on: not yours yet</small></div>`;
+      const b = button(`Unlock · ${price.toLocaleString()} ¢`, () => {
+        if (buy()) cancel();
+      }, "btn primary small");
+      b.disabled = credits < price;
+      if (b.disabled) b.title = `You need ${(price - credits).toLocaleString()} ¢ more.`;
+      bar.append(b, button("Cancel", cancel, "btn ghost small"));
+    } else bar.innerHTML = `<div><b>${escapeHtml(currentName)}</b><small>${escapeHtml(hint)}</small></div>`;
+    box.appendChild(bar);
+  }
+
+  /**
+   * A drawer of per-car items with one on the car (window tints, rims): the
+   * factory one is free, the others are unlocked per car and can be tried on first.
+   */
+  private itemPicker<T extends { id: string; name: string }>(
+    box: HTMLElement,
+    o: {
+      title: string;
+      price: number;
+      items: T[];
+      swatch: (item: T) => string;
+      cls: string;
+      factory: string;
+      isOpen: (id: string) => boolean;
+      current: string;
+      trying: string | null;
+      tryOn: (id: string | null) => void;
+      /** Buys (when locked) and puts it on */
+      choose: (id: string) => boolean;
+      hint: string;
+    },
+  ): void {
+    box.appendChild(el("h4", "", `${o.title} <small>${o.price.toLocaleString()} ¢ each</small>`));
+    const row = el("div", "swatches");
+    for (const item of o.items) {
+      const open = o.isOpen(item.id);
+      const b = el("button", `swatch ${o.cls}` + (open ? "" : " locked") + (item.id === o.current ? " on" : ""));
+      b.type = "button";
+      b.style.setProperty("--paint", o.swatch(item));
+      b.title = open ? item.name : `${item.name} · ${o.price.toLocaleString()} ¢`;
+      b.setAttribute("aria-label", b.title);
+      b.addEventListener("click", () => {
+        if (!open) return o.tryOn(item.id);
+        o.choose(item.id);
+        o.tryOn(null);
+      });
+      row.appendChild(b);
+    }
+    box.appendChild(row);
+    const name = (id: string) => o.items.find((i) => i.id === id)?.name ?? id;
+    const t = o.trying;
+    this.shopBar(box, t ? name(t) : null, o.price, () => !!t && o.choose(t), () => o.tryOn(null), `${name(o.current)}${o.current === o.factory ? " (factory)" : ""}`, o.hint);
+  }
+
+  private glassPicker(box: HTMLElement, car: CarDef, trying: () => string | null, tryOn: (id: string | null) => void): void {
+    const g = this.save.data.garage;
+    this.itemPicker(box, {
+      title: "Window tints",
+      price: GLASS_PRICE,
+      items: glassesFor(car),
+      swatch: glassSwatch,
+      cls: "glass",
+      factory: factoryGlass(car),
+      isOpen: (id) => isGlassUnlocked(car, g.tints[car.id], id),
+      current: trying() ?? this.save.glassOf(car.id),
+      trying: trying(),
+      tryOn,
+      choose: (id) => this.save.unlockGlass(car.id, id),
+      hint: "On the car now. 🔒 tints can be tried on before you buy.",
+    });
+  }
+
+  private rimPicker(box: HTMLElement, car: CarDef, trying: () => string | null, tryOn: (id: string | null) => void): void {
+    const g = this.save.data.garage;
+    this.itemPicker(box, {
+      title: "Rim colors",
+      price: RIM_PRICE,
+      items: rimsFor(car),
+      swatch: rimSwatch,
+      cls: "rim",
+      factory: FACTORY_RIM,
+      isOpen: (id) => isRimUnlocked(g.wheels[car.id], id),
+      current: trying() ?? this.save.rimOf(car.id),
+      trying: trying(),
+      tryOn,
+      choose: (id) => this.save.unlockRim(car.id, id),
+      hint: "On the car now. 🔒 rims can be tried on before you buy.",
+    });
+  }
+
+  /** Underglow drawer: neon colours and animated ones, bought per car; one is on (or none). */
+  private glowPicker(box: HTMLElement, car: CarDef, trying: () => string | null, tryOn: (id: string | null) => void): void {
+    const g = this.save.data.garage;
+    const saved = this.save.glowOf(car.id);
+    const current = trying() ?? saved;
+    const off = el("button", "swatch glow-off" + (current === null ? " on" : ""));
+    off.type = "button";
+    off.title = "Off";
+    off.setAttribute("aria-label", "Underglow off");
+    off.addEventListener("click", () => {
+      this.save.setGlow(car.id, null);
+      tryOn(null);
+    });
+    for (const tier of ["neon", "animated"] as GlowTier[]) {
+      box.appendChild(el("h4", "", `${tier === "neon" ? "Neon colors" : "Animated"} <small>${GLOW_PRICES[tier].toLocaleString()} ¢ each</small>`));
+      const row = el("div", "swatches");
+      if (tier === "neon") row.appendChild(off);
+      for (const glow of GLOWS.filter((x) => x.tier === tier)) {
+        const open = isGlowUnlocked(g.glows[car.id], glow.id);
+        const b = el("button", "swatch glow" + (tier === "animated" ? " animated" : "") + (open ? "" : " locked") + (glow.id === current ? " on" : ""));
+        b.type = "button";
+        b.style.setProperty("--paint", glowSwatch(glow));
+        b.style.setProperty("--glow", glow.colors[0]);
+        b.title = open ? glow.name : `${glow.name} · ${GLOW_PRICES[glow.tier].toLocaleString()} ¢`;
+        b.setAttribute("aria-label", b.title);
+        b.addEventListener("click", () => {
+          if (!open) return tryOn(glow.id);
+          this.save.setGlow(car.id, glow.id);
+          tryOn(null);
+        });
+        row.appendChild(b);
+      }
+      box.appendChild(row);
+    }
+    const t = trying();
+    this.shopBar(box, t ? findGlow(t)?.name ?? t : null, t ? glowPrice(t) : 0, () => !!t && this.save.unlockGlow(car.id, t), () => tryOn(null),
+      saved ? findGlow(saved)?.name ?? saved : "Off", "Neon under the car: brightest at night. 🔒 ones can be tried on first.");
   }
 
   /** List of owned cars allowed in an event (class ≤ maxClass). */

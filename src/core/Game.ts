@@ -71,6 +71,8 @@ export class Game {
   private inGarage = false;
   /** The showcase car is a locked one: shown as a black silhouette */
   private showcaseLocked = false;
+  /** Window tint and underglow on the turntable car (the Garage may be trying some on) */
+  private showcaseLook: { carId: string; glass: string; glow: string | null; rim: string } | null = null;
   private setup: SetupChoice;
   private lastConfig: RaceConfig | null = null;
   private activity: Activity = { kind: "quick" };
@@ -281,7 +283,8 @@ export class Game {
     this.showcaseSpin = new TransformNode("showcaseSpin", this.world.scene);
     this.showcaseSpin.parent = this.showcaseNode;
     this.showcaseSpin.rotation.y = this.showcaseYaw;
-    this.showcaseCar = new CarVisual(this.world.scene, def, this.showcaseSpin, this.setup.paint, "showcase");
+    const look = this.showcaseLook?.carId === def.id ? this.showcaseLook : { glass: this.save.glassOf(def.id), glow: this.save.glowOf(def.id), rim: this.save.rimOf(def.id) };
+    this.showcaseCar = new CarVisual(this.world.scene, def, this.showcaseSpin, this.setup.paint, "showcase", { glass: look.glass, glow: look.glow, rim: look.rim });
     this.showcaseCar.setSilhouette(this.showcaseLocked);
     this.world.env.addShadowCaster(this.showcaseCar.body, false);
     for (let k = 0; k < 4; k++) {
@@ -308,10 +311,15 @@ export class Game {
     this.showcase = null;
   }
 
-  /** Shows another car (or paint) on the menu turntable; `locked` shows it as a black silhouette. */
-  private previewCar(carId: string, paint?: string, locked = false): void {
+  /**
+   * Shows another car (or paint, window tint, underglow) on the menu
+   * turntable; `locked` shows it as a black silhouette. What is not given is
+   * what the player has on that car.
+   */
+  private previewCar(carId: string, paint?: string, locked = false, glass?: string, glow?: string | null, rim?: string): void {
     const p = paint ?? this.save.data.garage.paint[carId] ?? getCar(carId).colors.paint;
     this.showcaseLocked = locked;
+    this.showcaseLook = { carId, glass: glass ?? this.save.glassOf(carId), glow: glow === undefined ? this.save.glowOf(carId) : glow, rim: rim ?? this.save.rimOf(carId) };
     if (carId !== this.setup.carId || !this.showcaseCar) {
       this.setup.carId = carId;
       this.setup.paint = p;
@@ -319,6 +327,9 @@ export class Game {
     } else {
       this.setup.paint = p;
       this.showcaseCar.setPaint(p);
+      this.showcaseCar.setGlass(this.showcaseLook.glass);
+      this.showcaseCar.setUnderglow(this.showcaseLook.glow);
+      this.showcaseCar.setRim(this.showcaseLook.rim);
       this.showcaseCar.setSilhouette(locked);
     }
   }
@@ -372,7 +383,7 @@ export class Game {
     // The car turns on the turntable; the camera holds still.
     this.inGarage = true;
     if (this.showcase) this.showcase.speed = 0;
-    this.menus.showGarage(this.setup.carId, (id, paint, locked) => this.previewCar(id, paint, locked), () => {
+    this.menus.showGarage(this.setup.carId, (id, look, locked) => this.previewCar(id, look.paint, locked, look.glass, look.glow, look.rim), () => {
       this.inGarage = false;
       if (this.showcase) this.showcase.speed = 0.12;
       const g = this.save.data.garage;
@@ -471,12 +482,15 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- Race lifecycle
-  private baseConfig(carId: string): Pick<RaceConfig, "carId" | "paint" | "manualGearbox" | "upgrades" | "assists" | "steeringLimiter" | "steerRateScale"> {
+  private baseConfig(carId: string): Pick<RaceConfig, "carId" | "paint" | "glass" | "underglow" | "rim" | "manualGearbox" | "upgrades" | "assists" | "steeringLimiter" | "steerRateScale"> {
     const g = this.save.data.garage;
     const st = this.save.data.settings;
     return {
       carId,
       paint: g.paint[carId] ?? getCar(carId).colors.paint,
+      glass: this.save.glassOf(carId),
+      underglow: this.save.glowOf(carId),
+      rim: this.save.rimOf(carId),
       manualGearbox: st.manualGearbox,
       upgrades: g.upgrades[carId],
       assists: st.assistMode === "custom" ? st.customAssists : undefined,

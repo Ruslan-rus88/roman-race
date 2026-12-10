@@ -2,6 +2,7 @@ import { DynamicTexture, Scene, Texture } from "@babylonjs/core";
 import type { BodyFrame } from "./CarBody";
 import { SEC } from "./CarBody";
 import type { CarDef } from "./CarDefinitions";
+import { factoryGlass, findGlass } from "./Glass";
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -278,7 +279,7 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
  * Cabin shell: painted roof and pillars, tinted glass for the windshield,
  * side and rear windows, black trims and a sun strip.
  */
-export function cabinTexture(scene: Scene, def: CarDef, vRight: number[], paint: string, accent: string): DynamicTexture {
+export function cabinTexture(scene: Scene, def: CarDef, vRight: number[], paint: string, accent: string, tint = factoryGlass(def)): DynamicTexture {
   const W = 512;
   const H = 256;
   const c = def.body.cabin;
@@ -291,11 +292,10 @@ export function cabinTexture(scene: Scene, def: CarDef, vRight: number[], paint:
     ctx.fillStyle = paint;
     ctx.fillRect(0, 0, W, H);
     const glass = ctx.createLinearGradient(0, 0, W, 0);
-    // The sport car's glass is bright blue, like the drawing it came from.
-    const blue = def.special === "sport";
-    glass.addColorStop(0, blue ? "#0d47a1" : "#0b1016");
-    glass.addColorStop(0.5, blue ? "#2f7fe0" : "#141c25");
-    glass.addColorStop(1, blue ? "#0d47a1" : "#0b1016");
+    const g = findGlass(tint) ?? findGlass(factoryGlass(def))!;
+    glass.addColorStop(0, g.edge);
+    glass.addColorStop(0.5, g.mid);
+    glass.addColorStop(1, g.edge);
     const vRoof = vRight[3];
     const poly = (pts: [number, number][], color: string | CanvasGradient, mirror = true) => {
       for (const left of mirror ? [false, true] : [false]) {
@@ -359,112 +359,6 @@ export function cabinTexture(scene: Scene, def: CarDef, vRight: number[], paint:
       }
     }
   });
-}
-
-/** Swept LED headlight: dark housing, projectors and a daytime-running-light strip. */
-export function headlightTextures(scene: Scene): { albedo: DynamicTexture; emissive: DynamicTexture } {
-  const W = 256;
-  const H = 128;
-  // u along the car (rear → front), v from the side (0) up to the hood edge (1).
-  const draw = (ctx: Ctx, lit: boolean) => {
-    ctx.fillStyle = lit ? "#000" : "#151719";
-    ctx.fillRect(0, 0, W, H);
-    if (!lit) {
-      const g = ctx.createLinearGradient(0, 0, 0, H);
-      g.addColorStop(0, "#3a3f45");
-      g.addColorStop(1, "#0d0f11");
-      ctx.fillStyle = g;
-      ctx.fillRect(6, 6, W - 12, H - 12);
-    }
-    // Projector lenses
-    for (const [x, r] of [
-      [W * 0.62, 20],
-      [W * 0.84, 17],
-    ]) {
-      const g = ctx.createRadialGradient(x, H * 0.5, 2, x, H * 0.5, r);
-      g.addColorStop(0, lit ? "#ffffff" : "#f4f6ff");
-      g.addColorStop(0.6, lit ? "#aac4ff" : "#9aa7b8");
-      g.addColorStop(1, lit ? "#000" : "#2a2f35");
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(x, H * 0.5, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // LED strip along the lower edge, turning up at the front (an "L").
-    ctx.fillStyle = lit ? "#ffffff" : "#e9eef7";
-    ctx.fillRect(W * 0.18, H * 0.12, W * 0.78, 9);
-    ctx.fillRect(W * 0.94, H * 0.12, 9, H * 0.7);
-  };
-  return {
-    albedo: texture(scene, "headlightAlbedo", W, H, (ctx) => draw(ctx, false)),
-    emissive: texture(scene, "headlightEmissive", W, H, (ctx) => draw(ctx, true)),
-  };
-}
-
-/**
- * Tail light: a long horizontal smoked-red lens that wraps around the corner
- * (u: inner end → corner → side, v: bottom → top). Lit, it shows a bright LED
- * contour line along the top that turns down at the inner end, a lower line,
- * and three short LED blades; the reversing light and indicator sit at the
- * inner end and stay dark.
- */
-export function taillightTextures(scene: Scene): { albedo: DynamicTexture; emissive: DynamicTexture } {
-  const W = 512;
-  const H = 64;
-  const round = (ctx: Ctx, x: number, y: number, w: number, h: number, r: number) => {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-    ctx.lineTo(x + w, y + h - r);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-    ctx.lineTo(x + r, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-    ctx.lineTo(x, y + r);
-    ctx.quadraticCurveTo(x, y, x + r, y);
-    ctx.closePath();
-  };
-  const draw = (ctx: Ctx, lit: boolean) => {
-    ctx.fillStyle = lit ? "#000" : "#120707";
-    ctx.fillRect(0, 0, W, H);
-    // Lens body: smoked red, a little lighter at the top (reflection).
-    if (lit) {
-      ctx.fillStyle = "#2a0000";
-      round(ctx, 3, 3, W - 6, H - 6, 10);
-      ctx.fill();
-    } else {
-      const g = ctx.createLinearGradient(0, 0, 0, H);
-      g.addColorStop(0, "#5a1010");
-      g.addColorStop(0.45, "#3a0707");
-      g.addColorStop(1, "#220404");
-      ctx.fillStyle = g;
-      round(ctx, 3, 3, W - 6, H - 6, 10);
-      ctx.fill();
-    }
-    const led = lit ? "#ff2414" : "#b3261c";
-    ctx.fillStyle = led;
-    // Contour: top line over the whole length, down the inner end, lower line.
-    const x0 = W * 0.12;
-    ctx.fillRect(x0, 9, W - x0 - 10, 7);
-    ctx.fillRect(x0, 9, 7, H - 24);
-    ctx.fillRect(x0, H - 22, W * 0.5, 5);
-    // Three LED blades in the middle of the lens.
-    for (let k = 0; k < 3; k++) ctx.fillRect(W * (0.34 + k * 0.13), 23, W * 0.08, 14);
-    // Soft glow under the LEDs (lit only).
-    if (lit) {
-      ctx.fillStyle = "rgba(255, 40, 20, 0.25)";
-      ctx.fillRect(x0, 16, W - x0 - 10, H - 34);
-    }
-    // Inner end: indicator (amber) above the reversing light (white).
-    ctx.fillStyle = lit ? "#000" : "#c9801e";
-    ctx.fillRect(10, 10, W * 0.085, 20);
-    ctx.fillStyle = lit ? "#000" : "#d9d9d9";
-    ctx.fillRect(10, 34, W * 0.085, 18);
-  };
-  return {
-    albedo: texture(scene, "taillightAlbedo", W, H, (ctx) => draw(ctx, false)),
-    emissive: texture(scene, "taillightEmissive", W, H, (ctx) => draw(ctx, true)),
-  };
 }
 
 /** License plate in an invented "Roman" format. */

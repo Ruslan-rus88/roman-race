@@ -7,6 +7,9 @@ import type { UpgradeLevels } from "../vehicles/Upgrades";
 import { isWeaponId, type WeaponId } from "../game/WeaponDefs";
 import { getCar } from "../vehicles/CarDefinitions";
 import { isPaintUnlocked, paintPrice } from "../vehicles/Paints";
+import { findGlow, glowPrice, isGlowUnlocked } from "../vehicles/Underglow";
+import { GLASS_PRICE, factoryGlass, findGlass, isGlassUnlocked } from "../vehicles/Glass";
+import { FACTORY_RIM, RIM_PRICE, isRimKnown, isRimUnlocked } from "../vehicles/Rims";
 
 export const SAVE_KEY = "romanRace.save.v1";
 export const BACKUP_KEY = SAVE_KEY + ".bak";
@@ -95,6 +98,18 @@ export interface SaveData {
     upgrades: Record<string, UpgradeLevels>;
     /** Paints bought per car (the factory color is always available) */
     colors: Record<string, string[]>;
+    /** Underglows bought per car (ids, see Underglow.ts) */
+    glows: Record<string, string[]>;
+    /** Underglow switched on per car (missing = off) */
+    glow: Record<string, string>;
+    /** Window tints bought per car (the factory tint is always available) */
+    tints: Record<string, string[]>;
+    /** Window tint on each car (missing = factory) */
+    glass: Record<string, string>;
+    /** Rim colours bought per car (the factory rims are always available) */
+    wheels: Record<string, string[]>;
+    /** Rim colour on each car (missing = factory) */
+    rim: Record<string, string>;
   };
   progress: {
     unlockedTracks: string[];
@@ -158,7 +173,7 @@ export function newSave(isMobile = false): SaveData {
     createdAt: now,
     updatedAt: now,
     profile: { name: "Driver", level: 1, xp: 0, credits: 5000, races: 0, wins: 0 },
-    garage: { owned: ["gladius", "fiora", ...FREE_SPECIALS], selected: "gladius", paint: {}, upgrades: {}, colors: {} },
+    garage: { owned: ["gladius", "fiora", ...FREE_SPECIALS], selected: "gladius", paint: {}, upgrades: {}, colors: {}, glows: {}, glow: {}, tints: {}, glass: {}, wheels: {}, rim: {} },
     progress: {
       unlockedTracks: ["coastal", "hills", "desert", "alpine", "antarctic", "volcano", "ocean", "forest", "space"],
       lastDifficulty: "amateur",
@@ -199,7 +214,7 @@ export function migrate(raw: Record<string, unknown>, isMobile: boolean): SaveDa
     ...base,
     ...data,
     profile: { ...base.profile, ...(data.profile ?? {}) },
-    garage: { ...base.garage, ...(data.garage ?? {}), upgrades: { ...(data.garage?.upgrades ?? {}) }, colors: { ...(data.garage?.colors ?? {}) } },
+    garage: { ...base.garage, ...(data.garage ?? {}), upgrades: { ...(data.garage?.upgrades ?? {}) }, colors: { ...(data.garage?.colors ?? {}) }, glows: { ...(data.garage?.glows ?? {}) }, glow: { ...(data.garage?.glow ?? {}) }, tints: { ...(data.garage?.tints ?? {}) }, glass: { ...(data.garage?.glass ?? {}) }, wheels: { ...(data.garage?.wheels ?? {}) }, rim: { ...(data.garage?.rim ?? {}) } },
     progress: { ...base.progress, ...(data.progress ?? {}), career: { ...(data.progress?.career ?? {}) } },
     records: { ...(data.records ?? {}) },
     settings: { ...base.settings, ...(data.settings ?? {}), playerName: cleanName(data.settings?.playerName), customAssists: { ...base.settings.customAssists, ...(data.settings?.customAssists ?? {}) } },
@@ -372,6 +387,75 @@ export class SaveManager {
     g.paint[carId] = hex;
     this.save();
     return true;
+  }
+
+  /** Buys an underglow for a car and switches it on. False if it is unknown or not affordable. */
+  unlockGlow(carId: string, id: string): boolean {
+    const g = this.data.garage;
+    if (!findGlow(id)) return false;
+    if (!isGlowUnlocked(g.glows[carId], id)) {
+      if (!this.spend(glowPrice(id))) return false;
+      (g.glows[carId] ??= []).push(id);
+    }
+    g.glow[carId] = id;
+    this.save();
+    return true;
+  }
+
+  /** Switches a bought underglow on, or the underglow off (null). False if it was not bought. */
+  setGlow(carId: string, id: string | null): boolean {
+    const g = this.data.garage;
+    if (id === null) delete g.glow[carId];
+    else if (!isGlowUnlocked(g.glows[carId], id)) return false;
+    else g.glow[carId] = id;
+    this.save();
+    return true;
+  }
+
+  /** The underglow switched on for a car, or null. */
+  glowOf(carId: string): string | null {
+    const id = this.data.garage.glow[carId];
+    return id && findGlow(id) && isGlowUnlocked(this.data.garage.glows[carId], id) ? id : null;
+  }
+
+  /** Buys a window tint for a car and puts it on. False if it is unknown or not affordable. */
+  unlockGlass(carId: string, id: string): boolean {
+    const g = this.data.garage;
+    const car = getCar(carId);
+    if (!findGlass(id)) return false;
+    if (!isGlassUnlocked(car, g.tints[carId], id)) {
+      if (!this.spend(GLASS_PRICE)) return false;
+      (g.tints[carId] ??= []).push(id);
+    }
+    g.glass[carId] = id;
+    this.save();
+    return true;
+  }
+
+  /** The window tint on a car (its factory tint unless another was bought and put on). */
+  glassOf(carId: string): string {
+    const car = getCar(carId);
+    const id = this.data.garage.glass[carId];
+    return id && findGlass(id) && isGlassUnlocked(car, this.data.garage.tints[carId], id) ? id : factoryGlass(car);
+  }
+
+  /** Buys a rim colour for a car and puts it on. False if it is unknown or not affordable. */
+  unlockRim(carId: string, id: string): boolean {
+    const g = this.data.garage;
+    if (!isRimKnown(id)) return false;
+    if (!isRimUnlocked(g.wheels[carId], id)) {
+      if (!this.spend(RIM_PRICE)) return false;
+      (g.wheels[carId] ??= []).push(id);
+    }
+    g.rim[carId] = id;
+    this.save();
+    return true;
+  }
+
+  /** The rim colour on a car (its factory rims unless others were bought and put on). */
+  rimOf(carId: string): string {
+    const id = this.data.garage.rim[carId];
+    return id && isRimKnown(id) && isRimUnlocked(this.data.garage.wheels[carId], id) ? id : FACTORY_RIM;
   }
 
   /** Stores a career result if it is better than the previous one. Returns the stars gained. */

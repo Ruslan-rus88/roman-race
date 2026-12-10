@@ -49,6 +49,10 @@ export interface RaceConfig {
   track: TrackDef;
   carId: string;
   paint: string;
+  /** The player's window tint, underglow and rim colour (Garage) */
+  glass?: string;
+  underglow?: string | null;
+  rim?: string;
   difficulty: DifficultyDef;
   laps: number;
   opponents: number;
@@ -291,7 +295,7 @@ export class RaceSession {
       const pose = new TransformNode(`carPose_${id}`, world.scene);
       pose.position.copyFrom(node.position);
       pose.rotationQuaternion = node.rotationQuaternion.clone();
-      const visual = new CarVisual(world.scene, def, pose, paint, id);
+      const visual = new CarVisual(world.scene, def, pose, paint, id, isPlayer ? { glass: config.glass, glow: config.underglow, rim: config.rim } : {});
       visual.setDetailDistance(world.quality.carDetailDistance);
       // Night: a light pool on the road ahead, except for the player when the
       // scene has a real headlight for them.

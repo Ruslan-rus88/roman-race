@@ -3,12 +3,14 @@ import type { CarDef } from "./CarDefinitions";
 import { findPaint } from "./Paints";
 import type { Vehicle } from "../physics/Vehicle";
 import { BodyFrame, buildBodyMesh, buildCabinMesh, buildRearLamp, buildSurfacePatch, endFaceZ, sideXAt } from "./CarBody";
-import { brakeDiscTexture, cabinTexture, grilleTexture, headlightTextures, liveryTexture, plateTexture, signTexture, taillightTextures, tireTexture, ventTexture } from "./CarTextures";
+import { brakeDiscTexture, cabinTexture, grilleTexture, liveryTexture, plateTexture, signTexture, tireTexture, ventTexture } from "./CarTextures";
+import { HEAD_PATCH, NOSE_BAR, TAIL_LAYOUT, carLights, headlightTextures, taillightTextures } from "./CarLights";
+import { factoryGlass } from "./Glass";
+import { rimFor } from "./Rims";
+import { findGlow, glowColorAt, type GlowDef } from "./Underglow";
 
 /** Textures shared by every car in a scene. */
 interface SharedTextures {
-  head: ReturnType<typeof headlightTextures>;
-  tail: ReturnType<typeof taillightTextures>;
   grille: Texture;
   vent: Texture;
   tire: Texture;
@@ -18,7 +20,7 @@ const shared = new WeakMap<Scene, SharedTextures>();
 function sharedTextures(scene: Scene): SharedTextures {
   let s = shared.get(scene);
   if (!s) {
-    s = { head: headlightTextures(scene), tail: taillightTextures(scene), grille: grilleTexture(scene), vent: ventTexture(scene), tire: tireTexture(scene), disc: brakeDiscTexture(scene) };
+    s = { grille: grilleTexture(scene), vent: ventTexture(scene), tire: tireTexture(scene), disc: brakeDiscTexture(scene) };
     shared.set(scene, s);
     scene.onDisposeObservable.addOnce(() => shared.delete(scene));
   }
@@ -87,6 +89,57 @@ function beamMaterial(scene: Scene): StandardMaterial {
   beamMats.set(scene, m);
   scene.onDisposeObservable.addOnce(() => beamMats.delete(scene));
   return m;
+}
+
+/**
+ * Underglow light pool: white, soft round the car's footprint (the quad is
+ * 0.7 m bigger than the car on every side). Tinted per car by its material.
+ */
+const glowTextures = new WeakMap<Scene, DynamicTexture>();
+function glowPoolTexture(scene: Scene): DynamicTexture {
+  let tex = glowTextures.get(scene);
+  if (tex) return tex;
+  const W = 128;
+  const H = 256;
+  tex = new DynamicTexture("underglowTex", { width: W, height: H }, scene, true);
+  const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, W, H);
+  // Several soft rounded rectangles: bright under the sills, fading outwards.
+  const rr = (inset: number, r: number) => {
+    const x = inset;
+    const y = inset * 1.15;
+    const w = W - inset * 2;
+    const h = H - y * 2;
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  };
+  for (let k = 0; k < 14; k++) {
+    const f = k / 13;
+    rr(4 + f * 26, 40 - f * 20);
+    ctx.fillStyle = `rgba(255,255,255,${0.035 + f * f * 0.12})`;
+    ctx.fill();
+  }
+  tex.update(true);
+  tex.wrapU = tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+  tex.getAlphaFromRGB = true;
+  glowTextures.set(scene, tex);
+  scene.onDisposeObservable.addOnce(() => glowTextures.delete(scene));
+  return tex;
+}
+
+interface Underglow {
+  def: GlowDef;
+  pool: Mesh;
+  tubes: Mesh;
+  poolMat: StandardMaterial;
+  tubeMat: StandardMaterial;
+  stop: (() => void) | null;
 }
 
 /** Rim designs (see wheelRim). */
@@ -291,6 +344,12 @@ function batWingMesh(scene: Scene, name: string, front: [number, number], rear: 
 export interface CarVisualOptions {
   /** Race number on the doors */
   number?: number;
+  /** Window tint id (Glass.ts); the car's factory tint by default */
+  glass?: string;
+  /** Underglow id (Underglow.ts), or none */
+  glow?: string | null;
+  /** Rim colour id (Rims.ts); the car's factory rims by default */
+  rim?: string;
 }
 
 /**
@@ -309,6 +368,8 @@ export class CarVisual {
   private readonly paintMat: PBRMaterial;
   private readonly cabinMat: PBRMaterial;
   private readonly tailMat: PBRMaterial;
+  /** Plain red lights (light bar, rear fog light): lit like the tail lamps */
+  private readonly tailSolidMat: PBRMaterial;
   private readonly headMat: PBRMaterial;
   private lightsOn = true;
   private beam: Mesh | null = null;
@@ -321,6 +382,9 @@ export class CarVisual {
   private readonly number: number;
   private cabinVRight: number[] = [];
   private braking = false;
+  private glassId: string;
+  private rimMat: PBRMaterial | null = null;
+  private underglow: Underglow | null = null;
   /** Textures made for this car only (shared light/grille textures are not listed). */
   private readonly ownTextures: BaseTexture[] = [];
   /** Small parts dropped at a distance: [mesh, 1 = tiny (hidden first), 2 = small] */
@@ -339,6 +403,7 @@ export class CarVisual {
     this.root = new TransformNode(`carVisual_${id}`, scene);
     this.root.parent = parent;
     this.number = options.number ?? 7;
+    this.glassId = options.glass ?? factoryGlass(def);
     const f = (this.frame = new BodyFrame(def));
     const b = def.body;
     const tex = sharedTextures(scene);
@@ -360,16 +425,23 @@ export class CarVisual {
     const chrome = pbr(scene, `chrome_${id}`, new Color3(0.8, 0.8, 0.82), 1, 0.18);
     const grille = pbr(scene, `grille_${id}`, Color3.White(), 0.2, 0.5);
     grille.albedoTexture = tex.grille;
-    const head = (this.headMat = pbr(scene, `head_${id}`, Color3.White(), 0.4, 0.12, true));
-    head.albedoTexture = tex.head.albedo;
-    head.emissiveTexture = tex.head.emissive;
-    head.emissiveColor = new Color3(1, 1, 1);
+    // Lamps: the lens shape is in the texture (alpha-tested), see CarLights.
+    const lights = carLights(def.id);
+    const lampMat = (name: string, metallic: number, roughness: number) => {
+      const m = pbr(scene, name, Color3.White(), metallic, roughness, true);
+      m.emissiveColor = new Color3(1, 1, 1);
+      m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+      m.useAlphaFromAlbedoTexture = true;
+      m.alphaCutOff = 0.5;
+      return m;
+    };
+    const head = (this.headMat = lampMat(`head_${id}`, 0.4, 0.12));
     head.emissiveIntensity = 2.2;
-    const tail = (this.tailMat = pbr(scene, `tail_${id}`, Color3.White(), 0.1, 0.2, true));
-    tail.albedoTexture = tex.tail.albedo;
-    tail.emissiveTexture = tex.tail.emissive;
-    tail.emissiveColor = new Color3(1, 1, 1);
+    const tail = (this.tailMat = lampMat(`tail_${id}`, 0.1, 0.2));
     tail.emissiveIntensity = 0.85;
+    const tailSolid = (this.tailSolidMat = pbr(scene, `tailSolid_${id}`, new Color3(0.25, 0.02, 0.02), 0.1, 0.2, true));
+    tailSolid.emissiveColor = new Color3(1, 0.09, 0.04);
+    tailSolid.emissiveIntensity = 0.85;
     const plate = pbr(scene, `plate_${id}`, Color3.White(), 0, 0.5);
     plate.albedoTexture = plateTexture(scene, `SPQR ${String(100 + ((this.number * 37) % 900)).padStart(3, "0")}`);
     this.ownTextures.push(plate.albedoTexture);
@@ -389,7 +461,7 @@ export class CarVisual {
     this.body = add(buildBodyMesh(scene, f, `body_${id}`), this.paintMat);
     const cabin = buildCabinMesh(scene, f, `cabin_${id}`);
     this.cabinVRight = cabin.vRight;
-    this.cabinMat.albedoTexture = cabinTexture(scene, def, cabin.vRight, this.paintHex, def.colors.accent);
+    this.cabinMat.albedoTexture = cabinTexture(scene, def, cabin.vRight, this.paintHex, def.colors.accent, this.glassId);
     add(cabin.mesh, this.cabinMat);
 
     // Detail parts are grouped by material and merged at the end: one draw
@@ -408,7 +480,13 @@ export class CarVisual {
 
     // ---- Lights (follow the body surface), side intakes, door handles
     for (const side of [1, -1] as const) {
-      part(buildSurfacePatch(scene, f, `headlight_${id}`, 0.925, 0.993, 8.25, 11.3, side, 0.005), head);
+      const lp = HEAD_PATCH;
+      const lamp = part(buildSurfacePatch(scene, f, `headlight_${id}`, lp.t0, lp.t1, lp.s0, lp.s1, side, 0.005, 14, 10, true), head);
+      if (side === 1) {
+        const t = headlightTextures(scene, lights.head, lamp.metadata.lengthU, lamp.metadata.lengthV);
+        head.albedoTexture = t.albedo;
+        head.emissiveTexture = t.emissive;
+      }
       if (b.hoodVents) part(buildSurfacePatch(scene, f, `vent_${id}`, b.cabin.end + 0.05, b.cabin.end + 0.13, 12.3, 13.5, side, 0.004, 4, 3), vent);
       // Air intake ahead of the rear wheel.
       const it0 = f.tRear + archHalf + 0.025;
@@ -421,23 +499,34 @@ export class CarVisual {
       handle.position.set(side * (Math.abs(hp.x) + 0.004), hp.y, hp.z);
       part(handle, dark);
     }
-    // Tail lamps: long horizontal lenses just under the rear shoulder that
-    // wrap around the corners onto the sides, joined by a thin light bar.
-    const lampTop = f.topAt(0, 1) - 0.08;
-    const lampBottom = Math.max(f.bottom(0) + 0.12, lampTop - 0.085);
-    const lampInner = 0.4;
-    for (const side of [1, -1] as const) part(buildRearLamp(scene, f, `taillight_${id}`, side, lampBottom, lampTop, lampInner, 0.05), tail);
-    const barH = lampTop - 0.022;
-    if (special !== "bat") {
-      const bar = MeshBuilder.CreateBox(`lightbar_${id}`, { width: sideXAt(f, 0, barH) * lampInner * 2 + 0.02, height: 0.016, depth: 0.012 }, scene);
-      bar.position.set(0, f.groundY + barH, endFaceZ(f, barH, -1) - 0.003);
-      part(bar, tail);
+    // Tail lamps: lenses just under the rear shoulder that wrap around the
+    // corners onto the sides; the design decides their size and shape.
+    const tl = TAIL_LAYOUT[lights.tail];
+    const lampTop = f.topAt(0, 1) - 0.07;
+    const lampBottom = Math.max(f.bottom(0) + 0.12, lampTop - tl.height);
+    for (const side of [1, -1] as const) {
+      const lamp = part(buildRearLamp(scene, f, `taillight_${id}`, side, lampBottom, lampTop, tl.inner, tl.wrap), tail);
+      if (side === 1) {
+        const md = lamp.metadata;
+        const t = taillightTextures(scene, lights.tail, md.lengthU, md.lengthV, md.corner);
+        tail.albedoTexture = t.albedo;
+        tail.emissiveTexture = t.emissive;
+      }
     }
-    // Full-width LED light bar across the nose.
-    const noseH = f.top(1) - 0.035;
-    const ledBar = MeshBuilder.CreateBox(`ledBar_${id}`, { width: f.halfWidth(0.99) * 1.25, height: 0.014, depth: 0.02 }, scene);
-    ledBar.position.set(0, f.groundY + noseH, endFaceZ(f, noseH, 1) + 0.002);
-    part(ledBar, led);
+    // A light bar joining the two lamps (some designs).
+    if (tl.bar && special !== "bat") {
+      const barH = lampBottom + (lampTop - lampBottom) * 0.65;
+      const bar = MeshBuilder.CreateBox(`lightbar_${id}`, { width: sideXAt(f, 0, barH) * tl.inner * 2 + 0.02, height: 0.018, depth: 0.012 }, scene);
+      bar.position.set(0, f.groundY + barH, endFaceZ(f, barH, -1) - 0.003);
+      part(bar, tailSolid);
+    }
+    // LED light bar across the nose (some designs).
+    if (NOSE_BAR.has(lights.head)) {
+      const noseH = f.top(1) - 0.035;
+      const ledBar = MeshBuilder.CreateBox(`ledBar_${id}`, { width: f.halfWidth(0.99) * 1.25, height: 0.014, depth: 0.02 }, scene);
+      ledBar.position.set(0, f.groundY + noseH, endFaceZ(f, noseH, 1) + 0.002);
+      part(ledBar, led);
+    }
     const lampP = f.surface(0.96, 9.5);
     this.headlightPos = new Vector3(0, lampP.y, f.zAt(1) + 0.25);
 
@@ -498,7 +587,7 @@ export class CarVisual {
     const fogH = rb + 0.05;
     const fog = MeshBuilder.CreateBox(`fogLight_${id}`, { width: 0.09, height: 0.045, depth: 0.02 }, scene);
     fog.position.set(0, f.groundY + fogH, endFaceZ(f, fogH, -1) - 0.035);
-    part(fog, tail);
+    part(fog, tailSolid);
     const pipes = b.exhausts;
     for (let k = 0; k < pipes; k++) {
       const side = k % 2 === 0 ? 1 : -1;
@@ -609,7 +698,8 @@ export class CarVisual {
     const wheelW = def.wheelWidth;
     const tireMat = pbr(scene, `tire_${id}`, Color3.White(), 0, 0.93);
     tireMat.albedoTexture = tex.tire;
-    const rimMat = pbr(scene, `rim_${id}`, def.colors.rim, 0.95, 0.22);
+    const rimDef = rimFor(def, options.rim);
+    const rimMat = (this.rimMat = pbr(scene, `rim_${id}`, rimDef.hex, rimDef.metallic, rimDef.roughness));
     const capMat = pbr(scene, `rimCap_${id}`, def.colors.accent, 0.6, 0.25, true);
     const discMat = pbr(scene, `disc_${id}`, Color3.White(), 0.9, 0.38);
     discMat.albedoTexture = tex.disc;
@@ -724,6 +814,7 @@ export class CarVisual {
       this.wheels.push(steerNode);
       this.wheelSpin.push(spin);
     }
+    if (options.glow) this.setUnderglow(options.glow);
   }
 
   /** Monster truck: ladder frame, axles, long-travel shocks, bumpers, roof lights, stacks. */
@@ -1150,6 +1241,7 @@ export class CarVisual {
 
   private updateLamps(): void {
     this.tailMat.emissiveIntensity = this.braking ? 2.6 : this.lightsOn ? 0.85 : 0.25;
+    this.tailSolidMat.emissiveIntensity = this.tailMat.emissiveIntensity;
     this.headMat.emissiveIntensity = this.lightsOn ? 2.2 : 0.06;
     this.beam?.setEnabled(this.lightsOn && this.beam.visibility > 0);
   }
@@ -1161,8 +1253,111 @@ export class CarVisual {
     this.paintSkin();
     this.applyFinish();
     const old = this.cabinMat.albedoTexture;
-    this.cabinMat.albedoTexture = cabinTexture(this.scene, this.def, this.cabinVRight, hex, this.def.colors.accent);
+    this.cabinMat.albedoTexture = cabinTexture(this.scene, this.def, this.cabinVRight, hex, this.def.colors.accent, this.glassId);
     old?.dispose();
+  }
+
+  /** Rim colour (Rims.ts). */
+  setRim(id: string): void {
+    const r = rimFor(this.def, id);
+    const m = this.rimMat;
+    if (!m) return;
+    m.albedoColor = Color3.FromHexString(r.hex).toLinearSpace();
+    m.metallic = r.metallic;
+    m.roughness = r.roughness;
+  }
+
+  /** Window tint (Glass.ts). */
+  setGlass(id: string): void {
+    if (id === this.glassId) return;
+    this.glassId = id;
+    const old = this.cabinMat.albedoTexture;
+    this.cabinMat.albedoTexture = cabinTexture(this.scene, this.def, this.cabinVRight, this.paintHex, this.def.colors.accent, id);
+    old?.dispose();
+  }
+
+  get glowId(): string | null {
+    return this.underglow?.def.id ?? null;
+  }
+
+  /**
+   * Underglow (Underglow.ts) on, or off with null: neon tubes under the sills
+   * and bumpers and a pool of coloured light on the ground under the car.
+   */
+  setUnderglow(id: string | null): void {
+    const def = findGlow(id);
+    if (def?.id === this.underglow?.def.id) return;
+    this.removeUnderglow();
+    if (!def) return;
+    const scene = this.scene;
+    const f = this.frame;
+    const d = this.def;
+    // Pool on the ground: additive, unlit, no depth write (like the headlight beam).
+    const poolMat = new StandardMaterial(`glowPool_${this.id}`, scene);
+    const tex = glowPoolTexture(scene);
+    poolMat.disableLighting = true;
+    poolMat.emissiveTexture = tex;
+    poolMat.opacityTexture = tex;
+    poolMat.alphaMode = Constants.ALPHA_ADD;
+    poolMat.disableDepthWrite = true;
+    poolMat.zOffset = -2;
+    poolMat.fogEnabled = false;
+    const pool = MeshBuilder.CreateGround(`glowPool_${this.id}`, { width: d.body.width + 1.4, height: d.body.length + 1.4 }, scene);
+    pool.material = poolMat;
+    pool.parent = this.root;
+    pool.position.set(0, f.groundY + 0.03, f.zMid);
+    pool.isPickable = false;
+    pool.addLODLevel(160, null);
+    // Neon tubes: along both sills between the wheels, under both bumpers.
+    const tubeMat = new StandardMaterial(`glowTube_${this.id}`, scene);
+    tubeMat.disableLighting = true;
+    tubeMat.diffuseColor = Color3.Black();
+    const archHalf = f.archR / f.length + 0.02;
+    const tubes: Mesh[] = [];
+    const tm = (f.tRear + f.tFront) / 2;
+    const zs = f.zAt(f.tRear + archHalf);
+    const ze = f.zAt(f.tFront - archHalf);
+    for (const side of [1, -1]) {
+      const t = MeshBuilder.CreateBox("glowTube", { width: 0.03, height: 0.022, depth: Math.max(0.2, ze - zs) }, scene);
+      t.position.set(side * f.halfWidth(tm) * 0.86, f.groundY + f.bottom(tm) - 0.014, (zs + ze) / 2);
+      tubes.push(t);
+    }
+    for (const t of [0.06, 0.94]) {
+      const b = MeshBuilder.CreateBox("glowTube", { width: f.halfWidth(t) * 1.3, height: 0.022, depth: 0.03 }, scene);
+      b.position.set(0, f.groundY + f.bottom(t) - 0.014, f.zAt(t));
+      tubes.push(b);
+    }
+    const tubeMesh = Mesh.MergeMeshes(tubes, true, true)!;
+    tubeMesh.name = `glowTubes_${this.id}`;
+    tubeMesh.material = tubeMat;
+    tubeMesh.parent = this.root;
+    tubeMesh.isPickable = false;
+    const g: Underglow = { def, pool, tubes: tubeMesh, poolMat, tubeMat, stop: null };
+    this.underglow = g;
+    const apply = (time: number) => {
+      const c = glowColorAt(def, time);
+      poolMat.emissiveColor.set(c.r * 0.9 * c.k, c.g * 0.9 * c.k, c.b * 0.9 * c.k);
+      tubeMat.emissiveColor.set(Math.min(1, c.r * 1.2 + 0.15) * c.k, Math.min(1, c.g * 1.2 + 0.15) * c.k, Math.min(1, c.b * 1.2 + 0.15) * c.k);
+    };
+    apply(0);
+    if (def.colors.length > 1 || def.pulse) {
+      const obs = scene.onBeforeRenderObservable.add(() => apply(performance.now() / 1000));
+      g.stop = () => scene.onBeforeRenderObservable.remove(obs);
+    }
+    const shown = !this.silhouette;
+    pool.setEnabled(shown);
+    tubeMesh.setEnabled(shown);
+  }
+
+  private removeUnderglow(): void {
+    const g = this.underglow;
+    if (!g) return;
+    g.stop?.();
+    g.pool.dispose();
+    g.tubes.dispose();
+    g.poolMat.dispose(false, false);
+    g.tubeMat.dispose();
+    this.underglow = null;
   }
 
   /** Metal flake of special paints (gold, chrome, candy…); plain paint otherwise. */
@@ -1182,15 +1377,20 @@ export class CarVisual {
       this.silhouette = new Map(this.meshes.map((m) => [m, m.material]));
       for (const m of this.meshes) m.material = black;
       this.beam?.setEnabled(false);
+      this.underglow?.pool.setEnabled(false);
+      this.underglow?.tubes.setEnabled(false);
     } else {
       for (const [m, mat] of this.silhouette!) m.material = mat;
       this.silhouette = null;
       this.updateLamps();
+      this.underglow?.pool.setEnabled(true);
+      this.underglow?.tubes.setEnabled(true);
     }
   }
 
   dispose(): void {
     this.setSilhouette(false);
+    this.removeUnderglow();
     // Materials are this car's own, but some of their textures are shared by
     // every car in the scene: dispose materials without their textures, then
     // only the textures made for this car.

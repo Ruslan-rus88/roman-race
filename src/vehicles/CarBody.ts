@@ -318,12 +318,26 @@ export function buildCabinMesh(scene: Scene, frame: BodyFrame, name: string): { 
 /**
  * A thin piece that follows the body surface (lights, vents): stations t0..t1
  * and section indices s0..s1 on one side, lifted off the paint by `lift`.
+ * With `arcUV` the texture coordinates follow the arc length through the
+ * middle of the patch (so a circle drawn in the texture stays round), and
+ * `mesh.metadata` holds the patch size in metres: { lengthU, lengthV }.
  */
-export function buildSurfacePatch(scene: Scene, frame: BodyFrame, name: string, t0: number, t1: number, s0: number, s1: number, side: 1 | -1, lift = 0.004, nt = 10, ns = 6): Mesh {
+export function buildSurfacePatch(scene: Scene, frame: BodyFrame, name: string, t0: number, t1: number, s0: number, s1: number, side: 1 | -1, lift = 0.004, nt = 10, ns = 6, arcUV = false): Mesh {
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
   const eps = 0.002;
+  // Arc lengths through the middle of the patch, both ways.
+  const along = [0];
+  const across = [0];
+  if (arcUV) {
+    const sm = (s0 + s1) / 2;
+    const tm = (t0 + t1) / 2;
+    for (let i = 1; i <= nt; i++) along.push(along[i - 1] + Vector3.Distance(frame.surface(lerp(t0, t1, i / nt), sm), frame.surface(lerp(t0, t1, (i - 1) / nt), sm)));
+    for (let j = 1; j <= ns; j++) across.push(across[j - 1] + Vector3.Distance(frame.surface(tm, lerp(s0, s1, j / ns)), frame.surface(tm, lerp(s0, s1, (j - 1) / ns))));
+  }
+  const uAt = (i: number) => (arcUV ? along[i] / along[nt] : i / nt);
+  const vAt = (j: number) => (arcUV ? across[j] / across[ns] : j / ns);
   for (let i = 0; i <= nt; i++) {
     const t = lerp(t0, t1, i / nt);
     for (let j = 0; j <= ns; j++) {
@@ -336,7 +350,7 @@ export function buildSurfacePatch(scene: Scene, frame: BodyFrame, name: string, 
       if (n.x < -0.2 || (Math.abs(n.x) <= 0.2 && n.y < 0)) n = n.scale(-1);
       p.addInPlace(n.scale(lift));
       positions.push(p.x * side, p.y, p.z);
-      uvs.push(i / nt, j / ns);
+      uvs.push(uAt(i), vAt(j));
     }
   }
   const cols = ns + 1;
@@ -349,7 +363,9 @@ export function buildSurfacePatch(scene: Scene, frame: BodyFrame, name: string, 
   // Reference: the middle vertex should face away from the car's centre line.
   const mi = Math.floor(nt / 2) * cols + Math.floor(ns / 2);
   const ref = new Vector3(positions[mi * 3], positions[mi * 3 + 1] - frame.groundY - 0.4, 0).normalize();
-  return finishMesh(name, scene, positions, uvs, indices, { index: mi, dir: ref });
+  const mesh = finishMesh(name, scene, positions, uvs, indices, { index: mi, dir: ref });
+  if (arcUV) mesh.metadata = { lengthU: along[nt], lengthV: across[ns] };
+  return mesh;
 }
 
 /**
@@ -383,6 +399,7 @@ export function sideXAt(frame: BodyFrame, t: number, h: number): number {
  * across the rear face from `xInner` (fraction of the half width) out to the
  * corner, then forward along the side to station `tWrap`, between heights h0
  * and h1 above the ground. u runs inner end → corner → side, v bottom → top.
+ * `mesh.metadata`: { lengthU (m along the lamp), lengthV (m), corner (u of the corner) }.
  */
 export function buildRearLamp(scene: Scene, frame: BodyFrame, name: string, side: 1 | -1, h0: number, h1: number, xInner: number, tWrap: number, lift = 0.006): Mesh {
   const z0 = frame.zAt(0);
@@ -429,5 +446,7 @@ export function buildRearLamp(scene: Scene, frame: BodyFrame, name: string, side
       indices.push(a, a + cols, a + 1, a + 1, a + cols, a + cols + 1);
     }
   }
-  return finishMesh(name, scene, positions, uvs, indices, { index: (rows >> 1) * cols + (nCap >> 1), dir: new Vector3(0, 0, -1) });
+  const mesh = finishMesh(name, scene, positions, uvs, indices, { index: (rows >> 1) * cols + (nCap >> 1), dir: new Vector3(0, 0, -1) });
+  mesh.metadata = { lengthU: total, lengthV: h1 - h0, corner: cum[nCap] / total };
+  return mesh;
 }
