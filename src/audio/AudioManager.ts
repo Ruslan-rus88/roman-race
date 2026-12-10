@@ -521,10 +521,11 @@ export class AudioManager {
 
   /** Weapon thrown: a whoosh, coloured by the weapon. */
   weaponLaunch(kind: string): void {
-    if (kind === "rocket") {
-      // The cannon: a deep boom, then the rocket motor hissing away.
-      this.boom(1, 1);
-      this.noiseBurst("bandpass", 900, 2600, 0.9, 0.22, 1.5, 0.08);
+    if (kind === "snow") {
+      // The cannon's boom, then the snowflake whooshing off with a frosty sparkle.
+      this.boom(0.7, 0.8);
+      this.noiseBurst("highpass", 2500, 6000, 0.7, 0.14, 0.7, 0.05);
+      [2637, 3136, 3951].forEach((f, i) => this.sweep("sine", f, f * 1.01, 0.4, 0.05, 0.1 + i * 0.07));
       return;
     }
     if (kind === "electro") {
@@ -570,10 +571,11 @@ export class AudioManager {
       case "dabcha":
         this.danceMusic(10);
         break;
-      case "rocket":
-        // The explosion, then the fire crackling for a moment.
-        this.boom(0.8, 1.4);
-        this.fireRoar(2.5);
+      case "snow":
+        // A heavy flump of snow landing, a crunch, and a frosty tinkle.
+        this.noiseBurst("lowpass", 1200, 140, 0.9, 0.6, 0.7);
+        this.noiseBurst("bandpass", 2600, 800, 0.6, 0.22, 1.2, 0.08);
+        [3136, 2637, 2093].forEach((f, i) => this.sweep("sine", f, f * 0.99, 0.5, 0.05, 0.25 + i * 0.08));
         break;
     }
   }

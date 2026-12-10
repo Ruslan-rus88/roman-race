@@ -220,6 +220,8 @@ export function migrate(raw: Record<string, unknown>, isMobile: boolean): SaveDa
     settings: { ...base.settings, ...(data.settings ?? {}), playerName: cleanName(data.settings?.playerName), customAssists: { ...base.settings.customAssists, ...(data.settings?.customAssists ?? {}) } },
     version: SAVE_VERSION,
   };
+  // The gRSport cannon fired rockets before it fired snowflakes.
+  if ((merged.settings.weapon as string) === "rocket") merged.settings.weapon = "snow";
   if (!isWeaponId(merged.settings.weapon)) merged.settings.weapon = "fire";
   merged.settings.keyBindings = normalizeBindings(merged.settings.keyBindings);
   // Once per save: new default keys (2 = V changes the camera).

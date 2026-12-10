@@ -45,7 +45,7 @@ const WEAPON_HIT_TEXT: Record<WeaponId, (name: string) => string> = {
   ice: (n) => `🧊 ${n} is frozen!`,
   electro: (n) => `⚡ ${n} is shocked!`,
   dabcha: () => "🕺 Dabcha! Everybody dance!",
-  rocket: (n) => `🚀 Boom! ${n} is on fire!`,
+  snow: (n) => `❄️ ${n} is buried in snow!`,
 };
 
 export class Game {

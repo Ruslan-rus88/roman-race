@@ -28,9 +28,10 @@ export const WEAPON_RECHARGE = 10;
 /** How far ahead (m along the track) a target can be */
 export const WEAPON_RANGE = 250;
 /** How long each weapon holds its target (s) */
-const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10, rocket: 20 };
-/** Rocket: how long the hit car burns (it smokes for the rest of the hold) */
-const ROCKET_FLAMES = 5;
+const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10, snow: 20 };
+/** Snow: how long the snow keeps falling hard on a buried car, and how long the heap takes to melt away */
+const SNOW_FALL = 3;
+const SNOW_MELT = 0.8;
 /** Dabcha: beats per second of the dance (128 BPM, the tempo of AudioManager.danceMusic) */
 export const DANCE_BPS = 128 / 60;
 /** Electro: arcs crackling over a shocked car, and how long they crackle hard */
@@ -85,6 +86,9 @@ export class Weapons {
   private fireMat: ShaderMaterial | null = null;
   private windMat: StandardMaterial | null = null;
   private iceMat: PBRMaterial | null = null;
+  private snowMat: PBRMaterial | null = null;
+  /** Snow: the flake spins in its own plane while the projectile faces where it flies */
+  private flake: TransformNode | null = null;
   private boltMats: [StandardMaterial, StandardMaterial] | null = null;
   /** Electro: the lightning from the player's car to the flying spark */
   private shotBolt: Bolt | null = null;
@@ -119,14 +123,13 @@ export class Weapons {
       ice: [new Color4(0.85, 0.95, 1, 0.9), new Color4(0.55, 0.8, 1, 0.8), new Color4(0.6, 0.85, 1, 0)],
       electro: [new Color4(1, 0.97, 0.65, 1), new Color4(1, 0.8, 0.12, 0.9), new Color4(0.6, 0.35, 0, 0)],
       dabcha: [new Color4(1, 0.25, 0.6, 1), new Color4(0.25, 0.85, 1, 1), new Color4(1, 0.9, 0.2, 0)],
-      // Motor flame fading into grey exhaust smoke.
-      rocket: [new Color4(1, 0.72, 0.3, 1), new Color4(0.55, 0.52, 0.48, 0.75), new Color4(0.3, 0.3, 0.3, 0)],
+      // Powder snow, a little blue in the shade.
+      snow: [new Color4(1, 1, 1, 0.95), new Color4(0.82, 0.9, 1, 0.85), new Color4(0.9, 0.95, 1, 0)],
     };
     const [c1, c2, dead] = colors[kind];
     const additive = kind === "fire" || kind === "ice" || kind === "electro";
-    // The rocket's explosion is fire, its trail is smoke.
-    const burstColors = kind === "rocket" ? colors.fire : colors[kind];
-    const burstAdditive = additive || kind === "rocket";
+    const burstColors = colors[kind];
+    const burstAdditive = additive;
     const scale = Math.max(0.3, quality.particles);
 
     // Trail behind the projectile.
@@ -157,15 +160,15 @@ export class Weapons {
     b.emitter = this.burstPos;
     b.minEmitBox = new Vector3(-1, 0, -1.6);
     b.maxEmitBox = new Vector3(1, 1.2, 1.6);
-    b.minSize = kind === "ice" ? 0.08 : kind === "rocket" ? 0.35 : 0.15;
-    b.maxSize = kind === "ice" ? 0.22 : kind === "rocket" ? 1.1 : 0.5;
+    b.minSize = kind === "ice" ? 0.08 : kind === "snow" ? 0.3 : 0.15;
+    b.maxSize = kind === "ice" ? 0.22 : kind === "snow" ? 1.0 : 0.5;
     b.minLifeTime = 0.4;
     b.maxLifeTime = 1.1;
     b.minEmitPower = 3;
     b.maxEmitPower = 9;
     b.direction1 = new Vector3(-1, 0.6, -1);
     b.direction2 = new Vector3(1, 2, 1);
-    b.gravity = new Vector3(0, kind === "fire" || kind === "rocket" ? 2 : kind === "wind" ? 0 : -12, 0);
+    b.gravity = new Vector3(0, kind === "fire" ? 2 : kind === "wind" ? 0 : kind === "snow" ? -5 : -12, 0);
     [b.color1, b.color2, b.colorDead] = burstColors;
     b.blendMode = burstAdditive ? ParticleSystem.BLENDMODE_ADD : ParticleSystem.BLENDMODE_STANDARD;
     b.emitRate = 0;
@@ -215,14 +218,14 @@ export class Weapons {
     const dist = Vector3.Distance(start, target.pose.position);
     // Lightning is fast; the others are thrown.
     const flight =
-      this.kind === "electro" ? Math.min(0.55, Math.max(0.2, dist / 160)) : this.kind === "rocket" ? Math.min(1, Math.max(0.4, dist / 90)) : Math.min(1.3, Math.max(0.45, dist / 75));
+      this.kind === "electro" ? Math.min(0.55, Math.max(0.2, dist / 160)) : this.kind === "snow" ? Math.min(1.1, Math.max(0.45, dist / 80)) : Math.min(1.3, Math.max(0.45, dist / 75));
     this.shot = { source: from, target, from: start, t: 0, flight };
     this.charge = 0;
     this.projectile.position.copyFrom(start);
-    if (this.kind === "rocket") this.projectile.lookAt(target.pose.position);
+    if (this.kind === "snow") this.projectile.lookAt(target.pose.position);
     this.projectile.setEnabled(true);
     this.trailPos.copyFrom(start);
-    this.trail.emitRate = this.kind === "wind" ? 90 : this.kind === "electro" ? 220 : this.kind === "rocket" ? 240 : 160;
+    this.trail.emitRate = this.kind === "wind" ? 90 : this.kind === "electro" ? 220 : this.kind === "snow" ? 200 : 160;
   }
 
   /** Every other car at once (Dabcha): no projectile, the party starts now. */
@@ -258,11 +261,12 @@ export class Weapons {
     s.t += dt;
     const e = Math.min(1, s.t / s.flight);
     const to = s.target.pose.position.add(new Vector3(0, 0.6, 0));
-    const arc = this.kind === "food" ? 4 : this.kind === "rocket" ? 0.6 : 1.4;
+    const arc = this.kind === "food" ? 4 : this.kind === "snow" ? 0.8 : 1.4;
     const pos = Vector3.Lerp(s.from, to, e);
     pos.y += Math.sin(Math.PI * e) * (this.kind === "electro" ? 0.4 : arc);
-    // The rocket flies nose first.
-    if (this.kind === "rocket" && Vector3.DistanceSquared(pos, this.projectile.position) > 1e-6) this.projectile.lookAt(pos.scale(2).subtractInPlace(this.projectile.position));
+    // The snowflake faces where it flies (towards the target) and spins in its plane.
+    if (this.kind === "snow" && Vector3.DistanceSquared(pos, this.projectile.position) > 1e-6) this.projectile.lookAt(pos.scale(2).subtractInPlace(this.projectile.position));
+    if (this.flake) this.flake.rotation.z += dt * 9;
     this.projectile.position.copyFrom(pos);
     this.trailPos.copyFrom(pos);
     if (this.shotBolt) {
@@ -275,7 +279,7 @@ export class Weapons {
     if (this.kind === "food") {
       r.x += dt * 7;
       r.z += dt * 4;
-    } else if (this.kind !== "rocket") r.y += dt * (this.kind === "wind" ? 14 : 6);
+    } else if (this.kind !== "snow") r.y += dt * (this.kind === "wind" ? 14 : 6);
     if (e < 1) return;
     this.shot = null;
     this.projectile.setEnabled(false);
@@ -301,7 +305,7 @@ export class Weapons {
     }
     if (!hitsAll(this.kind)) {
       this.burstPos.copyFrom(car.pose.position);
-      this.burst.manualEmitCount = this.kind === "wind" ? 120 : this.kind === "rocket" ? 340 : 180;
+      this.burst.manualEmitCount = this.kind === "wind" ? 120 : this.kind === "snow" ? 420 : 180;
       this.onHit(car);
     }
     if (old) return;
@@ -312,9 +316,10 @@ export class Weapons {
 
   private endHit(h: Hit): void {
     const car = h.car;
-    if (this.kind === "ice") {
+    if (this.kind === "ice" || this.kind === "snow") {
+      // The ice breaks / the heap falls apart.
       this.burstPos.copyFrom(car.pose.position);
-      this.burst.manualEmitCount = 220;
+      this.burst.manualEmitCount = this.kind === "snow" ? 260 : 220;
     }
     this.clearHit(h);
     if (!hitsAll(this.kind)) this.onEnd(car);
@@ -437,26 +442,47 @@ export class Weapons {
         this.disposables.push({ dispose: () => disposeBolt(this.shotBolt!) });
         break;
       }
-      case "rocket": {
-        // Along +z (lookAt points it): red body, white nose, four fins, glowing motor.
-        const red = flat("rocketBody", new Color3(0.85, 0.1, 0.08), 0.35);
-        const white = flat("rocketNose", new Color3(0.95, 0.95, 0.92), 0.3);
-        const body = MeshBuilder.CreateCylinder("rocketBody", { diameter: 0.24, height: 0.85, tessellation: 14 }, scene);
-        body.rotation.x = Math.PI / 2;
-        add(body, red);
-        const nose = MeshBuilder.CreateCylinder("rocketNose", { diameterTop: 0, diameterBottom: 0.24, height: 0.32, tessellation: 14 }, scene);
-        nose.rotation.x = Math.PI / 2;
-        add(nose, white).position.z = 0.585;
-        for (let i = 0; i < 4; i++) {
-          const fin = MeshBuilder.CreateBox("rocketFin", { width: 0.02, height: 0.36, depth: 0.26 }, scene);
-          const a = (i * Math.PI) / 2;
-          fin.position.set(Math.cos(a) * 0.15, Math.sin(a) * 0.15, -0.32);
-          fin.rotation.z = a + Math.PI / 2;
-          add(fin, white);
+      case "snow": {
+        // A big six-armed snowflake in the x-y plane, facing +z (lookAt points
+        // it at the target); the child node spins it in its plane.
+        const ice = flat("snowflake", new Color3(0.92, 0.97, 1), 0.15);
+        ice.emissiveColor = new Color3(0.5, 0.72, 1);
+        const flake = own(new TransformNode("snowflake", scene));
+        flake.parent = root;
+        this.flake = flake;
+        const parts: Mesh[] = [];
+        /** A bar of length len from (x, y), pointing at angle a (0 = up) */
+        const bar = (len: number, w: number, x: number, y: number, a: number) => {
+          const m = MeshBuilder.CreateBox("flakeArm", { width: w, height: len, depth: 0.05 }, scene);
+          m.rotation.z = a;
+          m.position.set(x - (Math.sin(a) * len) / 2, y + (Math.cos(a) * len) / 2, 0);
+          parts.push(m);
+        };
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI) / 3;
+          bar(1, 0.09, 0, 0, a);
+          // Two pairs of side branches, the inner ones longer.
+          for (const [d, len] of [
+            [0.42, 0.34],
+            [0.7, 0.22],
+          ])
+            for (const s of [1, -1]) bar(len, 0.06, -Math.sin(a) * d, Math.cos(a) * d, a + (s * Math.PI) / 3);
+          // A small diamond at the tip.
+          const tip = MeshBuilder.CreateBox("flakeTip", { width: 0.12, height: 0.12, depth: 0.05 }, scene);
+          tip.rotation.z = Math.PI / 4 + a;
+          tip.position.set(-Math.sin(a), Math.cos(a), 0);
+          parts.push(tip);
         }
-        add(MeshBuilder.CreateSphere("rocketFlame", { diameter: 0.3, segments: 8 }, scene), glow("rocketFlame", new Color3(1, 0.75, 0.3))).position.z = -0.5;
-        root.scaling.setAll(1.6);
-        this.fireMat = own(createFireMaterial(scene, quality.tier, "weaponFire"));
+        const hub = MeshBuilder.CreateCylinder("flakeHub", { diameter: 0.36, height: 0.07, tessellation: 6 }, scene);
+        hub.rotation.x = Math.PI / 2;
+        parts.push(hub);
+        const mesh = own(Mesh.MergeMeshes(parts, true, true)!);
+        mesh.name = "snowflake";
+        mesh.material = ice;
+        mesh.parent = flake;
+        mesh.isPickable = false;
+        root.scaling.setAll(1.4);
+        this.snowMat = own(snowMaterial(scene));
         break;
       }
       case "dabcha": {
@@ -491,25 +517,19 @@ export class Weapons {
       h.smoke = smokeSystem(scene, this.particleTexture, h.smokePos, this.particleScale);
       return;
     }
-    if (this.kind === "rocket") {
-      // Burns a little on the body, then smokes while it stands.
+    if (this.kind === "snow") {
+      // A heap of snow over the whole car, with snow still falling on it.
       const node = new TransformNode(`weaponHit_${car.id}`, scene);
       h.node = node;
       node.parent = car.pose;
-      node.position.y = ground + Math.min(0.9, b.cabin.roofHeight * 0.55);
-      h.layers.push(fireRing(scene, this.fireMat!, b.length * 0.3, b.width * 0.28, 1.3, 0, 0));
-      h.layers.push(fireRing(scene, this.fireMat!, b.length * 0.18, b.width * 0.16, 1.7, 0, 3.1));
-      for (const m of h.layers) {
-        m.parent = node;
-        m.isPickable = false;
-      }
+      node.position.y = ground;
+      const heap = snowHeap(scene, b.width + 1.5, b.cabin.roofHeight + 0.8, b.length + 1.9, car.id.charCodeAt(0));
+      heap.material = this.snowMat;
+      heap.parent = node;
+      heap.isPickable = false;
+      h.layers.push(heap);
       node.scaling.setAll(0.01);
-      // Thicker, blacker smoke than a shocked car's: something burned here.
-      const smoke = (h.smoke = smokeSystem(scene, this.particleTexture, h.smokePos, this.particleScale));
-      smoke.emitRate = 34 * this.particleScale;
-      smoke.color1 = new Color4(0.12, 0.12, 0.12, 0.9);
-      smoke.color2 = new Color4(0.06, 0.06, 0.06, 0.85);
-      smoke.colorDead = new Color4(0.25, 0.25, 0.25, 0);
+      h.smoke = snowfallSystem(scene, this.particleTexture, h.smokePos, this.particleScale, b.width + 1, b.length + 1.2);
       return;
     }
     if (this.kind === "dabcha") {
@@ -572,15 +592,22 @@ export class Weapons {
       this.drawShock(h);
       return;
     }
-    if (this.kind === "rocket") {
-      // Knocked up by the blast, flames dying down, smoke until the car drives on.
-      car.visual.root.position.y = h.t < 0.4 ? Math.sin((h.t / 0.4) * Math.PI) * 0.3 : 0;
-      const flames = Math.max(0, Math.min(1, h.t / 0.2, (ROCKET_FLAMES - h.t) / 1));
-      h.node!.setEnabled(flames > 0);
-      h.node!.scaling.set(Math.max(0.01, flames), Math.max(0.01, flames), Math.max(0.01, flames));
+    if (this.kind === "snow") {
+      // The heap drops onto the car, squashes and wobbles, then sits there
+      // (snow still falling) until it melts down at the end.
+      const node = h.node!;
+      const drop = 0.3;
+      const land = Math.min(1, h.t / drop);
+      const after = Math.max(0, h.t - drop);
+      const wobble = h.t < drop ? 0 : Math.exp(-after * 5) * Math.sin(after * 20) * 0.14;
+      const melt = Math.max(0.01, Math.min(1, (h.length - h.t) / SNOW_MELT));
+      const sy = Math.max(0.01, (h.t < drop ? 0.75 + 0.25 * land : 1 - wobble) * melt);
+      const sxz = Math.max(0.01, (h.t < drop ? 0.8 : 1 + wobble * 0.5) * (0.8 + 0.2 * melt));
+      node.scaling.set(sxz, sy, sxz);
+      node.position.y = -car.def.cogHeight + (1 - land * land) * 3;
       h.smokePos.copyFrom(car.pose.position);
-      h.smokePos.y += car.def.body.cabin.roofHeight * 0.6 - car.def.cogHeight;
-      if (h.smoke && h.t > h.length - 1.5) h.smoke.emitRate = 0;
+      h.smokePos.y += car.def.body.cabin.roofHeight + 2.6 - car.def.cogHeight;
+      if (h.smoke) h.smoke.emitRate = h.t > h.length - 1.5 ? 0 : (h.t < SNOW_FALL ? 110 : 14) * this.particleScale;
       return;
     }
     if (this.kind === "dabcha") {
@@ -840,6 +867,95 @@ function disposeBolt(b: Bolt): void {
 }
 
 /** A thin column of grey smoke rising from a shocked car. */
+/** Snow for the Snow Cannon's heap: white, a little shine, never fully dark in shade. */
+function snowMaterial(scene: Scene): PBRMaterial {
+  const m = new PBRMaterial("weaponSnow", scene);
+  m.albedoColor = new Color3(0.95, 0.97, 1).toLinearSpace();
+  m.metallic = 0;
+  m.roughness = 0.8;
+  m.emissiveColor = new Color3(0.05, 0.06, 0.09);
+  return m;
+}
+
+/**
+ * A heap of snow w × d (m) and h high, base on y = 0: a lumpy dome that
+ * spreads at the bottom, with smaller lumps round its foot and on top.
+ */
+function snowHeap(scene: Scene, w: number, h: number, d: number, seed: number): Mesh {
+  const lumpy = (m: Mesh, k: number, phase: number) => {
+    const pos = m.getVerticesData("position")!;
+    for (let i = 0; i < pos.length; i += 3) {
+      const x = pos[i];
+      const y = Math.max(0, pos[i + 1]);
+      const z = pos[i + 2];
+      const n = 1 + k * (Math.sin(x * 3.1 + phase) * Math.sin(z * 2.7 - phase * 0.7) + 0.6 * Math.sin(x * 6.3 + y * 5.1 + phase * 1.9) * Math.sin(z * 5.7 + phase));
+      // Wider at the foot, like snow that slid down.
+      const spread = 1 + 0.22 * (1 - y) * (1 - y);
+      pos[i] = x * n * spread;
+      pos[i + 1] = y * n;
+      pos[i + 2] = z * n * spread;
+    }
+    m.updateVerticesData("position", pos);
+  };
+  const parts: Mesh[] = [];
+  const dome = MeshBuilder.CreateSphere("snowHeap", { diameter: 2, segments: 22, slice: 0.5, updatable: true }, scene);
+  lumpy(dome, 0.07, seed);
+  dome.scaling.set(w / 2, h, d / 2);
+  parts.push(dome);
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2 + seed;
+    const top = i >= 7;
+    const r = top ? 0.45 + (i % 2) * 0.15 : 0.5 + ((i * 7 + seed) % 5) * 0.08;
+    const lump = MeshBuilder.CreateSphere("snowLump", { diameter: 2, segments: 10, slice: 0.5, updatable: true }, scene);
+    lumpy(lump, 0.1, seed + i);
+    lump.scaling.set(r * 1.3, r * 0.8, r);
+    lump.rotation.y = a;
+    lump.position.set(top ? Math.cos(a) * w * 0.12 : Math.cos(a) * w * 0.52, top ? h * 0.88 : 0, top ? Math.sin(a) * d * 0.15 : Math.sin(a) * d * 0.52);
+    parts.push(lump);
+  }
+  const heap = Mesh.MergeMeshes(parts, true, true)!;
+  heap.name = "snowHeap";
+  const pos = heap.getVerticesData("position")!;
+  const normals: number[] = [];
+  VertexData.ComputeNormals(pos, heap.getIndices()!, normals);
+  heap.updateVerticesData("normal", normals);
+  // Blue-grey where snow is packed low and in the folds, white on top.
+  const colors: number[] = [];
+  for (let i = 0; i < pos.length; i += 3) {
+    const up = Math.min(1, Math.max(0, pos[i + 1] / h));
+    const fold = 0.5 + 0.5 * Math.sin(pos[i] * 9.1 + seed) * Math.sin(pos[i + 2] * 7.3 - seed);
+    const k = 0.78 + 0.22 * Math.sqrt(up) - 0.05 * fold;
+    colors.push(k * 0.93, k * 0.96, k, 1);
+  }
+  heap.setVerticesData("color", colors);
+  return heap;
+}
+
+/** Snow falling onto a buried car: emits above it over a w × d area. */
+function snowfallSystem(scene: Scene, texture: Texture, emitter: Vector3, scale: number, w: number, d: number): ParticleSystem {
+  const ps = new ParticleSystem("snowfall", Math.round(260 * scale) + 30, scene);
+  ps.particleTexture = texture;
+  ps.emitter = emitter;
+  ps.minEmitBox = new Vector3(-w / 2, 0, -d / 2);
+  ps.maxEmitBox = new Vector3(w / 2, 0.6, d / 2);
+  ps.minSize = 0.12;
+  ps.maxSize = 0.32;
+  ps.minLifeTime = 1.1;
+  ps.maxLifeTime = 1.6;
+  ps.emitRate = 0;
+  ps.direction1 = new Vector3(-0.4, -1, -0.4);
+  ps.direction2 = new Vector3(0.4, -0.6, 0.4);
+  ps.minEmitPower = 0.5;
+  ps.maxEmitPower = 1.2;
+  ps.gravity = new Vector3(0, -2.2, 0);
+  ps.color1 = new Color4(1, 1, 1, 0.95);
+  ps.color2 = new Color4(0.86, 0.92, 1, 0.9);
+  ps.colorDead = new Color4(0.9, 0.95, 1, 0);
+  ps.blendMode = ParticleSystem.BLENDMODE_STANDARD;
+  ps.start();
+  return ps;
+}
+
 function smokeSystem(scene: Scene, texture: Texture, emitter: Vector3, scale: number): ParticleSystem {
   const ps = new ParticleSystem("electroSmoke", Math.round(120 * scale) + 20, scene);
   ps.particleTexture = texture;

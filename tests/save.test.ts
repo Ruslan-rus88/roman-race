@@ -57,6 +57,13 @@ describe("save manager", () => {
     expect(() => a.importJson('{"hello":1}')).toThrow();
   });
 
+  it("turns the old rocket cannon into the snow cannon", () => {
+    const store = new MemoryStore();
+    const a = new SaveManager(store);
+    a.importJson(JSON.stringify({ game: "roman-race", save: { settings: { weapon: "rocket" } } }));
+    expect(new SaveManager(store).data.settings.weapon).toBe("snow");
+  });
+
   it("export then import round-trips", () => {
     const a = new SaveManager(new MemoryStore());
     a.data.profile.name = "Livia";
