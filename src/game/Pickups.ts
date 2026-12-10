@@ -82,6 +82,8 @@ export class Pickups {
     readonly scene: Scene,
     private readonly spline: TrackSpline,
     seed: string,
+    /** Sample ranges to leave alone (Forest: round the fallen trees) */
+    reserved: [number, number][] = [],
   ) {
     const n = spline.count;
     this.byIndex = Array.from({ length: n }, () => []);
@@ -98,6 +100,7 @@ export class Pickups {
     const first = spline.startIndex + Math.round(40 / spline.spacing);
     const last = n - Math.round(110 / spline.spacing);
     const used = this.used;
+    used.push(...reserved);
     const free = (k0: number, k1: number) => used.every(([a, b]) => k1 < a || k0 > b);
 
     // ---- Boost pads where a long straight begins.

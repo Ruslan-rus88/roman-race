@@ -93,6 +93,9 @@ export class AIDriver {
       if (Math.abs(gap) < 5.5 && Math.abs(dLat) < 2.7) avoid -= Math.sign(dLat || 1) * (2.7 - Math.abs(dLat));
     }
     const room = this.spline.sample(idx).width / 2 - 1.4;
+    // Where the car may go over the next stretch: the road, less anything
+    // lying on it (Forest: a fallen tree) between here and there.
+    const [passLo, passHi] = this.line.hasBlocks ? this.line.bandAhead(idx, Math.round((12 + speed * 0.9) / this.spline.spacing)) : [-room, room];
     let targetSide = this.persona.lineBias;
     const lineHere = this.line.offsets[idx];
     const passing = Math.abs(this.sideOffset - this.persona.lineBias) > 1;
@@ -100,9 +103,9 @@ export class AIDriver {
       // Pass on the side with more room (or finish a pass already under way).
       const passLeft = blocker.lateral > 0;
       const desired = passLeft ? blocker.lateral - 3.2 : blocker.lateral + 3.2;
-      targetSide = Math.max(-room, Math.min(room, desired)) - lineHere;
+      targetSide = Math.max(passLo, Math.min(passHi, desired)) - lineHere;
     }
-    targetSide = Math.max(-room, Math.min(room, lineHere + targetSide + avoid)) - lineHere;
+    targetSide = Math.max(passLo, Math.min(passHi, lineHere + targetSide + avoid)) - lineHere;
     this.sideOffset += Math.max(-dt * 2.2, Math.min(dt * 2.2, targetSide - this.sideOffset));
 
     // ---- Mistakes: now and then drift off the line or brake late, like a human
@@ -124,7 +127,9 @@ export class AIDriver {
     const s = this.spline.sample(ahead);
     // Keep the aim point on the asphalt even with a mistake on top.
     const aimRoom = s.width / 2 - 1.3;
-    const side = Math.max(-aimRoom, Math.min(aimRoom, this.line.offsets[ahead] + this.sideOffset + this.mistakeOffset)) - this.line.offsets[ahead];
+    // ... and never past a block before the aim point (cutting back in too early).
+    const [aimLo, aimHi] = this.line.hasBlocks ? this.line.bandAhead(idx, (ahead - idx + n) % n) : [-aimRoom, aimRoom];
+    const side = Math.max(Math.max(-aimRoom, aimLo), Math.min(Math.min(aimRoom, aimHi), this.line.offsets[ahead] + this.sideOffset + this.mistakeOffset)) - this.line.offsets[ahead];
     tmp.set(p.x + s.right.x * side, p.y, p.z + s.right.z * side);
     const node = v.node;
     const inv = node.getWorldMatrix().clone().invert();

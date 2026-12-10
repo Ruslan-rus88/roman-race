@@ -22,6 +22,7 @@ function naturalHeight(style: TrackDef["environment"]["terrain"], x: number, z: 
   if (style === "antarctic") return antarcticHeight(x, z);
   if (style === "volcano") return volcanoHeight(x, z);
   if (style === "ocean") return oceanHeight(x, z);
+  if (style === "forest") return forestHeight(x, z);
   return coastalHeight(x, z);
 }
 
@@ -104,6 +105,18 @@ function antarcticHeight(x: number, z: number): number {
   const r = Math.hypot(x, z * 0.8);
   land += smoothstep(620, 940, r) * smoothstep(-150, 250, z) * (180 + ridged(x / 150, z / 150, 5, 507) * 240);
   return land;
+}
+
+/**
+ * Wooded hills: a ridge through the middle, small valleys and hollows, and
+ * higher forested mountains all round.
+ */
+function forestHeight(x: number, z: number): number {
+  const r = Math.hypot(x, z);
+  const hills = 30 + fbm(x / 230, z / 230, 5, 801) * 42 + Math.sin(x / 130 + 1.3) * Math.cos(z / 160) * 7;
+  const hollows = -smoothstep(0.55, 0.8, fbm(x / 70, z / 70, 3, 803)) * 5;
+  const mountains = smoothstep(520, 900, r) * (70 + ridged(x / 170, z / 170, 4, 805) * 90);
+  return hills + hollows + mountains;
 }
 
 /** Soft rolling farmland hills. */
@@ -221,7 +234,8 @@ export function buildTerrain(scene: Scene, def: TrackDef, spline: TrackSpline, r
   const env = def.environment;
   const colors = new Float32Array((res + 1) * (res + 1) * 4);
   const polar = env.terrain === "antarctic";
-  const dry: [number, number, number] = polar ? [0.74, 0.84, 0.94] : env.terrain === "volcano" ? [0.08, 0.07, 0.065] : [0.62, 0.55, 0.34];
+  // Patches of another colour: bare snow, ash, dry grass, or the brown floor of the forest (needles and leaves).
+  const dry: [number, number, number] = polar ? [0.74, 0.84, 0.94] : env.terrain === "volcano" ? [0.08, 0.07, 0.065] : env.terrain === "forest" ? [0.3, 0.22, 0.12] : [0.62, 0.55, 0.34];
   for (let k = 0; k < (res + 1) * (res + 1); k++) {
     const x = positions[k * 3];
     const y = positions[k * 3 + 1];
@@ -252,6 +266,15 @@ export function buildTerrain(scene: Scene, def: TrackDef, spline: TrackSpline, r
       const band = 0.85 + 0.25 * Math.sin(y * 0.9 + n * 2);
       const k = 1 + (band - 1) * clamp(rock, 0, 1);
       c = [c[0] * k, c[1] * k, c[2] * k];
+    }
+    if (env.terrain === "forest") {
+      // Away from the road the hills are covered in forest: seen from the
+      // track the canopy colour stands in for trees too far to draw.
+      const near = spline.distanceToCenter(x, z, 140);
+      const away = near.index < 0 ? 1 : smoothstep(30, 95, near.d);
+      const crown = 0.75 + fbm(x / 18, z / 18, 3, 811) * 0.5;
+      const canopy: [number, number, number] = fbm(x / 60, z / 60, 2, 813) > 0.55 ? [0.16 * crown, 0.24 * crown, 0.08 * crown] : [0.08 * crown, 0.15 * crown, 0.07 * crown];
+      c = [lerp(c[0], canopy[0], away), lerp(c[1], canopy[1], away), lerp(c[2], canopy[2], away)];
     }
     const snow = smoothstep(env.snowLine, env.snowLine + 50, y + (n - 0.5) * 30) * smoothstep(0.5, 0.8, ny);
     c = [lerp(c[0], 0.95, snow), lerp(c[1], 0.96, snow), lerp(c[2], 0.98, snow)];

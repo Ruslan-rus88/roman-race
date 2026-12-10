@@ -33,6 +33,10 @@ const R = {
   grass: cell(768, 256),
   fir: cell(0, 512),
   palm: cell(256, 512),
+  oak: cell(512, 512),
+  birch: cell(768, 512),
+  fern: cell(0, 768),
+  birchBark: { u0: 260 / W, v0: 772 / H, u1: 508 / W, v1: 1020 / H } as Rect,
 };
 
 type Ctx = CanvasRenderingContext2D;
@@ -241,6 +245,113 @@ function drawBranchCells(ctx: Ctx): void {
   }
 }
 
+/** Oak and birch leaves, a fern frond (along +x) and white birch bark. */
+function drawForestCells(ctx: Ctx): void {
+  const rnd = mulberry32(131);
+  const disc = (x0: number, y0: number, rad: number) => {
+    for (;;) {
+      const a = rnd() * Math.PI * 2;
+      const r = Math.sqrt(rnd());
+      if (r <= 1 - 0.28 * (0.5 + 0.5 * Math.sin(a * 5 + 0.7) * Math.sin(a * 2 + 1.9))) return { x: x0 + Math.cos(a) * r * rad, y: y0 + Math.sin(a) * r * rad, r };
+    }
+  };
+  // Oak: lobed leaves (a row of round lobes along the midrib), deep green.
+  {
+    const cols = ["#1f3a14", "#284818", "#30561c", "#3b6422", "#477228", "#557f2e"];
+    for (let k = 0; k < 420; k++) {
+      const p = disc(640, 640, 112);
+      const a = rnd() * Math.PI * 2;
+      ctx.fillStyle = cols[Math.min(cols.length - 1, Math.floor(rnd() * 3 + (1 - p.r) * 3))];
+      const len = 13 + rnd() * 6;
+      for (let l = 0; l < 4; l++) {
+        const f = (l - 1.5) / 1.5;
+        const w = 4.2 * (1 - Math.abs(f) * 0.35);
+        for (const side of [-1, 1]) {
+          ctx.beginPath();
+          ctx.arc(p.x + Math.cos(a) * f * len * 0.5 - Math.sin(a) * side * w * 0.55, p.y + Math.sin(a) * f * len * 0.5 + Math.cos(a) * side * w * 0.55, w * 0.62, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+  // Birch: drooping twigs with small bright serrated leaves.
+  {
+    const cols = ["#4f7a26", "#5d8a2c", "#6b9932", "#7aa83a", "#89b544", "#9cc04e"];
+    for (let t = 0; t < 26; t++) {
+      let x = 896 + (rnd() - 0.5) * 140;
+      let y = 512 + 16 + rnd() * 70;
+      ctx.strokeStyle = "#5a4636";
+      ctx.lineWidth = 1;
+      for (let s = 0; s < 14 && y < 512 + 245; s++) {
+        const nx = x + (rnd() - 0.5) * 10;
+        const ny = y + 11;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(nx, ny);
+        ctx.stroke();
+        for (const side of [-1, 1]) {
+          ctx.fillStyle = cols[Math.floor(rnd() * cols.length)];
+          ctx.beginPath();
+          ctx.ellipse(nx + side * 6, ny + 2, 5 + rnd() * 2, 3.6 + rnd(), side * 0.9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        x = nx;
+        y = ny;
+      }
+    }
+  }
+  // Fern frond: a rachis along +x with paired leaflets, longest in the middle.
+  {
+    const x0 = 6;
+    const y0 = 768 + 128;
+    ctx.strokeStyle = "#3e5a1e";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x0 + 240, y0);
+    ctx.stroke();
+    const cols = ["#3f6b1e", "#4a7a22", "#558a28", "#62982e", "#4e7f24"];
+    for (let k = 0; k < 34; k++) {
+      const f = 0.04 + (k / 34) * 0.94;
+      const x = x0 + f * 240;
+      const len = (Math.sin(Math.min(1, f * 1.25) * Math.PI) * 0.85 + 0.15) * 112;
+      for (const side of [-1, 1]) {
+        ctx.fillStyle = cols[Math.floor(rnd() * cols.length)];
+        // A leaflet: a narrow leaf with notched edges, angled toward the tip.
+        for (let j = 0; j < 7; j++) {
+          const g = j / 7;
+          ctx.beginPath();
+          ctx.ellipse(x + g * len * 0.28, y0 + side * (6 + g * len * 0.85), 3.4 * (1 - g * 0.6), 4.6, 0.35 * side, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+  // Birch bark: chalk white with dark horizontal lenticels and black patches.
+  {
+    ctx.fillStyle = "#ece8df";
+    ctx.fillRect(256, 768, 256, 256);
+    for (let k = 0; k < 260; k++) {
+      ctx.fillStyle = `rgba(${rnd() < 0.5 ? "190,184,172" : "220,214,204"},0.5)`;
+      ctx.fillRect(256 + rnd() * 256, 768 + rnd() * 256, 10 + rnd() * 40, 1 + rnd() * 2);
+    }
+    for (let k = 0; k < 140; k++) {
+      ctx.fillStyle = `rgba(25,22,20,${0.55 + rnd() * 0.4})`;
+      ctx.fillRect(256 + rnd() * 256, 768 + rnd() * 256, 4 + rnd() * 22, 1.5 + rnd() * 3);
+    }
+    for (let k = 0; k < 22; k++) {
+      const x = 256 + rnd() * 256;
+      const y = 768 + rnd() * 256;
+      ctx.fillStyle = "rgba(20,18,16,0.85)";
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.quadraticCurveTo(x + 14, y - 8 - rnd() * 10, x + 22 + rnd() * 18, y + (rnd() - 0.5) * 6);
+      ctx.quadraticCurveTo(x + 12, y + 6 + rnd() * 6, x, y);
+      ctx.fill();
+    }
+  }
+}
+
 function buildAtlas(scene: Scene): Texture {
   let data: Uint8Array;
   try {
@@ -250,6 +361,7 @@ function buildAtlas(scene: Scene): Texture {
     const ctx = canvas.getContext("2d")!;
     drawAtlas(ctx);
     drawBranchCells(ctx);
+    drawForestCells(ctx);
     const img = ctx.getImageData(0, 0, W, H).data;
     data = new Uint8Array(img.buffer.slice(0));
     // Transparent texels take the average colour of their 256² cell so that
@@ -314,7 +426,7 @@ class PlantBuilder {
   }
 
   /** A tapered tube along a path (trunks and branches). */
-  tube(path: Vector3[], r0: number, r1: number, sides: number, tint: Rgb): void {
+  tube(path: Vector3[], r0: number, r1: number, sides: number, tint: Rgb, bark: Rect = R.bark): void {
     const lens = [0];
     for (let i = 1; i < path.length; i++) lens.push(lens[i - 1] + Vector3.Distance(path[i], path[i - 1]));
     const total = lens[lens.length - 1] || 1;
@@ -332,7 +444,7 @@ class PlantBuilder {
       for (let j = 0; j <= sides; j++) {
         const a = (j / sides) * Math.PI * 2;
         const d = normal.scale(Math.cos(a)).add(bin.scale(Math.sin(a)));
-        this.vert(path[i].add(d.scale(rad)), d, R.bark.u0 + (j / sides) * (R.bark.u1 - R.bark.u0), R.bark.v0 + (R.bark.v1 - R.bark.v0) * Math.min(1, lens[i] / 6), [tint[0] * ao, tint[1] * ao, tint[2] * ao]);
+        this.vert(path[i].add(d.scale(rad)), d, bark.u0 + (j / sides) * (bark.u1 - bark.u0), bark.v0 + (bark.v1 - bark.v0) * Math.min(1, lens[i] / 6), [tint[0] * ao, tint[1] * ao, tint[2] * ao]);
       }
     }
     const cols = sides + 1;
@@ -663,7 +775,108 @@ function grassTuft(scene: Scene, tint: Rgb): Mesh {
   return b.build("grass", scene);
 }
 
-export type SpeciesId = "pine" | "cypress" | "olive" | "shrub" | "oleander" | "grass" | "fir" | "palm";
+/** Oak: a short thick trunk, big spreading limbs and a broad, billowing crown. */
+function oak(scene: Scene, seed: number): Mesh {
+  const rnd = mulberry32(seed);
+  const b = new PlantBuilder();
+  const bark: Rgb = [0.5, 0.44, 0.38];
+  const trunk = [new Vector3(0, -0.3, 0), new Vector3(0.05, 1.5, 0.04), new Vector3(-0.08, 3.2, 0.1), new Vector3(0, 4.4, 0)];
+  b.tube(trunk, 0.55, 0.36, 9, bark);
+  const center = new Vector3(0, 8.2, 0);
+  const radii = new Vector3(5.4, 3.4, 5.4);
+  const clumps: Vector3[] = [new Vector3(0, 10.6, 0), new Vector3(0.6, 9.4, -0.8)];
+  const limbs = 6;
+  for (let k = 0; k < limbs; k++) {
+    const a = (k / limbs) * Math.PI * 2 + rnd() * 0.5;
+    const start = trunk[2 + (k % 2)];
+    const path = branchPath(start, new Vector3(Math.cos(a), 0.75 + rnd() * 0.4, Math.sin(a)), 4.2 + rnd() * 1.2, 0.18, rnd, 4);
+    b.tube(path, 0.24, 0.07, 6, bark);
+    clumps.push(path[path.length - 1].add(new Vector3(0, 0.5, 0)), path[2].add(new Vector3(Math.cos(a) * 0.6, 1.4, Math.sin(a) * 0.6)));
+    const twig = branchPath(path[2], new Vector3(Math.cos(a + 0.9), 0.9, Math.sin(a + 0.9)), 2, 0.2, rnd, 2);
+    b.tube(twig, 0.08, 0.03, 4, bark);
+    clumps.push(twig[twig.length - 1].add(new Vector3(0, 0.3, 0)));
+  }
+  const normal = crownNormal(center, radii, 0.22);
+  const tint = leafTint(rnd, [1, 1, 1], (p) => 0.42 + 0.58 * clamp01((p.y - 5.5) / 6) * (0.65 + 0.35 * clamp01(Math.hypot(p.x, p.z) / radii.x)));
+  for (const c of clumps) {
+    const cr = 1.5 + rnd() * 0.5;
+    for (let k = 0; k < 12; k++) {
+      const pos = c.add(randomUnit(rnd).multiplyByFloats(cr, cr * 0.75, cr).scale(Math.sqrt(rnd())));
+      const s = 1.9 + rnd() * 0.7;
+      const [ax, ay] = cardAxes(randomUnit(rnd), s, s, rnd);
+      b.card(pos, ax, ay, R.oak, normal, tint);
+    }
+  }
+  return b.build("oak", scene);
+}
+
+/** Silver birch: a slim white trunk, thin rising branches and a light, drooping crown. */
+function birch(scene: Scene, seed: number): Mesh {
+  const rnd = mulberry32(seed);
+  const b = new PlantBuilder();
+  const height = 13.5;
+  const lean = new Vector3((rnd() - 0.5) * 0.7, 0, (rnd() - 0.5) * 0.7);
+  const trunk: Vector3[] = [];
+  for (let i = 0; i <= 6; i++) {
+    const f = i / 6;
+    trunk.push(new Vector3(lean.x * f * f + Math.sin(f * 4 + seed) * 0.08, -0.3 + f * height, lean.z * f * f));
+  }
+  b.tube(trunk, 0.2, 0.05, 7, [1, 1, 1], R.birchBark);
+  const twigTint: Rgb = [0.4, 0.33, 0.3];
+  const center = new Vector3(lean.x * 0.6, 9, lean.z * 0.6);
+  const radii = new Vector3(2.6, 4.4, 2.6);
+  const clumps: Vector3[] = [trunk[6].add(new Vector3(0, 0.2, 0))];
+  for (let k = 0; k < 9; k++) {
+    const a = k * 2.4 + rnd() * 0.6;
+    const f = 0.35 + (k / 9) * 0.55;
+    const start = trunk[Math.min(5, Math.floor(f * 6))];
+    const len = 2.6 * (1 - f * 0.5) + rnd() * 0.6;
+    const path = branchPath(start, new Vector3(Math.cos(a), 0.9, Math.sin(a)), len, -0.35, rnd, 3);
+    b.tube(path, 0.06, 0.02, 4, twigTint);
+    clumps.push(path[path.length - 1], path[1].add(new Vector3(0, 0.3, 0)));
+  }
+  const normal = crownNormal(center, radii, 0.15);
+  const tint = leafTint(rnd, [1, 1, 1], (p) => 0.55 + 0.45 * clamp01((p.y - 4.5) / 8));
+  for (const c of clumps) {
+    for (let k = 0; k < 7; k++) {
+      const pos = c.add(randomUnit(rnd).multiplyByFloats(1, 1.3, 1).scale(Math.sqrt(rnd()) * 1.1));
+      const s = 1.2 + rnd() * 0.4;
+      // Hanging twigs: cards mostly upright.
+      const n = new Vector3(rnd() - 0.5, (rnd() - 0.5) * 0.4, rnd() - 0.5).normalize();
+      const side = Vector3.Cross(Vector3.Up(), n).normalize();
+      b.card(pos, side.scale(s / 2), Vector3.Cross(n, side).normalize().scale(s / 2), R.birch, normal, tint);
+    }
+  }
+  return b.build("birch", scene);
+}
+
+/** Bracken fern: a ring of arching fronds, knee high. */
+function fern(scene: Scene, seed: number): Mesh {
+  const rnd = mulberry32(seed);
+  const b = new PlantBuilder();
+  const normal = (p: Vector3) => new Vector3(p.x * 0.4, 1, p.z * 0.4).normalize();
+  const tint = leafTint(rnd, [1, 1, 1], (p) => 0.6 + 0.4 * clamp01(p.y / 0.7));
+  const fronds = 9;
+  for (let k = 0; k < fronds; k++) {
+    const a = (k / fronds) * Math.PI * 2 + rnd() * 0.5;
+    const len = 0.95 + rnd() * 0.35;
+    const rise = 0.9 + rnd() * 0.5;
+    const dir = new Vector3(Math.cos(a), 0, Math.sin(a));
+    const side = new Vector3(-Math.sin(a), 0, Math.cos(a));
+    const center: Vector3[] = [];
+    const sides: Vector3[] = [];
+    const segs = 5;
+    for (let i = 0; i <= segs; i++) {
+      const f = i / segs;
+      center.push(dir.scale(f * len).add(new Vector3(0, rise * f * len - 1.1 * f * f * len * 0.6, 0)));
+      sides.push(side.scale(0.3 * (0.3 + 0.7 * Math.sin(Math.min(1, f * 1.25) * Math.PI))).add(new Vector3(0, 0.04, 0)));
+    }
+    b.ribbon(center, sides, R.fern, normal, tint);
+  }
+  return b.build("fern", scene);
+}
+
+export type SpeciesId = "pine" | "cypress" | "olive" | "shrub" | "oleander" | "grass" | "fir" | "palm" | "oak" | "birch" | "fern";
 
 export interface VegetationKit {
   material: PBRMaterial;
@@ -707,6 +920,9 @@ export function createVegetation(scene: Scene, species: SpeciesId[], grassColor:
     grass: () => grassTuft(scene, gt),
     fir: () => fir(scene, 61),
     palm: () => palm(scene, 71),
+    oak: () => oak(scene, 83),
+    birch: () => birch(scene, 97),
+    fern: () => fern(scene, 101),
   };
   const meshes: Partial<Record<SpeciesId, Mesh>> = {};
   for (const id of species) {

@@ -19,6 +19,8 @@ import { AIDriver, type RaceCarState } from "../src/ai/AIDriver";
 import { CARS } from "../src/vehicles/CarDefinitions";
 import { DIFFICULTIES } from "../src/game/Difficulty";
 import { lookRotation } from "../src/core/MathUtil";
+import { forestLayout } from "../src/tracks/ForestLayout";
+import { buildFallenTreeBodies } from "../src/tracks/Forest";
 
 // Stand-in canvas so procedural textures can be "drawn" without a browser.
 function fakeCanvas(width: number, height: number) {
@@ -54,7 +56,9 @@ describe.skipIf(!RUN)("driving simulation", () => {
       const physics = scene.getPhysicsEngine() as PhysicsEngineV2;
       physics.setTimeStep(1 / 120);
       const spline = new TrackSpline(track.points, track.width, 2);
-      const line = new RacingLine(spline);
+      const forest = track.environment.forest ? forestLayout(spline, track.key) : null;
+      const line = new RacingLine(spline, 1.6, forest?.blocks ?? []);
+      if (forest) buildFallenTreeBodies(scene, forest.trees);
       const built = buildTrack(scene, track, spline, PRESETS.low);
       const terrain = buildTerrain(scene, track, spline, Number(process.env.SIM_TERRAIN ?? 160));
       const surfaceOf = (b: unknown) => (b === terrain.body ? "grass" : built.surfaceOf(b as never));
@@ -84,8 +88,10 @@ describe.skipIf(!RUN)("driving simulation", () => {
         while (t < 400) {
           if (ai.update(dt, [state])) {
             resets++;
-            const s = spline.sample(state.trackIndex - 3);
-            v.teleport(new Vector3(s.pos.x, s.pos.y + def.cogHeight + 0.4, s.pos.z), lookRotation(new Vector3(s.tangent.x, s.tangent.y, s.tangent.z)));
+            const k = (state.trackIndex - 3 + spline.count) % spline.count;
+            const s = spline.sample(k);
+            const lat = Math.max(line.lo[k], Math.min(line.hi[k], line.offsets[k]));
+            v.teleport(new Vector3(s.pos.x + s.right.x * lat, s.pos.y + def.cogHeight + 0.4, s.pos.z + s.right.z * lat), lookRotation(new Vector3(s.tangent.x, s.tangent.y, s.tangent.z)));
             if (events.length < 12) events.push(`reset@${state.progress.toFixed(0)}m`);
           }
           v.step(dt, ai.input);
@@ -172,7 +178,9 @@ describe.skipIf(!process.env.SIM_RACE)("race simulation", () => {
     const physics = scene.getPhysicsEngine() as PhysicsEngineV2;
     physics.setTimeStep(1 / 120);
     const spline = new TrackSpline(track.points, track.width, 2);
-    const line = new RacingLine(spline);
+    const forest = track.environment.forest ? forestLayout(spline, track.key) : null;
+    const line = new RacingLine(spline, 1.6, forest?.blocks ?? []);
+    if (forest) buildFallenTreeBodies(scene, forest.trees);
     const built = buildTrack(scene, track, spline, PRESETS.low);
     const terrain = buildTerrain(scene, track, spline, Number(process.env.SIM_TERRAIN ?? 160));
     const surfaceOf = (b: unknown) => (b === terrain.body ? "grass" : built.surfaceOf(b as never));
@@ -217,8 +225,10 @@ describe.skipIf(!process.env.SIM_RACE)("race simulation", () => {
       for (const c of cars) {
         if (c.ai.update(dt, states)) {
           c.resets++;
-          const s = spline.sample(c.state.trackIndex - 3);
-          c.v.teleport(new Vector3(s.pos.x, s.pos.y + c.v.def.cogHeight + 0.4, s.pos.z), lookRotation(new Vector3(s.tangent.x, s.tangent.y, s.tangent.z)));
+          const k = (c.state.trackIndex - 3 + spline.count) % spline.count;
+          const s = spline.sample(k);
+          const lat = Math.max(line.lo[k], Math.min(line.hi[k], line.offsets[k]));
+          c.v.teleport(new Vector3(s.pos.x + s.right.x * lat, s.pos.y + c.v.def.cogHeight + 0.4, s.pos.z + s.right.z * lat), lookRotation(new Vector3(s.tangent.x, s.tangent.y, s.tangent.z)));
           c.events.push(`reset@${c.state.progress.toFixed(0)}`);
         }
         c.v.step(dt, c.ai.input);

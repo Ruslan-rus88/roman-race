@@ -14,6 +14,9 @@ export interface FloraDef {
   grass?: number;
   fir?: number;
   palm?: number;
+  oak?: number;
+  birch?: number;
+  fern?: number;
   rock?: number;
 }
 
@@ -23,7 +26,7 @@ export interface EnvironmentDef {
   /** Sea level (m), or null for no water */
   seaLevel: number | null;
   /** Terrain style */
-  terrain: "coastal" | "alpine" | "desert" | "hills" | "antarctic" | "volcano" | "ocean" | "space";
+  terrain: "coastal" | "alpine" | "desert" | "hills" | "antarctic" | "volcano" | "ocean" | "space" | "forest";
   description: string;
   grassColor: [number, number, number];
   rockColor: [number, number, number];
@@ -64,6 +67,11 @@ export interface EnvironmentDef {
    * line carries the cars back to the start. Its own light (the Sun).
    */
   space?: boolean;
+  /**
+   * A deep forest: trees right up to the road, log cabins and deer beside
+   * it, grass growing over the asphalt and fallen trees blocking part of it.
+   */
+  forest?: boolean;
 }
 
 /** The map lights itself (volcano, ocean): no time of day or weather to pick. */
@@ -234,6 +242,25 @@ export const SPACE: EnvironmentDef = {
   space: true,
 };
 
+export const FOREST: EnvironmentDef = {
+  id: "forest",
+  name: "Forest",
+  description: "An old mixed forest: oaks, birches, firs and pines, log cabins and deer.",
+  seaLevel: null,
+  terrain: "forest",
+  grassColor: [0.15, 0.22, 0.08],
+  rockColor: [0.42, 0.44, 0.38],
+  sandColor: [0.42, 0.34, 0.22],
+  fogDensity: 0.0012,
+  vegetation: 1,
+  ruins: false,
+  flora: { fir: 1.45, oak: 1.15, birch: 1.05, shrub: 0.9, fern: 1.3, grass: 0.7, rock: 0.4 },
+  dryness: 0,
+  snowLine: 9999,
+  weathers: ["clear", "cloudy", "rain", "fog"],
+  forest: true,
+};
+
 /** Via Marina: start on the seafront, climb into the hills, sweep back down. ~3.1 km. */
 const VIA_MARINA: TrackControlPoint[] = [
   { x: -200, z: -300, y: 12 },
@@ -387,6 +414,32 @@ const ABISSO: TrackControlPoint[] = [
   { x: -352, z: -262, y: 13, width: 14 },
 ];
 
+/**
+ * Bosco Antico: through the old forest over a wooded ridge, past the cabins
+ * by the stream and back down a long valley. ~2.7 km.
+ */
+const BOSCO_ANTICO: TrackControlPoint[] = [
+  { x: -240, z: -292, y: 30 },
+  { x: 20, z: -305, y: 31 },
+  { x: 232, z: -272, y: 34 },
+  { x: 340, z: -175, y: 38, width: 13 },
+  { x: 318, z: -60, y: 43 },
+  { x: 382, z: 50, y: 48 },
+  { x: 348, z: 178, y: 52 },
+  { x: 228, z: 226, y: 53, width: 13 },
+  { x: 160, z: 128, y: 50 },
+  { x: 52, z: 82, y: 46 },
+  { x: -28, z: 172, y: 44 },
+  { x: 22, z: 292, y: 45 },
+  { x: -112, z: 336, y: 43 },
+  { x: -258, z: 272, y: 40, width: 13 },
+  { x: -300, z: 140, y: 37 },
+  { x: -218, z: 42, y: 35 },
+  { x: -330, z: -60, y: 33 },
+  { x: -386, z: -180, y: 31 },
+  { x: -342, z: -266, y: 30, width: 14 },
+];
+
 const reverse = (pts: TrackControlPoint[]) => [pts[0], ...pts.slice(1).reverse()];
 
 /** Every road is this much wider than its layout says (more room to overtake) */
@@ -414,11 +467,13 @@ export const TRACKS: TrackDef[] = [
   track("volcano", "volcano_cratere_rev", "Cratere", "Reverse", "The crater the other way round, against the flow of the lava.", VOLCANO, reverse(CRATERE), "night", 13, 8),
   track("ocean", "ocean_abisso", "Abisso", "Grand Prix", "Race through a glass tube on the sea bed. Sharks overhead, leaks in the roof, fish on the road.", OCEAN, ABISSO, "noon", 13, 8),
   track("ocean", "ocean_abisso_rev", "Abisso", "Reverse", "The tube the other way round: the hairpin comes first.", OCEAN, reverse(ABISSO), "noon", 13, 8),
+  track("forest", "forest_bosco", "Bosco Antico", "Grand Prix", "Through the old forest past log cabins and running deer. Fallen trees block half the road: go round them.", FOREST, BOSCO_ANTICO, "morning", 12, 7),
+  track("forest", "forest_bosco_rev", "Bosco Antico", "Reverse", "The forest the other way round: new trees down, new lines.", FOREST, reverse(BOSCO_ANTICO), "sunset", 12, 7),
   // One way only: from the Earth to the Moon.
   track("space", "space_luna", "Earth to Moon", "Grand Prix", "Launch from the Earth, climb past Mars, Saturn and Jupiter and land on the Moon. Asteroids fall on the road.", SPACE, SPACE_ROAD, "noon", 13, 8),
 ];
 
-export const ENVIRONMENTS: EnvironmentDef[] = [COASTAL, HILLS, DESERT, ALPINE, ANTARCTIC, VOLCANO, OCEAN, SPACE];
+export const ENVIRONMENTS: EnvironmentDef[] = [COASTAL, HILLS, DESERT, ALPINE, ANTARCTIC, VOLCANO, OCEAN, FOREST, SPACE];
 
 export function getTrack(key: string): TrackDef {
   return TRACKS.find((t) => t.key === key) ?? TRACKS[0];

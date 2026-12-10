@@ -1,6 +1,12 @@
 import type { TrackSpline, V3 } from "../tracks/TrackSpline";
 import { GRAVITY } from "../physics/Aero";
 import { CORNER_GRIP } from "../physics/Tire";
+import type { RoadBlock } from "../tracks/ForestLayout";
+
+/** Room kept between a car's centre and something blocking the road (half a car and a bit) */
+export const BLOCK_CLEARANCE = 2.3;
+/** Road kept free before and after a block (m): about a car's length */
+const BLOCK_PAD = 8;
 
 export interface RacingLineOptions {
   /** Distance kept from the road edge (m) */
@@ -26,16 +32,41 @@ export class RacingLine {
   readonly offsets: number[];
   readonly points: V3[];
   readonly radius: number[];
+  /**
+   * Where a car's centre may be at each sample (m, + = right): the road less
+   * the margin, and less anything blocking it (Forest: fallen trees).
+   */
+  readonly lo: number[];
+  readonly hi: number[];
+  /** Something blocks part of the road somewhere (the AI then checks lo/hi ahead) */
+  readonly hasBlocks: boolean;
   speeds: number[] = [];
 
   constructor(
     readonly spline: TrackSpline,
     margin = 1.6,
+    blocks: RoadBlock[] = [],
   ) {
     const n = spline.count;
     const off = new Array<number>(n).fill(0);
     const S = spline.samples;
-    const limit = (k: number) => Math.max(0, S[k].width / 2 - margin);
+    const lo = S.map((s) => -Math.max(0, s.width / 2 - margin));
+    const hi = S.map((s) => Math.max(0, s.width / 2 - margin));
+    // A block reaching in from the right edge pushes the upper bound left, and
+    // the other way round; half a car's length is kept free before and after.
+    const pad = Math.ceil(BLOCK_PAD / spline.spacing);
+    for (const b of blocks) {
+      for (let k = b.k0 - pad; k <= b.k1 + pad; k++) {
+        const i = ((k % n) + n) % n;
+        const half = S[i].width / 2;
+        if (b.lat1 >= half) hi[i] = Math.min(hi[i], b.lat0 - BLOCK_CLEARANCE);
+        else if (b.lat0 <= -half) lo[i] = Math.max(lo[i], b.lat1 + BLOCK_CLEARANCE);
+        if (hi[i] < lo[i]) hi[i] = lo[i] = (hi[i] + lo[i]) / 2;
+      }
+    }
+    this.lo = lo;
+    this.hi = hi;
+    this.hasBlocks = blocks.length > 0;
 
     // Flat (x/z) right vectors, unit length.
     const rx = S.map((s) => s.right.x / (Math.hypot(s.right.x, s.right.z) || 1));
@@ -69,8 +100,7 @@ export class RacingLine {
           // Gradient of E with respect to P[k] (up to a factor 2)
           const gx = dx[a] - 2 * dx[k] + dx[b];
           const gz = dz[a] - 2 * dz[k] + dz[b];
-          const lim = limit(k);
-          off[k] = Math.max(-lim, Math.min(lim, off[k] - 0.06 * (gx * rx[k] + gz * rz[k])));
+          off[k] = Math.max(lo[k], Math.min(hi[k], off[k] - 0.06 * (gx * rx[k] + gz * rz[k])));
         }
       }
     }
@@ -154,6 +184,26 @@ export class RacingLine {
   speedAt(index: number): number {
     const n = this.speeds.length;
     return this.speeds[((index % n) + n) % n];
+  }
+
+  /**
+   * The tightest free band for a car's centre from sample `from` over the
+   * next `count` samples (where it may steer without hitting a block on the way).
+   */
+  bandAhead(from: number, count: number): [number, number] {
+    const n = this.lo.length;
+    let a = -Infinity;
+    let b = Infinity;
+    for (let j = 0; j <= count; j++) {
+      const i = (((from + j) % n) + n) % n;
+      a = Math.max(a, this.lo[i]);
+      b = Math.min(b, this.hi[i]);
+    }
+    if (a > b) {
+      const i = ((from % n) + n) % n;
+      return [this.lo[i], this.hi[i]];
+    }
+    return [a, b];
   }
 
   pointAt(index: number): V3 {

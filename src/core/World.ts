@@ -17,6 +17,8 @@ import { Volcano } from "../tracks/Volcano";
 import { Ocean } from "../tracks/Ocean";
 import { Space, spaceFloor } from "../tracks/Space";
 import { buildSpaceTrack } from "../tracks/SpaceTrack";
+import { Forest, forestSites } from "../tracks/Forest";
+import { forestLayout, type ForestLayout } from "../tracks/ForestLayout";
 import { SkidMarks, Sparks, createParticleTexture } from "../graphics/Effects";
 import type { SurfaceId } from "../physics/Surfaces";
 import type { CarVisual } from "../vehicles/CarVisual";
@@ -50,6 +52,10 @@ export class World {
   ocean: Ocean | null = null;
   /** Planets, bubbles, ships and rockets (Space only) */
   space: Space | null = null;
+  /** Cabins, deer, grass on the road and the fallen trees (Forest only) */
+  forest: Forest | null = null;
+  /** Where the fallen trees and the grass on the road are (Forest only) */
+  forestLayout: ForestLayout | null = null;
 
   private constructor(
     readonly engine: AbstractEngine,
@@ -86,7 +92,10 @@ export class World {
     await progress(0.12, "Tracing the circuit");
     const spline = new TrackSpline(def.points, def.width, 2);
     w.spline = spline;
-    const line = new RacingLine(spline);
+    // Forest: the racing line goes round the fallen trees.
+    const layout = def.environment.forest ? forestLayout(spline, def.key) : null;
+    w.forestLayout = layout;
+    const line = new RacingLine(spline, 1.6, layout?.blocks ?? []);
     w.line = line;
 
     await progress(0.25, "Lighting the sky");
@@ -112,8 +121,13 @@ export class World {
     const polar = def.environment.fauna === "penguins";
     const volcanic = def.environment.lavaLevel !== undefined;
     const undersea = def.environment.waterSurface !== undefined;
-    await progress(0.75, polar ? "Waking the penguins" : volcanic ? "Cooling the basalt" : undersea ? "Growing the coral" : inSpace ? "Lighting the stars" : "Planting the olive groves");
-    const decor = inSpace ? { casters: [] } : decorate(scene, def, spline, terrain, quality);
+    await progress(0.75, polar ? "Waking the penguins" : volcanic ? "Cooling the basalt" : undersea ? "Growing the coral" : inSpace ? "Lighting the stars" : layout ? "Growing the forest" : "Planting the olive groves");
+    const sites = layout ? forestSites(def, spline, terrain) : null;
+    const decor = inSpace ? { casters: [], species: {} } : decorate(scene, def, spline, terrain, quality, sites?.clearings ?? []);
+    if (layout && sites) {
+      w.forest = new Forest(scene, def, spline, terrain, quality, layout, sites, decor.species, env.darkness >= 0.5);
+      for (const m of w.forest.casters) env.addShadowCaster(m, false);
+    }
     if (polar) {
       w.fauna = new Antarctica(scene, def, spline, terrain, quality);
       for (const m of w.fauna.casters) env.addShadowCaster(m, false);
@@ -201,6 +215,7 @@ export class World {
     if (cam && this.volcano) this.volcano.update(dt, cam.globalPosition);
     if (cam && this.ocean) this.ocean.update(dt, cam.globalPosition);
     if (cam && this.space) this.space.update(dt, cam.globalPosition);
+    if (cam && this.forest) this.forest.update(dt, cam.globalPosition);
     if (cam) this.weatherFx.update(dt, cam.globalPosition, cam.getDirection(Vector3.Forward()));
   }
 
@@ -230,6 +245,7 @@ export class World {
     this.volcano?.dispose();
     this.ocean?.dispose();
     this.space?.dispose();
+    this.forest?.dispose();
     this.post.dispose();
     this.env.dispose();
     this.scene.dispose();

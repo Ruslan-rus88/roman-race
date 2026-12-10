@@ -106,6 +106,8 @@ export interface RaceCar {
   puddle: number;
   /** Inside the fire section */
   inFire: boolean;
+  /** Race time it last hit a fallen tree (Forest) */
+  treeHit: number;
 }
 
 export interface RaceResult {
@@ -198,10 +200,10 @@ export class RaceSession {
   ) {
     const spline = world.spline;
     const solo = config.mode === "timetrial" || config.mode === "drift";
-    this.pickups = new Pickups(world.scene, spline, config.track.key);
+    this.pickups = new Pickups(world.scene, spline, config.track.key, world.forestLayout?.reserved);
     const env = world.def.environment;
     const undersea = env.waterSurface !== undefined;
-    this.hazards = new Hazards(world.scene, spline, config.track.key, this.pickups.used, world.quality, world.particleTexture, env.lavaLevel === undefined && !undersea && !env.space, !undersea && !env.space);
+    this.hazards = new Hazards(world.scene, spline, config.track.key, this.pickups.used, world.quality, world.particleTexture, env.lavaLevel === undefined && !undersea && !env.space, !undersea && !env.space && !env.forest);
     if (world.space) {
       const rocks = (this.asteroids = new Asteroids(world.scene, spline, world.quality, world.particleTexture));
       rocks.onHit = (car, direct) => {
@@ -331,6 +333,7 @@ export class RaceSession {
         damage: 0,
         puddle: -1,
         inFire: false,
+        treeHit: -100,
       };
       if (!isPlayer) {
         car.ai = new AIDriver(state, world.line, spline, config.difficulty, {
@@ -448,6 +451,7 @@ export class RaceSession {
       car.prevPos.copyFrom(car.vehicle.node.position);
       car.prevRot.copyFrom(car.vehicle.node.rotationQuaternion!);
     }
+    if (this.world.forest) this.checkTrees(active);
     this.world.stepPhysics();
     for (const car of active) this.track(car, dt);
     if (this.phase === "racing") {
@@ -563,6 +567,44 @@ export class RaceSession {
     if (got.length) this.onCoins(got);
   }
 
+  /**
+   * Forest: a car running into a fallen tree is thrown over it: up into the
+   * air, sideways towards the roots and tumbling, losing much of its speed.
+   * It may land off the road (then it is put back). A slow touch just stops
+   * against the trunk.
+   */
+  private checkTrees(active: RaceCar[]): void {
+    const forest = this.world.forest!;
+    for (const car of active) {
+      if (this.time - car.treeHit < 1.5) continue;
+      const v = car.vehicle;
+      const m = v.node.getWorldMatrix();
+      const fwd = Vector3.TransformNormal(Vector3.Forward(), m).normalize();
+      const right = Vector3.TransformNormal(Vector3.Right(), m).normalize();
+      const vel = v.body.getLinearVelocity();
+      // Look a few hundredths of a second ahead: throw it before the bumper digs into the trunk.
+      const at = v.node.position.add(vel.scale(0.05));
+      const b = car.def.body;
+      const bottom = at.y - car.def.cogHeight + b.rideHeight;
+      const tree = forest.treeHit(at, fwd, right, b.length / 2, b.width / 2, bottom, car.state.trackIndex);
+      if (!tree) continue;
+      car.treeHit = this.time;
+      const speed = v.absSpeed;
+      if (speed < 6) continue;
+      const s = this.world.spline.sample(car.state.trackIndex);
+      const out = new Vector3(s.right.x, 0, s.right.z).normalize().scaleInPlace(tree.side);
+      const dv = new Vector3(-vel.x * 0.4, Math.min(8.5, 3.5 + speed * 0.13), -vel.z * 0.4).addInPlace(out.scale(Math.min(6, 1.5 + speed * 0.1)));
+      const spin = fwd.scale(tree.side * (1.8 + speed * 0.04)).addInPlace(new Vector3(0, (Math.random() - 0.5) * 3, 0)).addInPlace(right.scale(-1.2));
+      v.kick(dv, spin);
+      car.ai?.clearStuck();
+      if (car.isPlayer) {
+        this.audio.impact(1);
+        this.input.rumble(1, 450);
+        this.onMessage("🌲 Fallen tree! Drive round it on the other side");
+      }
+    }
+  }
+
   /** Water thrown up by all four wheels of a car (only near the camera). */
   private splashBurst(car: RaceCar, amount: number): void {
     const cam = this.world.camera.camera.position;
@@ -642,7 +684,9 @@ export class RaceSession {
     const up = car.vehicle.node.getWorldMatrix().getRow(1)!;
     if (up.y < 0.3 && car.vehicle.absSpeed < 3) car.upsideDown += dt;
     else car.upsideDown = 0;
-    const lost = Math.abs(near.lateral) > spline.sample(near.index).width / 2 + this.world.def.runoff + 6 || p.y < near.roadY - 12;
+    // (Forest: thrown over the fence by a fallen tree, the car is among the trees.)
+    const lostLat = this.world.forest ? 1.5 : 6;
+    const lost = Math.abs(near.lateral) > spline.sample(near.index).width / 2 + this.world.def.runoff + lostLat || p.y < near.roadY - 12;
     if (car.upsideDown > 2 || lost) this.resetCar(car);
 
     // Wrong way (player only)
@@ -741,7 +785,9 @@ export class RaceSession {
     // (Never into the stretch with no road: Space.)
     const idx = spline.onRoad((car.state.trackIndex - 3 + spline.count) % spline.count);
     const s = spline.sample(idx);
-    const lat = car.ai ? this.world.line.offsets[idx] : 0;
+    // (Forest: never onto a fallen tree, always in the free lane beside it.)
+    const line = this.world.line;
+    const lat = Math.max(line.lo[idx], Math.min(line.hi[idx], car.ai ? line.offsets[idx] : 0));
     const pos = new Vector3(s.pos.x + s.right.x * lat, s.pos.y + s.right.y * lat + car.def.cogHeight + 0.4, s.pos.z + s.right.z * lat);
     const rot = lookRotation(new Vector3(s.tangent.x, s.tangent.y, s.tangent.z), new Vector3(s.up.x, s.up.y, s.up.z));
     car.vehicle.teleport(pos, rot);

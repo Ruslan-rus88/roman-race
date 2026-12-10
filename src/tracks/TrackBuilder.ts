@@ -196,6 +196,12 @@ export function buildTrack(scene: Scene, def: TrackDef, spline: TrackSpline, q: 
   steelMat.metallic = 0.85;
   steelMat.roughness = 0.35;
   steelMat.backFaceCulling = false;
+  if (env.forest) {
+    // A wooden fence in the forest.
+    steelMat.albedoColor = new Color3(0.36, 0.25, 0.15);
+    steelMat.metallic = 0;
+    steelMat.roughness = 0.85;
+  }
 
   // ---------- Road
   const roadRepeats = Math.max(1, Math.round(spline.length / def.width));

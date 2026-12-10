@@ -334,6 +334,15 @@ export class Vehicle {
     this.waterRate = this.waterDv / 0.35;
   }
 
+  /**
+   * Thrown by an obstacle (Forest: a fallen tree): `dv` (m/s) is added to
+   * the velocity and `spin` (rad/s, world axes) to the rotation.
+   */
+  kick(dv: Vector3, spin: Vector3): void {
+    this.body.setLinearVelocity(this.body.getLinearVelocity().addInPlace(dv));
+    this.body.setAngularVelocity(this.body.getAngularVelocity().addInPlace(spin));
+  }
+
   /** Runs after the tire forces: overrides the car's motion while stunned. */
   private applyStun(dt: number, up: Vector3): void {
     this.stunTime = Math.max(0, this.stunTime - dt);

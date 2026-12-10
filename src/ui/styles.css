@@ -583,6 +583,15 @@ input[type="range"] { accent-color: var(--gold); }
 .setup.space-mode .panel { border-color: rgba(160, 130, 255, 0.4); }
 .setup.space-mode .opt.on { border-color: #a98bff; background: rgba(120, 80, 255, 0.2); box-shadow: 0 0 0 1px #a98bff inset; }
 .setup.space-mode .map-note { color: #d9ceff; }
+/* Forest */
+.map-card.forest-mode { background: radial-gradient(circle at 75% 15%, rgba(255, 230, 150, 0.22), transparent 30%), linear-gradient(160deg, rgba(90, 160, 60, 0.4), rgba(8, 26, 10, 0.92) 68%); border-color: rgba(130, 200, 90, 0.6); }
+.map-card.forest-mode:hover { box-shadow: 0 0 28px rgba(110, 200, 70, 0.55); }
+.map-card.forest-mode .map-name { color: #c4f0a0; text-shadow: 0 0 14px rgba(80, 170, 40, 0.75); }
+.setup.forest-mode { background: radial-gradient(ellipse at top right, rgba(255, 225, 140, 0.16), transparent 45%), radial-gradient(ellipse at center, rgba(14, 40, 14, 0.55), rgba(4, 14, 5, 0.93)); }
+.setup.forest-mode h2 { color: #c4f0a0; text-shadow: 0 0 18px rgba(80, 170, 40, 0.75); }
+.setup.forest-mode .panel { border-color: rgba(130, 200, 90, 0.4); }
+.setup.forest-mode .opt.on { border-color: #9be070; background: rgba(90, 170, 50, 0.2); box-shadow: 0 0 0 1px #9be070 inset; }
+.setup.forest-mode .map-note { color: #d2efbb; }
 
 /* ---------- Coins and boost pads */
 .hud-coins .val { color: #ffd54f; }
