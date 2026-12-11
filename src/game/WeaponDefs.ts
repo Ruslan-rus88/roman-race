@@ -15,7 +15,7 @@ export const WEAPONS: WeaponDef[] = [
   { id: "fire", name: "Fire", icon: "🔥", description: "A fireball traps the car ahead in a ring of flames: it stops for 3 s." },
   { id: "wind", name: "Wind", icon: "🌪️", description: "A whirlwind stops the car ahead and spins it round for 3 s." },
   { id: "food", name: "Food", icon: "🍔", description: "A giant burger: the car ahead grows 3× bigger and goes 3× slower for 10 s." },
-  { id: "ice", name: "Ice", icon: "🧊", description: "The car ahead is frozen in an ice cube: it stops for 3 s." },
+  { id: "ice", name: "Ice", icon: "🧊", description: "The car ahead is frozen in an ice cube: it stops for 3 s.", car: "grsport" },
   { id: "electro", name: "Electro", icon: "⚡", description: "A lightning bolt shocks the car ahead: it can't move for 20 s, sparking and smoking." },
   { id: "dabcha", name: "Dabcha", icon: "🕺", description: "Dance party! Every other car stops and hops in place for 10 s while its driver dances on the roof." },
   { id: "snow", name: "Snow Cannon", icon: "❄️", description: "The gRSport's own cannon fires a giant snowflake at the car ahead: it is buried under a heap of snow and stuck for 20 s.", car: "grsport" },

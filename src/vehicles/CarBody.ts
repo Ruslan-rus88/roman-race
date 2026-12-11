@@ -45,6 +45,8 @@ export class BodyFrame {
   readonly tRear: number;
   /** Arch radius (m) */
   readonly archR: number;
+  /** Stations of every axle with a wheel opening (front, rear and the trucks' extra axles) */
+  readonly axleTs: number[];
   readonly top: (t: number) => number;
   private readonly plan: (t: number) => number;
   /** Arc-length based texture coordinate of each section point at mid-car (right half 0..0.5). */
@@ -62,6 +64,7 @@ export class BodyFrame {
     this.tFront = this.tAtZ(frontAxleZ);
     this.tRear = this.tAtZ(rearAxleZ);
     this.archR = def.wheelRadius + 0.07;
+    this.axleTs = [this.tFront, this.tRear, ...(b.extraAxles ?? []).map((z) => this.tAtZ(z))];
     this.top = smoothCurve(b.top);
     this.plan = smoothCurve(b.plan);
     // Texture v from arc length at mid-car, so stickers keep their proportions.
@@ -106,7 +109,7 @@ export class BodyFrame {
   arch(t: number): number {
     const z = this.zAt(t);
     let best = -1;
-    for (const tz of [this.tFront, this.tRear]) {
+    for (const tz of this.axleTs) {
       const dz = z - this.zAt(tz);
       if (Math.abs(dz) < this.archR) best = Math.max(best, this.def.wheelRadius + Math.sqrt(this.archR ** 2 - dz * dz));
     }
@@ -116,7 +119,7 @@ export class BodyFrame {
   /** Stations where the arch openings start and end (to place extra rings there). */
   archEdges(): number[] {
     const r = this.archR / this.length;
-    return [this.tRear - r, this.tRear + r, this.tFront - r, this.tFront + r];
+    return this.axleTs.flatMap((t) => [t - r, t + r]);
   }
 
   /** Top surface height at lateral fraction u (0 centre .. 1 top edge). */

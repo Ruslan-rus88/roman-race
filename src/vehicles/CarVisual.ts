@@ -8,6 +8,7 @@ import { HEAD_PATCH, NOSE_BAR, TAIL_LAYOUT, carLights, headlightTextures, tailli
 import { factoryGlass } from "./Glass";
 import { rimFor } from "./Rims";
 import { findGlow, glowColorAt, type GlowDef } from "./Underglow";
+import { ROLLER_DRUM, TRACTOR_REAR, WORK_KINDS, buildWorkParts, type WorkKind } from "./WorkParts";
 
 /** Textures shared by every car in a scene. */
 interface SharedTextures {
@@ -157,6 +158,11 @@ const RIM_STYLES: Record<string, RimStyle> = {
   squalo: "turbine",
   pipistrello: "blade",
   grsport: "five",
+  trattore: "five",
+  muletto: "turbine",
+  betoniera: "turbine",
+  rullo: "five",
+  pompiere: "blade",
 };
 
 /**
@@ -364,6 +370,14 @@ export class CarVisual {
   readonly meshes: Mesh[] = [];
   private readonly wheelSpin: TransformNode[] = [];
   private readonly spinAngle = [0, 0, 0, 0];
+  /** Look-only size of each wheel relative to the physical one (tractor rear wheels, roller drum) */
+  private readonly wheelScale = [1, 1, 1, 1];
+  private readonly poseSpin: (number | null)[] = [null, null, null, null];
+  /** Trucks' extra rear axles: they copy a rear wheel's height and spin */
+  private readonly extraWheels: { node: TransformNode; spin: TransformNode; src: number }[] = [];
+  private drum: { steer: TransformNode; spin: TransformNode } | null = null;
+  private readonly animators: ((t: number) => void)[] = [];
+  private stopAnimation: (() => void) | null = null;
   private readonly frame: BodyFrame;
   private readonly paintMat: PBRMaterial;
   private readonly cabinMat: PBRMaterial;
@@ -456,6 +470,8 @@ export class CarVisual {
     const sporty = !special;
     /** Smooth show-car bodies: no handles, mirrors, plates or antenna */
     const sleek = special === "shark" || special === "bat";
+    /** Working machines: tractor, forklift, mixer, roller, fire engine */
+    const work = !!special && WORK_KINDS.has(special);
 
     // ---- Body and glass house
     this.body = add(buildBodyMesh(scene, f, `body_${id}`), this.paintMat);
@@ -613,10 +629,15 @@ export class CarVisual {
       const sx = f.halfWidth(tm) * 0.985;
       const skirt = MeshBuilder.CreateBox(`skirt_${id}`, { width: 0.05, height: 0.06, depth: zs1 - zs0 }, scene);
       skirt.position.set(side * sx, f.groundY + b.rideHeight + 0.025, (zs0 + zs1) / 2);
-      part(skirt, dark);
       const line = MeshBuilder.CreateBox(`skirtLine_${id}`, { width: 0.008, height: 0.016, depth: (zs1 - zs0) * 0.9 }, scene);
       line.position.set(side * (sx + 0.027), f.groundY + b.rideHeight + 0.03, (zs0 + zs1) / 2);
-      part(line, accent);
+      if (work) {
+        skirt.dispose();
+        line.dispose();
+      } else {
+        part(skirt, dark);
+        part(line, accent);
+      }
       if (sleek) continue; // no mirrors on a fish (or a bat)
       const mt = b.cabin.end - 0.05;
       const mx = f.edgeX(mt) * b.cabin.width;
@@ -674,6 +695,26 @@ export class CarVisual {
     if (special === "shark") this.sharkParts(part, { dark, led });
     if (special === "bat") this.batParts(part, { dark, chrome });
     if (special === "sport") this.sportParts(part, { dark, chrome });
+    if (work) {
+      const res = buildWorkParts(special as WorkKind, {
+        scene,
+        def,
+        f,
+        id,
+        root: this.root,
+        part,
+        add: (m, mat, p) => add(m, mat, p),
+        mat: (name, color, metallic, roughness) => pbr(scene, name, color, metallic, roughness),
+        skin: this.skinMat,
+        dark,
+        chrome,
+        accent,
+        led,
+        grille,
+        animate: (fn) => this.animators.push(fn),
+      });
+      this.drum = res.drum ?? null;
+    }
 
     const detailLevel = new Map<PBRMaterial, 1 | 2>([
       [plate, 1],
@@ -694,7 +735,9 @@ export class CarVisual {
     // meshes (built for a right-hand wheel) and instances for the other
     // three: 5 draw calls for all four wheels.
     const r = def.wheelRadius;
-    const rimR = r * (special === "monster" ? 0.52 : 0.76);
+    const rimR = r * (special === "monster" ? 0.52 : work ? 0.6 : 0.76);
+    if (special === "tractor") this.wheelScale[2] = this.wheelScale[3] = TRACTOR_REAR;
+    if (special === "roller") this.wheelScale[0] = this.wheelScale[1] = ROLLER_DRUM;
     const wheelW = def.wheelWidth;
     const tireMat = pbr(scene, `tire_${id}`, Color3.White(), 0, 0.93);
     tireMat.albedoTexture = tex.tire;
@@ -716,7 +759,7 @@ export class CarVisual {
     ];
     let tireSrc = MeshBuilder.CreateLathe(`tire_${id}`, { shape: tireProfile, tessellation: 36, sideOrientation: Mesh.DOUBLESIDE }, scene);
     tireSrc.bakeTransformIntoVertices(Matrix.RotationZ(Math.PI / 2));
-    if (special === "monster") {
+    if (special === "monster" || special === "tractor") {
       // Chunky off-road tread: two staggered rows of chevron lugs.
       const lugs: Mesh[] = [tireSrc];
       const n = 22;
@@ -785,6 +828,9 @@ export class CarVisual {
     }
     // Hub caps, brake discs and calipers: the wheel instances follow their source's LOD.
     for (const m of [capSrc, discSrc, caliperSrc]) this.detailParts.push([m, 1]);
+    // The roller's front wheels are hidden (the drum rolls there): the sources
+    // must belong to a wheel that is drawn.
+    const srcWheel = special === "roller" ? 3 : 1;
     for (let i = 0; i < 4; i++) {
       const out = i % 2 === 0 ? -1 : 1;
       const steerNode = new TransformNode(`wheelSteer_${id}_${i}`, scene);
@@ -792,7 +838,7 @@ export class CarVisual {
       const spin = new TransformNode(`wheelSpin_${id}_${i}`, scene);
       spin.parent = steerNode;
       const inst = (src: Mesh) => {
-        const m = i === 1 ? src : src.createInstance(`${src.name}_${i}`);
+        const m = i === srcWheel ? src : src.createInstance(`${src.name}_${i}`);
         m.isPickable = false;
         return m;
       };
@@ -811,8 +857,36 @@ export class CarVisual {
       caliper.parent = steerNode;
       caliper.position.set(out * wheelW * 0.04, rimR * 0.6, i < 2 ? -rimR * 0.3 : rimR * 0.3);
       caliper.rotation.x = i < 2 ? -0.5 : 0.5;
+      const ws = this.wheelScale[i];
+      spin.scaling.setAll(ws);
+      spin.position.y = (ws - 1) * r;
       this.wheels.push(steerNode);
       this.wheelSpin.push(spin);
+    }
+    if (this.drum) for (const k of [0, 1]) this.wheels[k].setEnabled(false);
+    // Extra truck axles: the same wheel, copying the rear wheel on its side.
+    for (const z of b.extraAxles ?? []) {
+      for (const out of [-1, 1]) {
+        const node = new TransformNode(`wheelExtra_${id}`, scene);
+        node.parent = this.root;
+        node.position.set((out * def.track) / 2, -def.cogHeight + r, z);
+        const spin = new TransformNode(`wheelExtraSpin_${id}`, scene);
+        spin.parent = node;
+        for (const src of [tireSrc, rimSrc, capSrc, discSrc]) {
+          const m = src.createInstance(`${src.name}_x`);
+          m.isPickable = false;
+          m.parent = spin;
+          if (out < 0 && (src === rimSrc || src === capSrc)) m.rotation.y = Math.PI;
+        }
+        this.extraWheels.push({ node, spin, src: out < 0 ? 2 : 3 });
+      }
+    }
+    if (this.animators.length) {
+      const obs = scene.onBeforeRenderObservable.add(() => {
+        const t = performance.now() / 1000;
+        for (const a of this.animators) a(t);
+      });
+      this.stopAnimation = () => scene.onBeforeRenderObservable.remove(obs);
     }
     if (options.glow) this.setUnderglow(options.glow);
   }
@@ -1097,8 +1171,21 @@ export class CarVisual {
       const node = this.wheels[i];
       node.position.y = wheelHeights[i];
       node.rotation.y = i < 2 ? steer : 0;
-      this.wheelSpin[i].rotation.x = spins[i];
+      const s = this.wheelScale[i];
+      if (s === 1) {
+        this.wheelSpin[i].rotation.x = spins[i];
+      } else {
+        // Recorded angles are for the physical wheel: turn a bigger one slower.
+        const last = this.poseSpin[i] ?? spins[i];
+        let d = spins[i] - last;
+        if (d > Math.PI) d -= Math.PI * 2;
+        if (d < -Math.PI) d += Math.PI * 2;
+        this.spinAngle[i] = (this.spinAngle[i] + d / s) % (Math.PI * 2);
+        this.poseSpin[i] = spins[i];
+        this.wheelSpin[i].rotation.x = this.spinAngle[i];
+      }
     }
+    this.syncExtras();
     if (braking !== this.braking) {
       this.braking = braking;
       this.updateLamps();
@@ -1195,13 +1282,29 @@ export class CarVisual {
       const node = this.wheels[i];
       node.position.set(w.mountLocal.x, w.mountLocal.y - w.hubOffset, w.mountLocal.z);
       node.rotation.y = w.steerAngle;
-      this.spinAngle[i] = (this.spinAngle[i] + (w.rollSpeed / this.def.wheelRadius) * dt) % (Math.PI * 2);
+      this.spinAngle[i] = (this.spinAngle[i] + (w.rollSpeed / (this.def.wheelRadius * this.wheelScale[i])) * dt) % (Math.PI * 2);
       this.wheelSpin[i].rotation.x = this.spinAngle[i];
     }
+    this.syncExtras();
     const braking = vehicle.appliedBrake > 0.05 && vehicle.gear > 0;
     if (braking !== this.braking) {
       this.braking = braking;
       this.updateLamps();
+    }
+  }
+
+  /** Extra truck wheels and the roller drum follow the wheels they stand for. */
+  private syncExtras(): void {
+    for (const e of this.extraWheels) {
+      e.node.position.y = this.wheels[e.src].position.y;
+      e.spin.rotation.x = this.wheelSpin[e.src].rotation.x;
+    }
+    const d = this.drum;
+    if (d) {
+      const [a, b] = this.wheels;
+      d.steer.position.set(0, (a.position.y + b.position.y) / 2, (a.position.z + b.position.z) / 2);
+      d.steer.rotation.y = (a.rotation.y + b.rotation.y) / 2;
+      d.spin.rotation.x = this.wheelSpin[0].rotation.x;
     }
   }
 
@@ -1389,6 +1492,7 @@ export class CarVisual {
   }
 
   dispose(): void {
+    this.stopAnimation?.();
     this.setSilhouette(false);
     this.removeUnderglow();
     // Materials are this car's own, but some of their textures are shared by
