@@ -121,8 +121,9 @@ export class Vehicle {
    * nudges the car off, so it never stays glued to a barrier.
    */
   wallEscape = 0;
-  /** Boost pad: seconds of extra push left */
+  /** Boost pad or booster: seconds of extra push left, and how hard (m/s²) */
   boostTime = 0;
+  private boostAccel = BOOST_ACCEL;
   /** Weapons: seconds the car is still held (brakes on, sliding to a stop) */
   stunTime = 0;
   private stunLength = 0;
@@ -308,8 +309,9 @@ export class Vehicle {
     return Math.max(-1, Math.min(1, (angle - this.steerAssistHelp()) / k));
   }
 
-  /** Drove over a boost pad. */
-  startBoost(seconds: number): void {
+  /** Drove over a boost pad (or fired the booster: a harder push). */
+  startBoost(seconds: number, accel = BOOST_ACCEL): void {
+    this.boostAccel = this.boostTime > 0 ? Math.max(this.boostAccel, accel) : accel;
     this.boostTime = Math.max(this.boostTime, seconds);
   }
 
@@ -680,7 +682,7 @@ export class Vehicle {
       if (vLongBody > 0 && this.wheels.some((w) => w.grounded)) {
         const k = Math.min(1, this.boostTime / 0.5);
         const f = Vector3.TransformNormal(Vector3.Forward(), this.world).normalize();
-        this.body.applyImpulse(f.scaleInPlace(def.mass * BOOST_ACCEL * k * dt), com);
+        this.body.applyImpulse(f.scaleInPlace(def.mass * this.boostAccel * k * dt), com);
       }
     }
 

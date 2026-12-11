@@ -12,6 +12,7 @@ export type BindAction =
   | "lookBack"
   | "lights"
   | "weapon"
+  | "boost"
   | "reset"
   | "pause";
 
@@ -29,6 +30,7 @@ export const BIND_ACTIONS: { id: BindAction; label: string }[] = [
   { id: "lookBack", label: "Look back" },
   { id: "lights", label: "Headlights on / off" },
   { id: "weapon", label: "Use weapon" },
+  { id: "boost", label: "Booster" },
   { id: "reset", label: "Reset to track" },
   { id: "pause", label: "Pause" },
 ];
@@ -48,6 +50,7 @@ export function defaultBindings(): KeyBindings {
     lookBack: ["KeyB"],
     lights: ["KeyL"],
     weapon: ["KeyF"],
+    boost: ["KeyN"],
     reset: ["KeyR"],
     pause: ["Escape", "KeyP"],
   };

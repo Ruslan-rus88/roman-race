@@ -924,7 +924,7 @@ export class Menus {
   private keyHelp(): string {
     const b = this.save.data.settings.keyBindings;
     const k = (a: keyof typeof b) => b[a].map(keyLabel).join("/");
-    return escapeHtml(`${k("accelerate")} gas · ${k("brake")} brake & reverse · ${k("left")} ${k("right")} steer · ${k("handbrake")} handbrake · ${k("camera")} camera · ${k("lookBack")} look back · ${k("lights")} lights · ${k("weapon")} weapon · ${k("reset")} reset · ${k("pause")} pause`);
+    return escapeHtml(`${k("accelerate")} gas · ${k("brake")} brake & reverse · ${k("left")} ${k("right")} steer · ${k("handbrake")} handbrake · ${k("camera")} camera · ${k("lookBack")} look back · ${k("lights")} lights · ${k("weapon")} weapon · ${k("boost")} booster · ${k("reset")} reset · ${k("pause")} pause`);
   }
 
   // ------------------------------------------------------------------ Results

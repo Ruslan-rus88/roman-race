@@ -377,6 +377,10 @@ export class CarVisual {
   private readonly extraWheels: { node: TransformNode; spin: TransformNode; src: number }[] = [];
   private drum: { steer: TransformNode; spin: TransformNode } | null = null;
   private readonly animators: ((t: number) => void)[] = [];
+  /** Booster flames: where they come out (car coordinates), which way, how wide and long */
+  private readonly flameMounts: { pos: Vector3; dir: Vector3; size: number; len: number }[] = [];
+  private flames: { nodes: TransformNode[]; mats: StandardMaterial[]; stop: () => void } | null = null;
+  private flamesOn = false;
   private stopAnimation: (() => void) | null = null;
   private readonly frame: BodyFrame;
   private readonly paintMat: PBRMaterial;
@@ -617,6 +621,8 @@ export class CarVisual {
       const hole = MeshBuilder.CreateDisc(`exhaustIn_${id}`, { radius: 0.034, tessellation: 14 }, scene);
       hole.position.set(x, f.groundY + h, pipe.position.z - 0.071);
       part(hole, dark);
+      // gRSport: the booster fires flames out of the tailpipes.
+      if (special === "sport") this.flameMounts.push({ pos: new Vector3(x, f.groundY + h, pipe.position.z - 0.075), dir: new Vector3(0, 0, -1), size: 0.14, len: 1.7 });
     }
 
     // ---- Sides: skirts with an accent line, mirrors
@@ -953,6 +959,8 @@ export class CarVisual {
     const zBack = f.zAt(c.start) - 0.15;
     for (const x of [-0.85, 0.85]) {
       tube(`stack_${id}`, new Vector3(x, g + 1.9, zBack), new Vector3(x, g + 3.0, zBack), 0.14, m.chrome);
+      // The booster blows flames straight up out of the stacks.
+      this.flameMounts.push({ pos: new Vector3(x, g + 3.0, zBack), dir: new Vector3(0, 1, 0), size: 0.2, len: 2.2 });
       tube(`hoopPost_${id}`, new Vector3(x * 1.2, g + 2.0, f.zAt(0.12)), new Vector3(x * 1.05, g + 2.55, f.zAt(0.18)), 0.09, m.accent);
     }
     tube(`hoop_${id}`, new Vector3(-0.9, g + 2.55, f.zAt(0.18)), new Vector3(0.9, g + 2.55, f.zAt(0.18)), 0.09, m.accent);
@@ -1127,6 +1135,8 @@ export class CarVisual {
     ring.position.set(0, g + th, tz - 0.02);
     part(ring, m.chrome);
     // The glowing core sits just outside the rear face, inside the ring.
+    // The booster lights the turbine: a long jet of flame out of the tail.
+    this.flameMounts.push({ pos: new Vector3(0, g + th, tz - 0.03), dir: new Vector3(0, 0, -1), size: 0.36, len: 2.6 });
     const fire = MeshBuilder.CreateDisc(`turbineFire_${id}`, { radius: 0.175, tessellation: 24 }, scene);
     fire.position.set(0, g + th, tz - 0.012);
     part(fire, glow);
@@ -1286,11 +1296,74 @@ export class CarVisual {
       this.wheelSpin[i].rotation.x = this.spinAngle[i];
     }
     this.syncExtras();
+    this.setFlames(vehicle.boostTime > 0);
     const braking = vehicle.appliedBrake > 0.05 && vehicle.gear > 0;
     if (braking !== this.braking) {
       this.braking = braking;
       this.updateLamps();
     }
+  }
+
+  /** Booster (or boost pad) flames out of the exhausts, stacks or turbine; cars without a mount have none. */
+  setFlames(on: boolean): void {
+    if (on === this.flamesOn || !this.flameMounts.length) return;
+    this.flamesOn = on;
+    if (!this.flames) this.flames = this.buildFlames();
+    for (const n of this.flames.nodes) n.setEnabled(on);
+  }
+
+  private buildFlames(): { nodes: TransformNode[]; mats: StandardMaterial[]; stop: () => void } {
+    const { scene, id } = this;
+    const mat = (name: string, c: Color3, alpha: number) => {
+      const m = new StandardMaterial(`${name}_${id}`, scene);
+      m.disableLighting = true;
+      m.diffuseColor = Color3.Black();
+      m.specularColor = Color3.Black();
+      m.emissiveColor = c;
+      m.alpha = alpha;
+      m.alphaMode = Constants.ALPHA_ADD;
+      m.disableDepthWrite = true;
+      m.backFaceCulling = false;
+      m.fogEnabled = false;
+      return m;
+    };
+    // Three nested cones: a long orange flame, a yellow one inside, a white-blue core.
+    const layers: [StandardMaterial, number, number][] = [
+      [mat("flameOuter", new Color3(1, 0.32, 0.04), 0.85), 1.6, 1],
+      [mat("flameInner", new Color3(1, 0.78, 0.3), 0.9), 1.05, 0.62],
+      [mat("flameCore", new Color3(0.75, 0.85, 1), 0.95), 0.6, 0.28],
+    ];
+    const nodes: TransformNode[] = [];
+    const flicks: { node: TransformNode; len: number }[] = [];
+    for (const m of this.flameMounts) {
+      const node = new TransformNode(`flame_${id}`, scene);
+      node.parent = this.root;
+      node.position.copyFrom(m.pos);
+      const axis = Vector3.Cross(Vector3.Up(), m.dir);
+      const ang = Math.acos(Math.max(-1, Math.min(1, m.dir.y)));
+      node.rotationQuaternion = axis.lengthSquared() > 1e-8 ? Quaternion.RotationAxis(axis.normalize(), ang) : Quaternion.Identity();
+      const flick = new TransformNode(`flameFlick_${id}`, scene);
+      flick.parent = node;
+      for (const [material, width, length] of layers) {
+        const cone = MeshBuilder.CreateCylinder(`flameCone_${id}`, { diameterTop: 0, diameterBottom: m.size * width, height: m.len * length, tessellation: 14, cap: Mesh.NO_CAP }, scene);
+        cone.bakeTransformIntoVertices(Matrix.Translation(0, (m.len * length) / 2, 0));
+        cone.material = material;
+        cone.parent = flick;
+        cone.isPickable = false;
+      }
+      node.setEnabled(false);
+      nodes.push(node);
+      flicks.push({ node: flick, len: m.len });
+    }
+    // Flicker: every frame each flame jumps a little in length and width.
+    const obs = scene.onBeforeRenderObservable.add(() => {
+      if (!this.flamesOn) return;
+      for (const f of flicks) {
+        const w = 0.85 + Math.random() * 0.3;
+        f.node.scaling.set(w, 0.7 + Math.random() * 0.55, w);
+      }
+    });
+    return { nodes, mats: layers.map((l) => l[0]), stop: () => scene.onBeforeRenderObservable.remove(obs) };
   }
 
   /** Extra truck wheels and the roller drum follow the wheels they stand for. */
@@ -1493,6 +1566,8 @@ export class CarVisual {
 
   dispose(): void {
     this.stopAnimation?.();
+    this.flames?.stop();
+    for (const m of this.flames?.mats ?? []) m.dispose();
     this.setSilhouette(false);
     this.removeUnderglow();
     // Materials are this car's own, but some of their textures are shared by

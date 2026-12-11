@@ -55,12 +55,13 @@ export class Hud {
   private readonly coinPop: HTMLElement;
   private readonly boostEl: HTMLElement;
   private readonly weaponEl: HTMLButtonElement;
+  private readonly boosterEl: HTMLButtonElement;
   private popTimer = 0;
   private popValue = 0;
 
   constructor(
     parent: HTMLElement,
-    actions: { pause: () => void; camera: () => void; reset: () => void; lights: () => void; weapon: () => void },
+    actions: { pause: () => void; camera: () => void; reset: () => void; lights: () => void; weapon: () => void; boost: () => void },
   ) {
     this.root = el("div", "hud");
     this.root.innerHTML = `
@@ -92,6 +93,7 @@ export class Hud {
       <div class="hud-coin-pop"></div>
       <div class="hud-boost">BOOST</div>
       <button class="hud-weapon" type="button" aria-label="Use weapon"><span class="w-icon"></span><span class="w-key"></span></button>
+      <button class="hud-booster" type="button" aria-label="Booster" title="Booster: a hard push forward, ready every 15 s"><span class="w-icon">🚀</span><span class="w-key"></span></button>
       <div class="hud-speedo">
         <div class="rpm"><div class="rpm-bar"></div></div>
         <div class="speed-row"><span class="speed">0</span><span class="unit">KM/H</span></div>
@@ -127,6 +129,11 @@ export class Hud {
       e.preventDefault();
       actions.weapon();
     });
+    this.boosterEl = q(".hud-booster") as HTMLButtonElement;
+    this.boosterEl.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      actions.boost();
+    });
     this.map = this.root.querySelector(".minimap") as HTMLCanvasElement;
     this.mapCtx = this.map.getContext("2d")!;
     q(".btn-pause").addEventListener("click", actions.pause);
@@ -143,6 +150,20 @@ export class Hud {
     (this.weaponEl.querySelector(".w-icon") as HTMLElement).textContent = w.icon;
     (this.weaponEl.querySelector(".w-key") as HTMLElement).textContent = key;
     this.weaponEl.title = `${w.name}: ${w.description}${key ? ` (${key})` : ""}`;
+  }
+
+  /** Key shown on the booster button (empty on touch screens). */
+  setBoosterKey(key: string): void {
+    (this.boosterEl.querySelector(".w-key") as HTMLElement).textContent = key;
+    if (key) this.boosterEl.title = `Booster: a hard push forward, ready every 15 s (${key})`;
+  }
+
+  /** The booster button shakes: still charging. */
+  boosterRefused(): void {
+    const b = this.boosterEl;
+    b.classList.remove("refused");
+    void b.offsetWidth;
+    b.classList.add("refused");
   }
 
   /** The weapon button shakes: not ready yet, or nobody ahead to hit. */
@@ -306,6 +327,9 @@ export class Hud {
       this.weaponEl.classList.toggle("no-target", ready && !r.weaponTarget);
     }
     this.speedo.classList.toggle("boosting", boosting);
+    setVar(this.boosterEl, "--charge", r.booster.charge.toFixed(3));
+    this.boosterEl.classList.toggle("ready", r.booster.ready);
+    this.boosterEl.classList.toggle("firing", boosting && !r.booster.ready);
     if (this.popTimer > 0) {
       this.popTimer -= dt;
       if (this.popTimer <= 0) this.coinPop.classList.remove("show");

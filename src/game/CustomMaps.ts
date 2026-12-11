@@ -3,7 +3,7 @@
  * menu entry. To add a map: give its environment's tracks (TrackDefinitions)
  * and one entry here; the menu and the race setup pick it up.
  */
-export type CustomMapId = "antarctica" | "volcano" | "ocean" | "forest" | "space";
+export type CustomMapId = "antarctica" | "volcano" | "ocean" | "space";
 
 export interface CustomMapDef {
   id: CustomMapId;
@@ -50,15 +50,6 @@ export const CUSTOM_MAPS: CustomMapDef[] = [
     note: "The tube has cracks: now and then one leaks and a puddle grows under it (−30% speed). A fish may come down with the water: hit it and your car brakes.",
     theme: "ocean-mode",
     fixedSky: true,
-  },
-  {
-    id: "forest",
-    name: "Forest",
-    icon: "🌲",
-    environment: "forest",
-    tagline: "A road through an old forest: oaks, birches and firs, log cabins and running deer.",
-    note: "Trees right up to the road and grass growing over it. Fallen trees block half the road: if one lies from the right, go round it on the left. Hit one and your car is thrown into the air.",
-    theme: "forest-mode",
   },
   {
     id: "space",

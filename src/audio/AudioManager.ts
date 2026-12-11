@@ -519,6 +519,15 @@ export class AudioManager {
     o.stop(t + seconds + 0.05);
   }
 
+  /** Booster: a pop, a roaring blast of flame and a rising whoosh. */
+  booster(): void {
+    if (!this.ctx) return;
+    this.sweep("sine", 140, 45, 0.35, 0.35);
+    this.noiseBurst("lowpass", 500, 2400, 2.4, 0.3, 0.8);
+    this.noiseBurst("bandpass", 900, 3200, 1.2, 0.12, 2, 0.05);
+    this.boost();
+  }
+
   /** Weapon thrown: a whoosh, coloured by the weapon. */
   weaponLaunch(kind: string): void {
     if (kind === "snow") {

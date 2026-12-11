@@ -3,7 +3,7 @@ import type { SteeringMode } from "../save/SaveManager";
 import { defaultBindings, type BindAction, type KeyBindings } from "./Bindings";
 import { KeyboardFilter, STEER_RESPONSE, shapeAxis, type SteerResponseId } from "./Filters";
 
-type Action = "pause" | "camera" | "reset" | "lookBack" | "lights" | "weapon";
+type Action = "pause" | "camera" | "reset" | "lookBack" | "lights" | "weapon" | "boost";
 
 /**
  * Unified input: keyboard, gamepad and touch all feed one VehicleInput.
@@ -58,6 +58,7 @@ export class Input {
       if (this.is("reset", e.code)) this.emit("reset");
       if (this.is("lights", e.code)) this.emit("lights");
       if (this.is("weapon", e.code)) this.emit("weapon");
+      if (this.is("boost", e.code)) this.emit("boost");
       if (this.isDrivingKey(e.code)) e.preventDefault();
       this.usingGamepad = false;
     }, true);
@@ -293,6 +294,7 @@ export class Input {
       if (edge(8)) this.emit("reset");
       if (edge(12)) this.emit("lights"); // d-pad up
       if (edge(13)) this.emit("weapon"); // d-pad down
+      if (edge(15) || edge(11)) this.emit("boost"); // d-pad right, right stick click
       this.gamepadPrev = b.map((x) => x.pressed);
       break;
     }

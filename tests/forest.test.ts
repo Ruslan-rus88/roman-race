@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getCustomMap, isCustomMap } from "../src/game/CustomMaps";
+import { CUSTOM_MAPS, isCustomMap } from "../src/game/CustomMaps";
 import { FOREST, TRACKS, ownLight } from "../src/tracks/TrackDefinitions";
 import { TrackSpline } from "../src/tracks/TrackSpline";
 import { distanceToTrunk, forestLayout } from "../src/tracks/ForestLayout";
@@ -7,11 +7,13 @@ import { BLOCK_CLEARANCE, RacingLine } from "../src/ai/RacingLine";
 import { newSave } from "../src/save/SaveManager";
 
 describe("forest map", () => {
-  it("is a custom map with a sky to pick", () => {
-    expect(isCustomMap("forest")).toBe(true);
-    const m = getCustomMap("forest")!;
-    expect(m.environment).toBe("forest");
-    expect(m.fixedSky).toBeFalsy();
+  it("is a Quick Race track with a sky to pick, not a Custom Race map", () => {
+    expect(isCustomMap("forest")).toBe(false);
+    expect(CUSTOM_MAPS.some((m) => m.environment === "forest")).toBe(false);
+    const keys = TRACKS.map((t) => t.key);
+    expect(keys).toContain("forest_bosco");
+    // Listed with the classic tracks, before the special maps.
+    expect(keys.indexOf("forest_bosco")).toBeLessThan(keys.indexOf("antarctic_polo"));
     expect(ownLight(FOREST)).toBe(false);
   });
 

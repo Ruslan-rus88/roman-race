@@ -138,6 +138,7 @@ export class Game {
     this.input.on("reset", () => this.session?.resetPlayer());
     this.input.on("lights", () => this.toggleHeadlights());
     this.input.on("weapon", () => this.useWeapon());
+    this.input.on("boost", () => this.useBooster());
 
     // Audio can only start after a user gesture.
     const unlock = () => {
@@ -612,8 +613,10 @@ export class Game {
       reset: () => this.session?.resetPlayer(),
       lights: () => this.toggleHeadlights(),
       weapon: () => this.useWeapon(),
+      boost: () => this.useBooster(),
     });
     this.hud.setWeapon(session.weapons?.kind ?? null, this.input.usingTouch || isMobileDevice() ? "" : keyLabel(this.save.data.settings.keyBindings.weapon[0]));
+    this.hud.setBoosterKey(this.input.usingTouch || isMobileDevice() ? "" : keyLabel(this.save.data.settings.keyBindings.boost[0]));
     this.hud.setTrack(this.world.spline);
     this.applySettings(this.save.data.settings);
     // Pick the render scale while the countdown runs.
@@ -821,6 +824,18 @@ export class Game {
     } else if (r === "noTarget" || r === "charging") {
       this.hud.weaponRefused();
       if (r === "noTarget") this.hud.message(kind === "dabcha" ? "Nobody left to dance" : "No car ahead to hit", 1.2);
+    }
+  }
+
+  private useBooster(): void {
+    if (this.state !== "race" || !this.session || !this.hud) return;
+    const r = this.session.useBooster();
+    if (r === "boosted") {
+      this.audio.booster();
+      this.input.rumble(0.5, 300);
+      this.hud.message("🚀 BOOSTER!", 1.1);
+    } else if (r === "charging") {
+      this.hud.boosterRefused();
     }
   }
 

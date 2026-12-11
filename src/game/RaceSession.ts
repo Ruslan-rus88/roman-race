@@ -13,6 +13,7 @@ import { OceanLeaks } from "./OceanLeaks";
 import { Asteroids } from "./Asteroids";
 import { ARRIVAL_DIST, BUBBLE_DIST } from "../tracks/Space";
 import { Weapons, hitsAll, type WeaponId } from "./Weapons";
+import { BOOSTER_ACCEL, BOOSTER_TIME, Booster } from "./Booster";
 import type { DifficultyDef } from "./Difficulty";
 import { AIDriver, AI_NAMES, type RaceCarState } from "../ai/AIDriver";
 import { aiSpeedOptions } from "../ai/RacingLine";
@@ -170,6 +171,8 @@ export class RaceSession {
   onWeaponEnd: (kind: WeaponId) => void = () => undefined;
   /** Null when the player races without one (solo modes, no weapon picked) */
   readonly weapons: Weapons | null = null;
+  /** The player's booster (every car, every mode) */
+  readonly booster = new Booster();
   /** Boost pads and coins on the road */
   readonly pickups: Pickups;
   /** Fire section and puddles */
@@ -460,7 +463,10 @@ export class RaceSession {
     for (const car of active) this.track(car, dt);
     if (this.phase === "racing") {
       this.checkPickups(active);
-      if (!this.player.finished && !this.player.eliminated) this.weapons?.recharge(dt);
+      if (!this.player.finished && !this.player.eliminated) {
+        this.weapons?.recharge(dt);
+        this.booster.recharge(dt);
+      }
     }
     if (this.config.mode === "elimination") this.checkElimination();
     if (this.config.mode === "drift" && this.phase === "racing" && !this.player.finished) this.scoreDrift(dt);
@@ -907,6 +913,14 @@ export class RaceSession {
     if (!target) return "noTarget";
     w.fire(this.player, target);
     return "fired";
+  }
+
+  /** Fires the booster: a hard push forward for a few seconds. */
+  useBooster(): "boosted" | "charging" | "none" {
+    if (this.phase !== "racing" || this.player.finished || this.player.eliminated) return "none";
+    if (!this.booster.use()) return "charging";
+    this.player.vehicle.startBoost(BOOSTER_TIME, BOOSTER_ACCEL);
+    return "boosted";
   }
 
   resetPlayer(): void {

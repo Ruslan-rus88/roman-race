@@ -461,14 +461,15 @@ export const TRACKS: TrackDef[] = [
   track("desert", "desert_rosso_rev", "Canyon Rosso", "Reverse", "The canyon in reverse: the fastest lap in the game.", DESERT, reverse(CANYON_ROSSO), "sunset", 13, 9),
   track("alpine", "alpine_aquila", "Passo Aquila", "Grand Prix", "Switchbacks up to the eagle's pass and a daring descent.", ALPINE, PASSO_AQUILA, "morning", 12, 6),
   track("alpine", "alpine_aquila_rev", "Passo Aquila", "Reverse", "Climb the descent, dive down the hairpins.", ALPINE, reverse(PASSO_AQUILA), "noon", 12, 6),
+  // The Forest is a Quick Race track like the classic ones (the special maps below are in Custom Race).
+  track("forest", "forest_bosco", "Bosco Antico", "Grand Prix", "Through the old forest past log cabins and running deer. Fallen trees block half the road: go round them.", FOREST, BOSCO_ANTICO, "morning", 12, 7),
+  track("forest", "forest_bosco_rev", "Bosco Antico", "Reverse", "The forest the other way round: new trees down, new lines.", FOREST, reverse(BOSCO_ANTICO), "sunset", 12, 7),
   track("antarctic", "antarctic_polo", "Antarctica", "Grand Prix", "Race the ice cliffs past emperor penguin colonies, round the frozen bay and over the snowfields.", ANTARCTIC, POLO_SUD, "noon", 13, 8),
   track("antarctic", "antarctic_polo_rev", "Antarctica", "Reverse", "The ice run backwards, low polar sun in your eyes.", ANTARCTIC, reverse(POLO_SUD), "morning", 13, 8),
   track("volcano", "volcano_cratere", "Cratere", "Grand Prix", "Round the burning cone on a causeway over rivers of lava. Watch the sky: lava falls on the road.", VOLCANO, CRATERE, "night", 13, 8),
   track("volcano", "volcano_cratere_rev", "Cratere", "Reverse", "The crater the other way round, against the flow of the lava.", VOLCANO, reverse(CRATERE), "night", 13, 8),
   track("ocean", "ocean_abisso", "Abisso", "Grand Prix", "Race through a glass tube on the sea bed. Sharks overhead, leaks in the roof, fish on the road.", OCEAN, ABISSO, "noon", 13, 8),
   track("ocean", "ocean_abisso_rev", "Abisso", "Reverse", "The tube the other way round: the hairpin comes first.", OCEAN, reverse(ABISSO), "noon", 13, 8),
-  track("forest", "forest_bosco", "Bosco Antico", "Grand Prix", "Through the old forest past log cabins and running deer. Fallen trees block half the road: go round them.", FOREST, BOSCO_ANTICO, "morning", 12, 7),
-  track("forest", "forest_bosco_rev", "Bosco Antico", "Reverse", "The forest the other way round: new trees down, new lines.", FOREST, reverse(BOSCO_ANTICO), "sunset", 12, 7),
   // One way only: from the Earth to the Moon.
   track("space", "space_luna", "Earth to Moon", "Grand Prix", "Launch from the Earth, climb past Mars, Saturn and Jupiter and land on the Moon. Asteroids fall on the road.", SPACE, SPACE_ROAD, "noon", 13, 8),
 ];

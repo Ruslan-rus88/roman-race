@@ -595,15 +595,6 @@ input[type="range"] { accent-color: var(--gold); }
 .setup.space-mode .panel { border-color: rgba(160, 130, 255, 0.4); }
 .setup.space-mode .opt.on { border-color: #a98bff; background: rgba(120, 80, 255, 0.2); box-shadow: 0 0 0 1px #a98bff inset; }
 .setup.space-mode .map-note { color: #d9ceff; }
-/* Forest */
-.map-card.forest-mode { background: radial-gradient(circle at 75% 15%, rgba(255, 230, 150, 0.22), transparent 30%), linear-gradient(160deg, rgba(90, 160, 60, 0.4), rgba(8, 26, 10, 0.92) 68%); border-color: rgba(130, 200, 90, 0.6); }
-.map-card.forest-mode:hover { box-shadow: 0 0 28px rgba(110, 200, 70, 0.55); }
-.map-card.forest-mode .map-name { color: #c4f0a0; text-shadow: 0 0 14px rgba(80, 170, 40, 0.75); }
-.setup.forest-mode { background: radial-gradient(ellipse at top right, rgba(255, 225, 140, 0.16), transparent 45%), radial-gradient(ellipse at center, rgba(14, 40, 14, 0.55), rgba(4, 14, 5, 0.93)); }
-.setup.forest-mode h2 { color: #c4f0a0; text-shadow: 0 0 18px rgba(80, 170, 40, 0.75); }
-.setup.forest-mode .panel { border-color: rgba(130, 200, 90, 0.4); }
-.setup.forest-mode .opt.on { border-color: #9be070; background: rgba(90, 170, 50, 0.2); box-shadow: 0 0 0 1px #9be070 inset; }
-.setup.forest-mode .map-note { color: #d2efbb; }
 
 /* ---------- Coins and boost pads */
 .hud-coins .val { color: #ffd54f; }
@@ -647,6 +638,29 @@ input[type="range"] { accent-color: var(--gold); }
   .hud-weapon .w-icon { font-size: 28px; }
 }
 @media (prefers-reduced-motion: reduce) { .hud-weapon.ready, .hud-weapon.refused { animation: none; } }
+
+/* Booster button: above the weapon button, charges in blue */
+.hud-booster {
+  --charge: 0; position: absolute; right: calc(24px + var(--safe-r)); bottom: calc(230px + var(--safe-b)); width: 70px; height: 70px; border-radius: 50%; padding: 0;
+  border: none; cursor: pointer; pointer-events: auto; touch-action: none; display: flex; align-items: center; justify-content: center;
+  background: conic-gradient(#29b6f6 calc(var(--charge) * 360deg), rgba(255, 255, 255, 0.14) 0);
+  opacity: 0.7; transition: opacity 0.2s, box-shadow 0.2s;
+}
+.hud-booster::before { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: rgba(8, 14, 22, 0.8); }
+.hud-booster .w-icon { position: relative; font-size: 32px; line-height: 1; filter: grayscale(0.7); transition: filter 0.2s, transform 0.2s; }
+.hud-booster .w-key { position: absolute; right: -2px; bottom: -2px; min-width: 20px; padding: 1px 5px; border-radius: 8px; background: rgba(0, 0, 0, 0.7); border: 1px solid var(--line); color: var(--ink); font-size: 11px; font-weight: 800; }
+.hud-booster .w-key:empty { display: none; }
+.hud-booster.ready { opacity: 1; box-shadow: 0 0 18px rgba(41, 182, 246, 0.8); animation: booster-ready 1.2s ease-in-out infinite alternate; }
+.hud-booster.ready .w-icon { filter: none; transform: scale(1.08); }
+.hud-booster.firing { opacity: 1; box-shadow: 0 0 26px rgba(255, 120, 0, 0.95); }
+.hud-booster.firing .w-icon { filter: none; transform: scale(1.15) rotate(-8deg); }
+.hud-booster.refused { animation: weapon-refused 0.35s; }
+@keyframes booster-ready { from { box-shadow: 0 0 8px rgba(41, 182, 246, 0.5); } to { box-shadow: 0 0 26px rgba(41, 182, 246, 1); } }
+@media (pointer: coarse) {
+  .hud-booster { right: auto; left: calc(18px + var(--safe-l)); bottom: calc(min(38vh, 200px) + 104px + var(--safe-b)); width: 64px; height: 64px; }
+  .hud-booster .w-icon { font-size: 28px; }
+}
+@media (prefers-reduced-motion: reduce) { .hud-booster.ready, .hud-booster.refused { animation: none; } }
 
 /* Weapon picker (race setup) */
 .weapon-opts .opt span { font-size: 15px; }
