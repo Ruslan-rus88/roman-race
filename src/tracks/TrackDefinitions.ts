@@ -26,7 +26,7 @@ export interface EnvironmentDef {
   /** Sea level (m), or null for no water */
   seaLevel: number | null;
   /** Terrain style */
-  terrain: "coastal" | "alpine" | "desert" | "hills" | "antarctic" | "volcano" | "ocean" | "space" | "forest";
+  terrain: "coastal" | "alpine" | "desert" | "hills" | "antarctic" | "volcano" | "ocean" | "space" | "forest" | "sky";
   description: string;
   grassColor: [number, number, number];
   rockColor: [number, number, number];
@@ -72,10 +72,16 @@ export interface EnvironmentDef {
    * it, grass growing over the asphalt and fallen trees blocking part of it.
    */
   forest?: boolean;
+  /**
+   * Unicorns: a road floating high in a sunset sky over a sea of clouds,
+   * with a rainbow, cloud islands and unicorns flying round it. Popcorn falls
+   * on the road. Its own light (the setting sun).
+   */
+  sky?: boolean;
 }
 
 /** The map lights itself (volcano, ocean): no time of day or weather to pick. */
-export const ownLight = (e: EnvironmentDef): boolean => e.lavaLevel !== undefined || e.waterSurface !== undefined || !!e.space;
+export const ownLight = (e: EnvironmentDef): boolean => e.lavaLevel !== undefined || e.waterSurface !== undefined || !!e.space || !!e.sky;
 
 export interface TrackDef {
   id: string;
@@ -261,6 +267,25 @@ export const FOREST: EnvironmentDef = {
   forest: true,
 };
 
+export const UNICORNS: EnvironmentDef = {
+  id: "unicorns",
+  name: "Unicorns",
+  description: "A road in the sky at sunset, over a sea of pink clouds: a rainbow, cloud islands and flying unicorns.",
+  seaLevel: null,
+  terrain: "sky",
+  grassColor: [0.95, 0.85, 0.95],
+  rockColor: [0.9, 0.85, 0.95],
+  sandColor: [0.95, 0.9, 0.95],
+  fogDensity: 0.0009,
+  vegetation: 0,
+  ruins: false,
+  flora: {},
+  dryness: 0,
+  snowLine: 9999,
+  weathers: ["clear"],
+  sky: true,
+};
+
 /** Via Marina: start on the seafront, climb into the hills, sweep back down. ~3.1 km. */
 const VIA_MARINA: TrackControlPoint[] = [
   { x: -200, z: -300, y: 12 },
@@ -440,6 +465,30 @@ const BOSCO_ANTICO: TrackControlPoint[] = [
   { x: -342, z: -266, y: 30, width: 14 },
 ];
 
+/**
+ * Arcobaleno: a loop high above the clouds, climbing and dipping like a
+ * roller coaster through the sunset. ~3.3 km.
+ */
+const ARCOBALENO: TrackControlPoint[] = [
+  { x: -220, z: -300, y: 160 },
+  { x: 40, z: -318, y: 160 },
+  { x: 250, z: -280, y: 166 },
+  { x: 360, z: -170, y: 176, width: 14 },
+  { x: 372, z: -30, y: 188 },
+  { x: 300, z: 70, y: 194 },
+  { x: 352, z: 190, y: 186 },
+  { x: 250, z: 300, y: 172, width: 13 },
+  { x: 100, z: 270, y: 160 },
+  { x: 20, z: 160, y: 150 },
+  { x: -90, z: 220, y: 146 },
+  { x: -210, z: 316, y: 152 },
+  { x: -342, z: 246, y: 164, width: 13 },
+  { x: -382, z: 100, y: 176 },
+  { x: -296, z: 6, y: 172 },
+  { x: -380, z: -122, y: 166 },
+  { x: -352, z: -254, y: 161, width: 14 },
+];
+
 const reverse = (pts: TrackControlPoint[]) => [pts[0], ...pts.slice(1).reverse()];
 
 /** Every road is this much wider than its layout says (more room to overtake) */
@@ -471,10 +520,12 @@ export const TRACKS: TrackDef[] = [
   track("ocean", "ocean_abisso", "Abisso", "Grand Prix", "Race through a glass tube on the sea bed. Sharks overhead, leaks in the roof, fish on the road.", OCEAN, ABISSO, "noon", 13, 8),
   track("ocean", "ocean_abisso_rev", "Abisso", "Reverse", "The tube the other way round: the hairpin comes first.", OCEAN, reverse(ABISSO), "noon", 13, 8),
   // One way only: from the Earth to the Moon.
+  track("unicorns", "unicorns_arcobaleno", "Arcobaleno", "Grand Prix", "A road in the sunset sky over a sea of clouds, under a rainbow, with flying unicorns. Watch out for the popcorn!", UNICORNS, ARCOBALENO, "sunset", 13, 8),
+  track("unicorns", "unicorns_arcobaleno_rev", "Arcobaleno", "Reverse", "The sky road the other way round, the sun in your eyes.", UNICORNS, reverse(ARCOBALENO), "sunset", 13, 8),
   track("space", "space_luna", "Earth to Moon", "Grand Prix", "Launch from the Earth, climb past Mars, Saturn and Jupiter and land on the Moon. Asteroids fall on the road.", SPACE, SPACE_ROAD, "noon", 13, 8),
 ];
 
-export const ENVIRONMENTS: EnvironmentDef[] = [COASTAL, HILLS, DESERT, ALPINE, ANTARCTIC, VOLCANO, OCEAN, FOREST, SPACE];
+export const ENVIRONMENTS: EnvironmentDef[] = [COASTAL, HILLS, DESERT, ALPINE, ANTARCTIC, VOLCANO, OCEAN, FOREST, SPACE, UNICORNS];
 
 export function getTrack(key: string): TrackDef {
   return TRACKS.find((t) => t.key === key) ?? TRACKS[0];

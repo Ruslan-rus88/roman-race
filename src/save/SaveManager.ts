@@ -175,7 +175,7 @@ export function newSave(isMobile = false): SaveData {
     profile: { name: "Driver", level: 1, xp: 0, credits: 5000, races: 0, wins: 0 },
     garage: { owned: ["gladius", "fiora", ...FREE_SPECIALS], selected: "gladius", paint: {}, upgrades: {}, colors: {}, glows: {}, glow: {}, tints: {}, glass: {}, wheels: {}, rim: {} },
     progress: {
-      unlockedTracks: ["coastal", "hills", "desert", "alpine", "antarctic", "volcano", "ocean", "forest", "space"],
+      unlockedTracks: ["coastal", "hills", "desert", "alpine", "antarctic", "volcano", "ocean", "forest", "space", "unicorns"],
       lastDifficulty: "amateur",
       lastLaps: 3,
       lastOpponents: 5,

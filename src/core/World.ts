@@ -19,6 +19,8 @@ import { Space, spaceFloor } from "../tracks/Space";
 import { buildSpaceTrack } from "../tracks/SpaceTrack";
 import { Forest, forestSites } from "../tracks/Forest";
 import { forestLayout, type ForestLayout } from "../tracks/ForestLayout";
+import { buildSkyTrack } from "../tracks/SkyTrack";
+import { Unicorns } from "../tracks/Unicorns";
 import { SkidMarks, Sparks, createParticleTexture } from "../graphics/Effects";
 import type { SurfaceId } from "../physics/Surfaces";
 import type { CarVisual } from "../vehicles/CarVisual";
@@ -56,6 +58,8 @@ export class World {
   forest: Forest | null = null;
   /** Where the fallen trees and the grass on the road are (Forest only) */
   forestLayout: ForestLayout | null = null;
+  /** Cloud islands, the rainbow and the flying unicorns (Unicorns only) */
+  unicorns: Unicorns | null = null;
 
   private constructor(
     readonly engine: AbstractEngine,
@@ -108,22 +112,23 @@ export class World {
 
     await progress(0.38, "Laying the asphalt");
     const inSpace = !!def.environment.space;
+    const inSky = !!def.environment.sky;
     const spaceTrack = inSpace ? buildSpaceTrack(scene, def, spline, quality) : null;
-    const track = spaceTrack ?? buildTrack(scene, def, spline, quality);
+    const track = spaceTrack ?? (inSky ? buildSkyTrack(scene, def, spline, quality) : buildTrack(scene, def, spline, quality));
     w.track = track;
     w.trackside = new Trackside(scene, def, spline);
 
-    await progress(0.55, inSpace ? "Rolling out the road to the Moon" : "Shaping the coast");
-    const terrain = inSpace ? spaceFloor(scene) : buildTerrain(scene, def, spline, quality.terrainResolution);
+    await progress(0.55, inSpace ? "Rolling out the road to the Moon" : inSky ? "Laying the road on the clouds" : "Shaping the coast");
+    const terrain = inSpace || inSky ? spaceFloor(scene) : buildTerrain(scene, def, spline, quality.terrainResolution);
     w.terrain = terrain;
     camera.groundAt = terrain.heightAt;
 
     const polar = def.environment.fauna === "penguins";
     const volcanic = def.environment.lavaLevel !== undefined;
     const undersea = def.environment.waterSurface !== undefined;
-    await progress(0.75, polar ? "Waking the penguins" : volcanic ? "Cooling the basalt" : undersea ? "Growing the coral" : inSpace ? "Lighting the stars" : layout ? "Growing the forest" : "Planting the olive groves");
+    await progress(0.75, polar ? "Waking the penguins" : volcanic ? "Cooling the basalt" : undersea ? "Growing the coral" : inSpace ? "Lighting the stars" : inSky ? "Waking the unicorns" : layout ? "Growing the forest" : "Planting the olive groves");
     const sites = layout ? forestSites(def, spline, terrain) : null;
-    const decor = inSpace ? { casters: [], species: {} } : decorate(scene, def, spline, terrain, quality, sites?.clearings ?? []);
+    const decor = inSpace || inSky ? { casters: [], species: {} } : decorate(scene, def, spline, terrain, quality, sites?.clearings ?? []);
     if (layout && sites) {
       w.forest = new Forest(scene, def, spline, terrain, quality, layout, sites, decor.species, env.darkness >= 0.5);
       for (const m of w.forest.casters) env.addShadowCaster(m, false);
@@ -152,6 +157,10 @@ export class World {
       await progress(0.92, "Fuelling the rockets");
       w.space = new Space(scene, def, spline, spaceTrack, quality, tex);
       for (const m of w.space.casters) env.addShadowCaster(m, false);
+    }
+    if (inSky) {
+      await progress(0.92, "Painting the rainbow");
+      w.unicorns = new Unicorns(scene, def, spline, quality);
     }
     w.skids = new SkidMarks(scene, quality.skidmarkCapacity);
     w.sparks = new Sparks(scene, tex);
@@ -183,7 +192,7 @@ export class World {
       // The scenery's materials never change from here on: freezing them skips
       // the per-draw readiness checks and uniform uploads (CPU time on every
       // frame). Cars, pick-ups and everything animated stay live.
-      const animated = new Set([...w.trackside.animatedMaterials, ...env.animatedMaterials, ...w.weatherFx.animatedMaterials, ...(w.volcano?.animatedMaterials ?? []), ...(w.ocean?.animatedMaterials ?? []), ...(w.space?.animatedMaterials ?? [])]);
+      const animated = new Set([...w.trackside.animatedMaterials, ...env.animatedMaterials, ...w.weatherFx.animatedMaterials, ...(w.volcano?.animatedMaterials ?? []), ...(w.ocean?.animatedMaterials ?? []), ...(w.space?.animatedMaterials ?? []), ...(w.unicorns?.animatedMaterials ?? [])]);
       for (const m of scene.materials) if (!animated.has(m)) m.freeze();
     }
     await progress(1, "Ready");
@@ -195,7 +204,7 @@ export class World {
     if (!body) return "asphalt";
     if (body === this.terrain.body) {
       const t = this.def.environment.terrain;
-      return t === "desert" || t === "volcano" ? "dirt" : t === "antarctic" ? "snow" : t === "ocean" ? "sand" : t === "space" ? "asphalt" : "grass";
+      return t === "desert" || t === "volcano" ? "dirt" : t === "antarctic" ? "snow" : t === "ocean" ? "sand" : t === "space" || t === "sky" ? "asphalt" : "grass";
     }
     const s = this.track.surfaceOf(body);
     return this.def.environment.icyRoad && (s === "asphalt" || s === "curb") ? "iceRoad" : s;
@@ -216,6 +225,7 @@ export class World {
     if (cam && this.ocean) this.ocean.update(dt, cam.globalPosition);
     if (cam && this.space) this.space.update(dt, cam.globalPosition);
     if (cam && this.forest) this.forest.update(dt, cam.globalPosition);
+    if (cam && this.unicorns) this.unicorns.update(dt, cam.globalPosition);
     if (cam) this.weatherFx.update(dt, cam.globalPosition, cam.getDirection(Vector3.Forward()));
   }
 
@@ -246,6 +256,7 @@ export class World {
     this.ocean?.dispose();
     this.space?.dispose();
     this.forest?.dispose();
+    this.unicorns?.dispose();
     this.post.dispose();
     this.env.dispose();
     this.scene.dispose();

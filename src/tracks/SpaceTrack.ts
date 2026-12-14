@@ -44,7 +44,7 @@ const v3 = (s: { x: number; y: number; z: number }) => new Vector3(s.x, s.y, s.z
  * normals should point on the whole ("up" for the road, "down" for the
  * underside), so the lighting is right whatever the profile's direction.
  */
-function sweep(name: string, scene: Scene, S: TrackSample[], ks: number[], spacing: number, profile: (s: TrackSample) => ProfilePoint[], vPerMetre: number, face: "up" | "down"): Mesh {
+export function sweep(name: string, scene: Scene, S: TrackSample[], ks: number[], spacing: number, profile: (s: TrackSample) => ProfilePoint[], vPerMetre: number, face: "up" | "down"): Mesh {
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -86,7 +86,7 @@ function sweep(name: string, scene: Scene, S: TrackSample[], ks: number[], spaci
   return mesh;
 }
 
-function canvasTexture(scene: Scene, name: string, w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, alpha = false): DynamicTexture {
+export function canvasTexture(scene: Scene, name: string, w: number, h: number, draw: (c: CanvasRenderingContext2D) => void, alpha = false): DynamicTexture {
   const tex = new DynamicTexture(name, { width: w, height: h }, scene, true);
   const c = tex.getContext() as unknown as CanvasRenderingContext2D;
   draw(c);

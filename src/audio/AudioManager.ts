@@ -382,6 +382,28 @@ export class AudioManager {
     this.boom(0.35 + 0.65 * strength, 1.1);
   }
 
+  /** Unicorns: popcorn bursting on the road, a quick run of pops (`strength` 0..1). */
+  popcorn(strength: number): void {
+    if (!this.ctx || strength <= 0) return;
+    const ctx = this.ctx;
+    const pops = 5 + Math.round(strength * 5);
+    for (let i = 0; i < pops; i++) {
+      const t = ctx.currentTime + i * (0.03 + Math.random() * 0.06);
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise;
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = 900 + Math.random() * 1600;
+      bp.Q.value = 2.5;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.5 * strength + 0.1, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+      src.connect(bp).connect(g).connect(this.sfx);
+      src.start(t, Math.random());
+      src.stop(t + 0.07);
+    }
+  }
+
   /** Space: the bubble carries the car away: a warping sweep and a sparkle. */
   bubble(): void {
     if (!this.ctx) return;

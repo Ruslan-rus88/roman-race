@@ -26,6 +26,7 @@ import { waveNormalTexture } from "./Textures";
 import { createVolcanoSky } from "./Lava";
 import { createUnderwaterSky } from "./Underwater";
 import { createSpaceSky } from "./SpaceShaders";
+import { createSunsetSky } from "./SkyShaders";
 import { SUN_DIR } from "../tracks/SpaceLayout";
 import type { ShaderMaterial } from "@babylonjs/core";
 
@@ -94,6 +95,13 @@ const SPACE_LIGHTING: Lighting = {
   sunColor: new Color3(1, 0.96, 0.9), sunIntensity: 3.3,
   skyColor: new Color3(0.32, 0.36, 0.55), groundColor: new Color3(0.1, 0.12, 0.2), ambient: 0.5,
   fogColor: new Color3(0.004, 0.005, 0.014), turbidity: 2, rayleigh: 1, exposure: 1.05,
+};
+
+/** Unicorns: a big low sun at sunset, pink light all round, golden haze. */
+const SKY_LIGHTING: Lighting = {
+  elevation: 7 * DEG, azimuth: 250 * DEG, sunColor: new Color3(1, 0.68, 0.45), sunIntensity: 2.8,
+  skyColor: new Color3(0.85, 0.55, 0.75), groundColor: new Color3(0.75, 0.55, 0.65), ambient: 0.7,
+  fogColor: new Color3(1, 0.68, 0.6), turbidity: 2, rayleigh: 1, exposure: 1.05,
 };
 
 /** How dark it is: 0 in daylight, 1 at night (headlight strength). */
@@ -186,8 +194,9 @@ export class Environment {
     const volcanic = env.lavaLevel !== undefined;
     const underwater = env.waterSurface !== undefined;
     const space = !!env.space;
-    const base = volcanic ? VOLCANO_LIGHTING : underwater ? OCEAN_LIGHTING : space ? SPACE_LIGHTING : LIGHTING[timeOfDay];
-    const wl = WEATHER[volcanic || underwater || space ? "clear" : weather];
+    const skyMap = !!env.sky;
+    const base = volcanic ? VOLCANO_LIGHTING : underwater ? OCEAN_LIGHTING : space ? SPACE_LIGHTING : skyMap ? SKY_LIGHTING : LIGHTING[timeOfDay];
+    const wl = WEATHER[volcanic || underwater || space || skyMap ? "clear" : weather];
     const grey = new Color3(0.58, 0.61, 0.66).scale(timeOfDay === "sunset" ? 0.75 : timeOfDay === "night" ? 0.12 : 1);
     const L = (this.lighting = {
       ...base,
@@ -245,6 +254,11 @@ export class Environment {
       // Black sky: the cars drive with their lights on.
       this.darkness = 0.5;
     }
+    if (skyMap) {
+      this.volcanoSky = createSunsetSky(scene, quality.tier, sunDir);
+      this.skybox.material = this.volcanoSky;
+      this.darkness = 0.1;
+    }
     if (L.night) {
       for (const m of nightSky(scene, sunDir)) {
         // Hidden by clouds, fog and snow.
@@ -266,7 +280,7 @@ export class Environment {
 
     // ---- Atmosphere
     scene.fogMode = Scene.FOGMODE_EXP2;
-    scene.fogDensity = env.fogDensity * (timeOfDay === "morning" && !volcanic && !underwater && !space ? 1.4 : 1) * wl.fog;
+    scene.fogDensity = env.fogDensity * (timeOfDay === "morning" && !volcanic && !underwater && !space && !skyMap ? 1.4 : 1) * wl.fog;
     scene.fogColor = L.fogColor;
     scene.clearColor = new Color4(L.fogColor.r, L.fogColor.g, L.fogColor.b, 1);
     scene.ambientColor = new Color3(0.1, 0.1, 0.1);

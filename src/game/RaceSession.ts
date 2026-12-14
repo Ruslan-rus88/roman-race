@@ -9,6 +9,7 @@ import { CARS, classIndex, getCar, type CarDef } from "../vehicles/CarDefinition
 import { BOOST_TIME, Pickups, type CoinKind } from "./Pickups";
 import { Hazards, PUDDLE_SLOWDOWN } from "./Hazards";
 import { BURN_TIME, LavaDrops } from "./LavaDrops";
+import { Popcorn } from "./Popcorn";
 import { OceanLeaks } from "./OceanLeaks";
 import { Asteroids } from "./Asteroids";
 import { ARRIVAL_DIST, BUBBLE_DIST } from "../tracks/Space";
@@ -187,6 +188,10 @@ export class RaceSession {
   readonly asteroids: Asteroids | null = null;
   /** The player was slowed by an asteroid (`direct`: hit by it, else drove through its crater) */
   onAsteroid: (direct: boolean) => void = () => undefined;
+  /** Unicorns: popcorn falling on the road */
+  readonly popcorn: Popcorn | null = null;
+  /** The player was slowed by popcorn (`direct`: hit by it, else drove into the heap) */
+  onPopcorn: (direct: boolean) => void = () => undefined;
   /** Space: the bubble on the Moon carried the player back to the Earth */
   onBubble: () => void = () => undefined;
   readonly replay: ReplayRecorder;
@@ -210,7 +215,20 @@ export class RaceSession {
     this.pickups = new Pickups(world.scene, spline, config.track.key, world.forestLayout?.reserved);
     const env = world.def.environment;
     const undersea = env.waterSurface !== undefined;
-    this.hazards = new Hazards(world.scene, spline, config.track.key, this.pickups.used, world.quality, world.particleTexture, env.lavaLevel === undefined && !undersea && !env.space, !undersea && !env.space && !env.forest);
+    this.hazards = new Hazards(world.scene, spline, config.track.key, this.pickups.used, world.quality, world.particleTexture, env.lavaLevel === undefined && !undersea && !env.space && !env.sky, !undersea && !env.space && !env.forest && !env.sky);
+    if (env.sky) {
+      const pop = (this.popcorn = new Popcorn(world.scene, spline, world.quality, world.particleTexture));
+      pop.onHit = (car, direct) => {
+        if (!car.isPlayer) return;
+        this.audio.impact(direct ? 0.6 : 0.3);
+        this.input.rumble(direct ? 0.7 : 0.45, direct ? 320 : 220);
+        this.onPopcorn(direct);
+      };
+      pop.onImpact = (p) => {
+        const d = Vector3.Distance(p, world.camera.camera.position);
+        if (d < 90) this.audio.popcorn(1 - d / 90);
+      };
+    }
     if (world.space) {
       const rocks = (this.asteroids = new Asteroids(world.scene, spline, world.quality, world.particleTexture));
       rocks.onHit = (car, direct) => {
@@ -1027,6 +1045,7 @@ export class RaceSession {
     this.pickups.update(dt, this.time);
     this.hazards.update(dt);
     this.lava?.update(dt, this.runningCars, this.player, this.phase === "racing");
+    this.popcorn?.update(dt, this.runningCars, this.player, this.phase === "racing");
     this.asteroids?.update(dt, this.runningCars, this.player, this.phase === "racing");
     this.leaks?.update(dt, this.runningCars, this.phase === "racing");
     this.weapons?.update(dt);
@@ -1062,6 +1081,7 @@ export class RaceSession {
     this.pickups.dispose();
     this.hazards.dispose();
     this.lava?.dispose();
+    this.popcorn?.dispose();
     this.leaks?.dispose();
     this.asteroids?.dispose();
     this.audio.stopRaceLayers();

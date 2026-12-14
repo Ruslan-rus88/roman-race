@@ -336,6 +336,14 @@ export class Vehicle {
     this.waterRate = this.waterDv / 0.35;
   }
 
+  /** Brakes hard down to `speed` (m/s) over about half a second (nothing if already slower). */
+  slowTo(speed: number): void {
+    const dv = this.absSpeed - speed;
+    if (dv <= 0) return;
+    this.waterDv = dv;
+    this.waterRate = dv / 0.45;
+  }
+
   /**
    * Thrown by an obstacle (Forest: a fallen tree): `dv` (m/s) is added to
    * the velocity and `spin` (rad/s, world axes) to the rotation.

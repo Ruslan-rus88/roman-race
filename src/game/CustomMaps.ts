@@ -3,7 +3,7 @@
  * menu entry. To add a map: give its environment's tracks (TrackDefinitions)
  * and one entry here; the menu and the race setup pick it up.
  */
-export type CustomMapId = "antarctica" | "volcano" | "ocean" | "space";
+export type CustomMapId = "antarctica" | "volcano" | "ocean" | "space" | "unicorns";
 
 export interface CustomMapDef {
   id: CustomMapId;
@@ -59,6 +59,16 @@ export const CUSTOM_MAPS: CustomMapDef[] = [
     tagline: "From the Earth to the Moon on a road of light, past the planets and the Sun.",
     note: "A one-way road through space. An orange ring on the road means an asteroid is about to hit it: a hit or its burning crater slows you down. Every lap ends on the Moon, where a bubble carries you back to the Earth. The last lap ends on the Moon.",
     theme: "space-mode",
+    fixedSky: true,
+  },
+  {
+    id: "unicorns",
+    name: "Unicorns",
+    icon: "🦄",
+    environment: "unicorns",
+    tagline: "A road in the sky at sunset, under a rainbow, with unicorns flying all round.",
+    note: "The road floats over a sea of clouds. Popcorn falls from the sky: a yellow ring on the road shows where it lands. Get hit by it or drive into the pile and your car drops to 18 km/h.",
+    theme: "unicorn-mode",
     fixedSky: true,
   },
 ];
