@@ -85,11 +85,13 @@ export interface CarDef {
   price: number;
   unlockLevel: number;
   /** Special bodies with their own extra parts */
-  special?: "monster" | "shark" | "bat" | "sport" | "tractor" | "forklift" | "mixer" | "roller" | "firetruck";
+  special?: "monster" | "shark" | "bat" | "sport" | "tractor" | "forklift" | "mixer" | "roller" | "firetruck" | "party";
   /** Only the player can drive it: never on the AI grid, outside the class balance */
   playerOnly?: boolean;
   /** A mystery car: a black silhouette in the Garage until it is bought */
   secret?: boolean;
+  /** Number on the doors and nose (7 when not set) */
+  raceNumber?: number;
   /** Monster truck: cars it hits are thrown away (extra impulse, m/s per m/s of closing speed) */
   knockback?: number;
 }
@@ -914,6 +916,56 @@ export const CARS: CarDef[] = [
     special: "firetruck",
     playerOnly: true,
     knockback: 0.45,
+  },
+  {
+    // From a drawing: a big teal car with a party going on on its roof.
+    id: "erbro",
+    name: "ERBRO",
+    tagline: "Big teal party car with a dance floor on the roof, a DJ and a crowd that never stops dancing. Medium speed, maximum fun.",
+    carClass: "C",
+    drive: "RWD",
+    mass: 1850,
+    frontWeight: 0.5,
+    cogHeight: 0.72,
+    wheelbase: 3.05,
+    track: 1.7,
+    wheelRadius: 0.35,
+    wheelWidth: 0.25,
+    maxSteer: 0.6,
+    suspension: { restLength: 0.3, springFront: 52000, springRear: 56000, damperBump: 3800, damperRebound: 5200, antiRollFront: 22000, antiRollRear: 18000 },
+    tires: { mu: 1.12, rearLateral: 1.0 },
+    aero: { cdA: 1.3, clA: 0.1, frontBalance: 0.5 },
+    brakes: { torque: 2400, frontBias: 0.62, handbrakeTorque: 2800 },
+    engine: {
+      idleRpm: 800,
+      redlineRpm: 6400,
+      torqueCurve: [[800, 300], [2000, 470], [3500, 520], [5000, 500], [6000, 450], [6600, 390]],
+      engineBrakeNm: 90,
+    },
+    gearbox: { ratios: [3.2, 2.1, 1.52, 1.18, 0.95, 0.78], reverse: 3.1, finalDrive: 3.7, shiftTime: 0.14, efficiency: 0.88 },
+    body: {
+      length: 5.1,
+      width: 1.95,
+      rideHeight: 0.16,
+      top: [[0, 0.92], [0.03, 1.04], [0.12, 1.08], [0.6, 1.08], [0.8, 1.02], [0.92, 0.92], [1, 0.72]],
+      plan: [[0, 0.9], [0.04, 0.98], [0.15, 1], [0.85, 1], [0.95, 0.95], [1, 0.84]],
+      flare: 0.03,
+      fenderRise: 0.02,
+      tumblehome: 0.06,
+      cabin: { start: 0.05, end: 0.78, roofStart: 0.09, roofEnd: 0.7, roofHeight: 1.82, width: 0.94 },
+      wing: "none",
+      hoodVents: false,
+      exhausts: 2,
+      livery: "band",
+    },
+    colors: { paint: "#17a5ab", accent: "#4b2a8c", rim: "#e53935", caliper: "#e53935" },
+    stats: { topSpeedKmh: 233, zeroTo100: 5.2 },
+    cylinders: 8,
+    price: 7500,
+    unlockLevel: 2,
+    special: "party",
+    playerOnly: true,
+    raceNumber: 1,
   },
 ];
 

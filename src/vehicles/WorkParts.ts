@@ -1,4 +1,4 @@
-import { Color3, Mesh, MeshBuilder, PBRMaterial, Quaternion, Scene, TransformNode, Vector3 } from "@babylonjs/core";
+import { type BaseTexture, Color3, Mesh, MeshBuilder, PBRMaterial, Quaternion, Scene, TransformNode, Vector3 } from "@babylonjs/core";
 import type { CarDef } from "./CarDefinitions";
 import { endFaceZ, type BodyFrame } from "./CarBody";
 
@@ -35,6 +35,8 @@ export interface WorkContext {
   grille: PBRMaterial;
   /** Runs every frame with the time in seconds */
   animate: (fn: (t: number) => void) => void;
+  /** A texture made for this car only (disposed with it) */
+  own: (t: BaseTexture) => void;
 }
 
 export interface WorkResult {
@@ -74,7 +76,7 @@ function alongY<T extends TransformNode>(m: T, a: Vector3, b: Vector3): T {
   return m;
 }
 
-function tube(c: WorkContext, name: string, a: Vector3, b: Vector3, d: number, mat: PBRMaterial, tessellation = 12): Mesh {
+export function tube(c: WorkContext, name: string, a: Vector3, b: Vector3, d: number, mat: PBRMaterial, tessellation = 12): Mesh {
   const m = MeshBuilder.CreateCylinder(`${name}_${c.id}`, { diameter: d, height: Vector3.Distance(a, b), tessellation }, c.scene);
   return c.part(alongY(m, a, b), mat);
 }
@@ -85,7 +87,7 @@ function bar(c: WorkContext, name: string, a: Vector3, b: Vector3, w: number, t:
   return c.part(alongY(m, a, b), mat);
 }
 
-function box(c: WorkContext, name: string, pos: Vector3, w: number, h: number, d: number, mat: PBRMaterial): Mesh {
+export function box(c: WorkContext, name: string, pos: Vector3, w: number, h: number, d: number, mat: PBRMaterial): Mesh {
   const m = MeshBuilder.CreateBox(`${name}_${c.id}`, { width: w, height: h, depth: d }, c.scene);
   m.position.copyFrom(pos);
   return c.part(m, mat);
@@ -102,14 +104,14 @@ function arcGuard(c: WorkContext, x: number, y: number, z: number, radius: numbe
 }
 
 /** Merges meshes and adds them as one mesh of their own under `parent`. */
-function addMerged(c: WorkContext, name: string, list: Mesh[], mat: PBRMaterial, parent: TransformNode): Mesh {
+export function addMerged(c: WorkContext, name: string, list: Mesh[], mat: PBRMaterial, parent: TransformNode): Mesh {
   const m = list.length === 1 ? list[0] : Mesh.MergeMeshes(list, true, true)!;
   m.name = `${name}_${c.id}`;
   return c.add(m, mat, parent);
 }
 
 /** Rotating beacon: a dome whose glow sweeps on and off. */
-function beacon(c: WorkContext, name: string, pos: Vector3, color: Color3, rate = 7, phase = 0, size = 0.2): void {
+export function beacon(c: WorkContext, name: string, pos: Vector3, color: Color3, rate = 7, phase = 0, size = 0.2): void {
   const base = MeshBuilder.CreateCylinder(`${name}Base_${c.id}`, { diameter: size * 1.1, height: 0.05, tessellation: 14 }, c.scene);
   base.position.set(pos.x, pos.y + 0.025, pos.z);
   c.part(base, c.dark);
@@ -126,7 +128,7 @@ function beacon(c: WorkContext, name: string, pos: Vector3, color: Color3, rate 
 const axles = (def: CarDef) => ({ zF: def.wheelbase * (1 - def.frontWeight), zR: -def.wheelbase * def.frontWeight });
 
 /** Roof slab over the glass house, `over` metres bigger all round. */
-function roofSlab(c: WorkContext, over: number, mat: PBRMaterial): { y: number; x: number; z0: number; z1: number } {
+export function roofSlab(c: WorkContext, over: number, mat: PBRMaterial): { y: number; x: number; z0: number; z1: number } {
   const { f, def } = c;
   const cab = def.body.cabin;
   const x = f.edgeX((cab.roofStart + cab.roofEnd) / 2) * cab.width + over;

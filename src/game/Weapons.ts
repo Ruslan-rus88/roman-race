@@ -18,6 +18,7 @@ import {
 import type { QualityPreset } from "../graphics/Quality";
 import type { RaceCar } from "./RaceSession";
 import { createFireMaterial } from "./Hazards";
+import { DANCE_BPS, animateDancer, type Dancer } from "../vehicles/Dancers";
 
 import { hitsAll, type WeaponId } from "./WeaponDefs";
 
@@ -32,8 +33,6 @@ const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice:
 /** Snow: how long the snow keeps falling hard on a buried car, and how long the heap takes to melt away */
 const SNOW_FALL = 3;
 const SNOW_MELT = 0.8;
-/** Dabcha: beats per second of the dance (128 BPM, the tempo of AudioManager.danceMusic) */
-export const DANCE_BPS = 128 / 60;
 /** Electro: arcs crackling over a shocked car, and how long they crackle hard */
 const ELECTRO_ARCS = 3;
 const ELECTRO_STRONG = 2.5;
@@ -990,16 +989,6 @@ interface DanceMats {
   shirts: PBRMaterial[];
 }
 
-interface Dancer {
-  root: TransformNode;
-  hips: TransformNode;
-  head: TransformNode;
-  armL: TransformNode;
-  armR: TransformNode;
-  legL: TransformNode;
-  legR: TransformNode;
-}
-
 /** A blocky driver in a helmet standing on the roof (y: the roof, in car space), facing backwards to the cars behind. */
 function buildDancer(scene: Scene, m: DanceMats, shirt: PBRMaterial, parent: TransformNode, y: number): Dancer {
   const node = (name: string, par: TransformNode, x: number, py: number, z = 0) => {
@@ -1038,43 +1027,4 @@ function buildDancer(scene: Scene, m: DanceMats, shirt: PBRMaterial, parent: Tra
   part(MeshBuilder.CreateSphere("helmet", { diameter: 0.34, segments: 10 }, scene), m.helmet, head, 0, 0.2);
   part(box(0.24, 0.1, 0.06), m.visor, head, 0, 0.21, 0.15);
   return { root, hips, head, armL, armR, legL, legR };
-}
-
-/**
- * Dance moves on the beat, changing every 4 beats: arms waving up high, the
- * dab (one arm up and out, the face in the other elbow, side swapping every
- * 2 beats), and a disco point with the hips swaying.
- */
-function animateDancer(d: Dancer, beat: number, dt: number): void {
-  const k = 1 - Math.exp(-dt * 16);
-  const move = Math.floor(beat / 4) % 3;
-  let aL = -0.25;
-  let aR = 0.25;
-  let headX = 0;
-  let headY = 0;
-  let sway = 0;
-  if (move === 0) {
-    aL = -(2.5 + 0.4 * Math.sin(2 * Math.PI * beat));
-    aR = 2.5 + 0.4 * Math.sin(2 * Math.PI * beat + Math.PI);
-  } else if (move === 1) {
-    const right = Math.floor(beat / 2) % 2 === 0;
-    aR = right ? 2.3 : -1.95;
-    aL = right ? 1.95 : -2.3;
-    headX = 0.5;
-    headY = right ? -0.5 : 0.5;
-  } else {
-    const up = Math.floor(beat) % 2 === 0;
-    aR = up ? 2.8 : 0.5;
-    aL = up ? -0.5 : -2.8;
-    sway = Math.sin(Math.PI * beat) * 0.45;
-  }
-  d.armL.rotation.z += (aL - d.armL.rotation.z) * k;
-  d.armR.rotation.z += (aR - d.armR.rotation.z) * k;
-  d.head.rotation.x += (headX - d.head.rotation.x) * k;
-  d.head.rotation.y += (headY - d.head.rotation.y) * k;
-  d.hips.rotation.y += (sway - d.hips.rotation.y) * k;
-  const bounce = Math.sin(Math.PI * beat);
-  d.hips.position.y = 0.5 + Math.abs(bounce) * 0.08;
-  d.legL.rotation.x = -Math.max(0, bounce) * 0.7;
-  d.legR.rotation.x = -Math.max(0, -bounce) * 0.7;
 }

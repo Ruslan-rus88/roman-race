@@ -8,7 +8,8 @@ import { HEAD_PATCH, NOSE_BAR, TAIL_LAYOUT, carLights, headlightTextures, tailli
 import { factoryGlass } from "./Glass";
 import { rimFor } from "./Rims";
 import { findGlow, glowColorAt, type GlowDef } from "./Underglow";
-import { ROLLER_DRUM, TRACTOR_REAR, WORK_KINDS, buildWorkParts, type WorkKind } from "./WorkParts";
+import { buildPartyParts } from "./PartyParts";
+import { ROLLER_DRUM, TRACTOR_REAR, WORK_KINDS, buildWorkParts, type WorkContext, type WorkKind } from "./WorkParts";
 
 /** Textures shared by every car in a scene. */
 interface SharedTextures {
@@ -144,7 +145,7 @@ interface Underglow {
 }
 
 /** Rim designs (see wheelRim). */
-type RimStyle = "split" | "mesh" | "five" | "turbine" | "blade";
+type RimStyle = "split" | "mesh" | "five" | "turbine" | "blade" | "cross";
 const RIM_STYLES: Record<string, RimStyle> = {
   gladius: "split",
   aurelia: "mesh",
@@ -163,6 +164,7 @@ const RIM_STYLES: Record<string, RimStyle> = {
   betoniera: "turbine",
   rullo: "five",
   pompiere: "blade",
+  erbro: "cross",
 };
 
 /**
@@ -241,6 +243,14 @@ function wheelSpokes(scene: Scene, style: RimStyle, rimR: number, faceX: number,
         const mid = hubR + (edge - hubR) * 0.5;
         parts.push(spoke(scene, hubR - 0.008, mid, a, a + 0.14, hubX, at(mid), 0.018, 0.026, 0.026));
         parts.push(spoke(scene, mid - 0.006, edge, a + 0.14, a + 0.46, at(mid), faceX, 0.026, 0.038, 0.024));
+      }
+      break;
+    }
+    case "cross": {
+      // Four broad straight spokes in an X.
+      for (let k = 0; k < 4; k++) {
+        const a = Math.PI / 4 + (k / 4) * Math.PI * 2;
+        parts.push(spoke(scene, hubR - 0.012, edge, a, a, hubX, faceX, 0.075, 0.1, 0.045));
       }
       break;
     }
@@ -420,7 +430,7 @@ export class CarVisual {
   ) {
     this.root = new TransformNode(`carVisual_${id}`, scene);
     this.root.parent = parent;
-    this.number = options.number ?? 7;
+    this.number = options.number ?? def.raceNumber ?? 7;
     this.glassId = options.glass ?? factoryGlass(def);
     const f = (this.frame = new BodyFrame(def));
     const b = def.body;
@@ -701,8 +711,8 @@ export class CarVisual {
     if (special === "shark") this.sharkParts(part, { dark, led });
     if (special === "bat") this.batParts(part, { dark, chrome });
     if (special === "sport") this.sportParts(part, { dark, chrome });
-    if (work) {
-      const res = buildWorkParts(special as WorkKind, {
+    if (work || special === "party") {
+      const ctx: WorkContext = {
         scene,
         def,
         f,
@@ -718,8 +728,10 @@ export class CarVisual {
         led,
         grille,
         animate: (fn) => this.animators.push(fn),
-      });
-      this.drum = res.drum ?? null;
+        own: (t) => this.ownTextures.push(t),
+      };
+      if (special === "party") buildPartyParts(ctx);
+      else this.drum = buildWorkParts(special as WorkKind, ctx).drum ?? null;
     }
 
     const detailLevel = new Map<PBRMaterial, 1 | 2>([

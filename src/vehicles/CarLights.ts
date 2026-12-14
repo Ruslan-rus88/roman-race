@@ -38,6 +38,7 @@ export const CAR_LIGHTS: Record<string, LightStyle> = {
   betoniera: { head: "quad", tail: "slats" },
   rullo: { head: "twinRound", tail: "round" },
   pompiere: { head: "quad", tail: "bar" },
+  erbro: { head: "twinRound", tail: "bar" },
 };
 
 export function carLights(id: string): LightStyle {

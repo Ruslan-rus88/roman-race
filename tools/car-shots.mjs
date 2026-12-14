@@ -47,7 +47,7 @@ const views = lights
       rear: [0, 1.1, -6, 0, 0.55, 0],
       wheel: [2.2, 0.55, 2.6, 0.8, 0.35, 1.3],
     };
-const allCars = ["gladius", "aurelia", "praetor", "fiora", "centurion", "vesta", "lupa", "vulcano", "titan", "squalo", "pipistrello", "grsport", "trattore", "muletto", "betoniera", "rullo", "pompiere"];
+const allCars = ["gladius", "aurelia", "praetor", "fiora", "centurion", "vesta", "lupa", "vulcano", "titan", "squalo", "pipistrello", "grsport", "trattore", "muletto", "betoniera", "rullo", "pompiere", "erbro"];
 const cars = only === "all" ? allCars : only ? only.split(",") : ["gladius", "aurelia", "praetor"];
 for (const id of cars) {
   await page.evaluate((carId) => {
