@@ -1,0 +1,22 @@
+{
+  "name": "roman-race-server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Roman Race multiplayer relay: rooms and car state relay over WebSockets",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node index.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "ws": "^8.23.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.0.2"
+  }
+}

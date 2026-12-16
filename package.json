@@ -6,11 +6,12 @@
   "scripts": {
     "dev": "vite",
     "dev:lan": "vite --host",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && tsc --noEmit -p server && vite build",
     "preview": "vite preview",
     "test": "node tools/run-tests.mjs",
-    "typecheck": "tsc --noEmit",
-    "preview:lan": "tsc --noEmit && vite build && vite preview --host"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p server",
+    "preview:lan": "tsc --noEmit && vite build && vite preview --host",
+    "server": "node server/index.ts"
   },
   "dependencies": {
     "@babylonjs/core": "^9.38.1",
@@ -19,10 +20,12 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2",
     "playwright-core": "^1.65.2",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
     "vite-plugin-pwa": "^2.0.0",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "ws": "^8.23.3"
   }
 }

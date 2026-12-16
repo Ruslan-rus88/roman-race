@@ -1,0 +1,190 @@
+import type { CarSnapshot, ClientMsg, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo, ServerMsg } from "../../server/protocol";
+
+export type { CarSnapshot, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo } from "../../server/protocol";
+
+/**
+ * Where the multiplayer server is: `?server=wss://…` in the URL, else the
+ * VITE_MP_SERVER build setting, else port 8080 of the host the game came
+ * from (the local server: `npm run server`).
+ */
+export function serverUrl(): string {
+  const q = new URLSearchParams(location.search).get("server");
+  if (q) return q;
+  const env = import.meta.env.VITE_MP_SERVER as string | undefined;
+  if (env) return env;
+  return `${location.protocol === "https:" ? "wss" : "ws"}://${location.hostname || "localhost"}:8080`;
+}
+
+/** Clock samples kept to estimate the server clock (the one with the shortest round trip wins) */
+const CLOCK_SAMPLES = 12;
+const PING_EVERY_MS = 2000;
+
+/** The connection to the multiplayer server: rooms, the shared clock and car states. */
+export class NetClient {
+  /** This player's id, given by the server */
+  id = "";
+  room: RoomInfo | null = null;
+  /** Server time (ms) of the green light of the current race; null until everyone has loaded */
+  private goAt: number | null = null;
+  private readonly samples: { rtt: number; offset: number }[] = [];
+  /** Server clock − local clock (ms) */
+  private offset = 0;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private closed = false;
+
+  onRoom: (room: RoomInfo) => void = () => undefined;
+  onStart: (setup: RaceSetup, grid: PlayerInfo[]) => void = () => undefined;
+  onState: (id: string, s: CarSnapshot) => void = () => undefined;
+  onError: (message: string) => void = () => undefined;
+  /** The connection dropped (not called after close()) */
+  onClose: () => void = () => undefined;
+
+  private constructor(private readonly ws: WebSocket) {}
+
+  /** Connects; resolves once the server has said hello. */
+  static connect(url: string, timeoutMs = 6000): Promise<NetClient> {
+    return new Promise((resolve, reject) => {
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(url);
+      } catch (e) {
+        reject(e);
+        return;
+      }
+      const net = new NetClient(ws);
+      const timer = setTimeout(() => {
+        ws.close();
+        reject(new Error("timeout"));
+      }, timeoutMs);
+      ws.onmessage = (e) => {
+        const msg = JSON.parse(String(e.data)) as ServerMsg;
+        if (msg.t === "welcome" && !net.id) {
+          net.id = msg.id;
+          clearTimeout(timer);
+          ws.onmessage = (ev) => net.receive(JSON.parse(String(ev.data)) as ServerMsg);
+          net.startClockSync();
+          resolve(net);
+        }
+      };
+      ws.onerror = () => {
+        clearTimeout(timer);
+        reject(new Error("connection failed"));
+      };
+      ws.onclose = () => {
+        clearTimeout(timer);
+        if (!net.id) reject(new Error("connection closed"));
+        else net.dropped();
+      };
+    });
+  }
+
+  get connected(): boolean {
+    return !this.closed && this.ws.readyState === WebSocket.OPEN;
+  }
+
+  get isHost(): boolean {
+    return !!this.room && this.room.hostId === this.id;
+  }
+
+  /** Server clock now (ms). */
+  serverNow(): number {
+    return performance.now() + this.offset;
+  }
+
+  /** Race time now (s since the green light, negative before it); null while waiting for everyone to load. */
+  raceTime(): number | null {
+    return this.goAt === null ? null : (this.serverNow() - this.goAt) / 1000;
+  }
+
+  create(player: PlayerJoin): void {
+    this.send({ t: "create", player });
+  }
+
+  join(code: string, player: PlayerJoin): void {
+    this.send({ t: "join", code: code.trim().toUpperCase(), player });
+  }
+
+  setup(setup: RaceSetup): void {
+    this.send({ t: "setup", setup });
+  }
+
+  start(): void {
+    this.send({ t: "start" });
+  }
+
+  loaded(): void {
+    this.send({ t: "loaded" });
+  }
+
+  sendState(s: CarSnapshot): void {
+    this.send({ t: "state", s });
+  }
+
+  /** Leaves the room and disconnects. */
+  close(): void {
+    if (this.closed) return;
+    this.send({ t: "leave" });
+    this.closed = true;
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    this.ws.close();
+  }
+
+  private send(msg: ClientMsg): void {
+    if (this.connected) this.ws.send(JSON.stringify(msg));
+  }
+
+  private receive(msg: ServerMsg): void {
+    switch (msg.t) {
+      case "room":
+        this.room = msg.room;
+        this.onRoom(msg.room);
+        break;
+      case "start":
+        this.goAt = null;
+        this.onStart(msg.setup, msg.grid);
+        break;
+      case "go":
+        this.goAt = msg.at;
+        break;
+      case "state":
+        this.onState(msg.id, msg.s);
+        break;
+      case "pong":
+        this.clockSample(msg.c, msg.s);
+        break;
+      case "error":
+        this.onError(msg.message);
+        break;
+    }
+  }
+
+  private dropped(): void {
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    if (this.closed) return;
+    this.closed = true;
+    this.onClose();
+  }
+
+  /** A few quick pings to set the clock, then one every couple of seconds to follow it. */
+  private startClockSync(): void {
+    const ping = () => this.send({ t: "ping", c: performance.now() });
+    for (let i = 0; i < 5; i++) setTimeout(ping, i * 120);
+    this.pingTimer = setInterval(ping, PING_EVERY_MS);
+  }
+
+  private clockSample(sentAt: number, serverTime: number): void {
+    const now = performance.now();
+    const rtt = now - sentAt;
+    // The server read its clock about half way through the round trip.
+    this.samples.push({ rtt, offset: serverTime + rtt / 2 - now });
+    if (this.samples.length > CLOCK_SAMPLES) this.samples.shift();
+    let best = this.samples[0];
+    for (const s of this.samples) if (s.rtt < best.rtt) best = s;
+    this.offset = best.offset;
+  }
+
+  /** Round trip to the server (ms), best of the recent samples */
+  get ping(): number {
+    return this.samples.length ? Math.round(Math.min(...this.samples.map((s) => s.rtt))) : 0;
+  }
+}

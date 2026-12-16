@@ -1,0 +1,92 @@
+// Messages between the game and the multiplayer server (JSON over a WebSocket).
+// Types only: the server runs this file with Node's type stripping, the game
+// imports it with `import type`.
+
+/** A player as the others see them: name and car */
+export interface PlayerInfo {
+  id: string;
+  name: string;
+  carId: string;
+  paint: string;
+  glass?: string;
+  underglow?: string | null;
+  rim?: string;
+}
+
+/** What the host has picked for the next race */
+export interface RaceSetup {
+  trackKey: string;
+  laps: number;
+  timeOfDay: "morning" | "noon" | "sunset" | "night";
+  weather: "clear" | "cloudy" | "rain" | "fog" | "snow";
+}
+
+export interface RoomInfo {
+  code: string;
+  hostId: string;
+  players: PlayerInfo[];
+  setup: RaceSetup | null;
+}
+
+/**
+ * One car's state, sent about 20 times a second by the player who drives it.
+ * Times are race times (s since the green light), the same on every client.
+ */
+export interface CarSnapshot {
+  /** Race time of the sample (s) */
+  t: number;
+  /** Position of the centre of mass */
+  p: [number, number, number];
+  /** Rotation quaternion (x, y, z, w) */
+  q: [number, number, number, number];
+  /** Linear velocity (m/s) */
+  v: [number, number, number];
+  /** Forward speed (m/s, negative reversing): turns the wheels */
+  sp: number;
+  /** Front wheel steer angle (rad) */
+  st: number;
+  rpm: number;
+  /** Gear (−1 reverse) */
+  g: number;
+  /** Throttle and brake as applied, 0..1 (engine sound, brake lights) */
+  th: number;
+  br: number;
+  /** 1 while a boost pad or the booster is pushing (exhaust flames) */
+  b: 0 | 1;
+  /** Distance raced (m, the race position) and laps done */
+  pr: number;
+  lp: number;
+  /** Best lap (s, 0 = none yet) */
+  bl: number;
+  /** Race time it finished (s, 0 = still racing) */
+  ft: number;
+}
+
+/** Player details sent when creating or joining a room (the server adds the id) */
+export type PlayerJoin = Omit<PlayerInfo, "id">;
+
+export type ClientMsg =
+  | { t: "create"; player: PlayerJoin }
+  | { t: "join"; code: string; player: PlayerJoin }
+  /** Host: the race the lobby shows */
+  | { t: "setup"; setup: RaceSetup }
+  /** Host: start the race for everyone in the room */
+  | { t: "start" }
+  /** The track is built: ready for the countdown */
+  | { t: "loaded" }
+  | { t: "state"; s: CarSnapshot }
+  /** Clock sync: `c` is the client's clock when sent */
+  | { t: "ping"; c: number }
+  | { t: "leave" };
+
+export type ServerMsg =
+  | { t: "welcome"; id: string }
+  | { t: "room"; room: RoomInfo }
+  /** Build the track: `grid` lists the players in grid order */
+  | { t: "start"; setup: RaceSetup; grid: PlayerInfo[] }
+  /** Everyone is ready: the green light is at server time `at` (ms) */
+  | { t: "go"; at: number }
+  | { t: "state"; id: string; s: CarSnapshot }
+  /** Reply to a ping: `s` is the server's clock (ms) */
+  | { t: "pong"; c: number; s: number }
+  | { t: "error"; message: string };

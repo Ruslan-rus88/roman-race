@@ -1,0 +1,162 @@
+// End-to-end multiplayer test: starts the multiplayer server and the dev
+// server, opens the game twice (two separate browser profiles), creates a
+// room in one, joins it from the other, races 1 lap on autopilot, and checks
+// that each window shows the other player's car where it really is.
+// Screenshots go to .playwright/. Usage: node tools/mp-test.mjs [--swiftshader]
+import { createServer } from "vite";
+import { chromium } from "playwright-core";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { startServer } from "../server/index.ts";
+
+let root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+if (process.platform === "win32") root = root[0].toUpperCase() + root.slice(1);
+const outDir = path.join(root, ".playwright");
+fs.mkdirSync(outDir, { recursive: true });
+
+const browsers = [
+  "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+  "/usr/bin/google-chrome",
+];
+const executablePath = browsers.find((p) => fs.existsSync(p));
+if (!executablePath) throw new Error("No Chrome or Edge found");
+
+const mp = await startServer(0);
+const mpUrl = `ws://127.0.0.1:${mp.server.address().port}`;
+const vite = await createServer({ root, server: { port: 5198, strictPort: false }, logLevel: "error" });
+await vite.listen();
+const url = `${vite.resolvedUrls.local[0]}?quality=low&server=${encodeURIComponent(mpUrl)}`;
+console.log("game:", url);
+
+const browser = await chromium.launch({
+  executablePath,
+  headless: true,
+  args: process.argv.includes("--swiftshader")
+    ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]
+    : ["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist"],
+});
+
+async function player(name) {
+  const context = await browser.newContext({ viewport: { width: 960, height: 540 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(`${name} [pageerror] ${e.message}`));
+  page.on("console", (m) => m.type() === "error" && errors.push(`${name} [console] ${m.text()}`));
+  await page.goto(url, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector(".main-menu", { timeout: 120000 });
+  // Each page records, against the shared race time, its own car and where it shows the other player's.
+  await page.evaluate(() => {
+    window.__hist = [];
+    setInterval(() => {
+      const s = window.romanRace.session;
+      if (!s || s.phase === "countdown") return;
+      const p = s.player.vehicle.node.position;
+      const r = s.cars.find((c) => c.remote)?.vehicle.node.position ?? p;
+      window.__hist.push([s.time, p.x, p.y, p.z, r.x, r.y, r.z]);
+      if (window.__hist.length > 3000) window.__hist.shift();
+    }, 20);
+  });
+  return { name, page, errors, shot: (n) => page.screenshot({ path: path.join(outDir, `mp-${name}-${n}.png`) }) };
+}
+
+const step = async (label, fn) => {
+  const t = Date.now();
+  try {
+    const r = await fn();
+    console.log(`ok   ${label} (${Date.now() - t} ms)`);
+    return r;
+  } catch (e) {
+    console.log(`FAIL ${label}: ${e.message}`);
+    throw e;
+  }
+};
+
+let failed = false;
+const [a, b] = await Promise.all([player("alpha"), player("bravo")]);
+try {
+  const code = await step("alpha creates a room", async () => {
+    await a.page.getByText("Multiplayer", { exact: true }).click();
+    await a.page.fill('[data-k="name"]', "Alpha");
+    await a.page.getByText("Create room", { exact: true }).click();
+    await a.page.waitForSelector(".lobby .room-code");
+    return (await a.page.textContent(".lobby .room-code")).trim();
+  });
+  console.log("room code:", code);
+  await step("bravo joins by code", async () => {
+    await b.page.getByText("Multiplayer", { exact: true }).click();
+    await b.page.fill('[data-k="name"]', "Bravo");
+    await b.page.fill('[data-k="code"]', code);
+    await b.page.getByText("Join room", { exact: true }).click();
+    await b.page.waitForSelector(".lobby");
+    await a.page.waitForFunction(() => document.querySelectorAll(".lobby-players li").length === 2);
+  });
+  await step("host picks 1 lap, guest sees it", async () => {
+    await a.page.selectOption('[data-k="laps"]', "1");
+    await b.page.waitForFunction(() => /1 lap\b/.test(document.querySelector(".lobby-race")?.textContent ?? ""));
+  });
+  await a.shot("lobby");
+  await b.shot("lobby");
+  await step("host starts, both get to the green light", async () => {
+    await a.page.getByText("Start race", { exact: true }).click();
+    await Promise.all([a, b].map((p) => p.page.waitForFunction(() => window.romanRace.session?.phase === "racing", null, { timeout: 120000 })));
+  });
+  const times = await Promise.all([a, b].map((p) => p.page.evaluate(() => window.romanRace.session.time)));
+  console.log("race clocks at the same moment:", times.map((t) => t.toFixed(2)).join(" / "));
+  await Promise.all([a, b].map((p) => p.page.evaluate(() => window.romanRace.session.enableAutopilot(0.9))));
+
+  // Each window shows the other's car where that player was INTERP_DELAY ago:
+  // compare every recorded sample of the remote car with the other page's own record.
+  await a.page.waitForTimeout(6000);
+  await Promise.all([a.shot("race"), b.shot("race")]);
+  await a.page.waitForTimeout(14000);
+  const [ha, hb] = await Promise.all([a, b].map((p) => p.page.evaluate(() => window.__hist)));
+  const at = (h, t) => {
+    let i = h.findIndex((x) => x[0] >= t);
+    if (i <= 0) return null;
+    const [p, q] = [h[i - 1], h[i]];
+    const k = (t - p[0]) / (q[0] - p[0] || 1);
+    return [1, 2, 3].map((j) => p[j] + (q[j] - p[j]) * k);
+  };
+  let worst = 0;
+  for (const [me, h, other] of [["alpha", ha, hb], ["bravo", hb, ha]]) {
+    const errs = [];
+    for (const x of h) {
+      const truth = at(other, x[0] - 0.12);
+      if (!truth) continue;
+      errs.push([Math.hypot(x[4] - truth[0], x[5] - truth[1], x[6] - truth[2]), x[0]]);
+    }
+    errs.sort((u, v) => u[0] - v[0]);
+    const q = (f) => errs[Math.min(errs.length - 1, Math.floor(errs.length * f))];
+    console.log(`${me} sees the other car: ${errs.length} samples, median ${q(0.5)[0].toFixed(2)} m, p95 ${q(0.95)[0].toFixed(2)} m, worst ${q(1)[0].toFixed(2)} m at t=${q(1)[1].toFixed(2)}`);
+    const bad = errs.filter((e) => e[0] > 3).map((e) => e[1].toFixed(2));
+    if (bad.length) console.log("  over 3 m at t =", bad.sort((u, v) => u - v).slice(0, 30).join(" "));
+    worst = Math.max(worst, q(1)[0]);
+  }
+  await step("remote cars within 3 m of the truth", async () => {
+    if (worst > 3) throw new Error(`worst error ${worst.toFixed(2)} m`);
+  });
+  await step("both finish and see both names in the results", async () => {
+    for (const p of [a, b]) {
+      await p.page.waitForSelector(".results", { timeout: 300000 });
+      const text = await p.page.textContent(".results");
+      if (!text.includes("Alpha") || !text.includes("Bravo")) throw new Error(`${p.name}: ${text}`);
+    }
+  });
+  await Promise.all([a.shot("results"), b.shot("results")]);
+  await step("back to the lobby", async () => {
+    await a.page.getByText("Back to lobby", { exact: true }).click();
+    await a.page.waitForSelector(".lobby");
+  });
+} catch (e) {
+  failed = true;
+  await Promise.all([a.shot("fail"), b.shot("fail")]).catch(() => {});
+} finally {
+  const errors = [...a.errors, ...b.errors];
+  if (errors.length) console.log("page errors:\n  " + errors.join("\n  "));
+  await browser.close();
+  await vite.close();
+  await mp.close();
+}
+process.exit(failed ? 1 : 0);

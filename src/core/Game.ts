@@ -26,6 +26,8 @@ import { shapeAxis } from "../input/Filters";
 import { COIN_KINDS } from "../game/Pickups";
 import { weaponFor, type WeaponId } from "../game/WeaponDefs";
 import { keyLabel } from "../input/Bindings";
+import { NetClient, serverUrl, type PlayerInfo, type PlayerJoin, type RaceSetup, type RoomInfo } from "../net/NetClient";
+import type { LobbyScreen, OnlineScreen } from "../ui/Menus";
 
 type State = "boot" | "menu" | "loading" | "race" | "paused" | "results" | "replay";
 
@@ -34,7 +36,8 @@ type Activity =
   | { kind: "quick" }
   | { kind: "timetrial" }
   | { kind: "career"; event: CareerEvent }
-  | { kind: "championship"; def: ChampionshipDef };
+  | { kind: "championship"; def: ChampionshipDef }
+  | { kind: "online" };
 
 const STAR_PAY = [0.15, 0.45, 0.7, 1];
 
@@ -82,6 +85,10 @@ export class Game {
   private replayTick: (() => void) | null = null;
   private wakeLock: { release: () => Promise<void> } | null = null;
   private building = false;
+  /** Multiplayer: the server connection, and the screen showing it (if one is open) */
+  private net: NetClient | null = null;
+  private onlineScreen: OnlineScreen | null = null;
+  private lobby: LobbyScreen | null = null;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -350,6 +357,7 @@ export class Game {
       custom: () => this.showCustomMaps(),
       championship: () => this.showChampionships(),
       trial: () => this.showSetup("timetrial"),
+      multiplayer: () => this.showMultiplayer(),
       garage: () => this.showGarage(),
       records: () => this.menus.showRecords(() => this.showMenu()),
       settings: () => this.showSettings(() => this.showMenu()),
@@ -374,6 +382,150 @@ export class Game {
       // A custom map goes back to the list of maps.
       () => (isCustomMap(kind) ? this.showCustomMaps() : this.showMenu()),
     );
+  }
+
+  // ---------------------------------------------------------------- Multiplayer
+  private showMultiplayer(status?: string): void {
+    this.lobby = null;
+    this.onlineScreen = this.menus.showOnline({
+      name: this.save.data.settings.playerName || "",
+      carName: getCar(this.save.data.garage.selected).name,
+      server: serverUrl(),
+      create: (name) => void this.connectOnline(name, null),
+      join: (code, name) => void this.connectOnline(name, code),
+      back: () => {
+        this.leaveOnline();
+        this.showMenu();
+      },
+    });
+    if (status) this.onlineScreen.status(status, true);
+  }
+
+  /** The player as the others see them: the car selected in the Garage, as it is painted. */
+  private onlinePlayer(name: string): PlayerJoin {
+    const carId = this.save.data.garage.selected;
+    const c = this.baseConfig(carId);
+    return { name, carId, paint: c.paint, glass: c.glass, underglow: c.underglow, rim: c.rim };
+  }
+
+  /** Creates a room (`code` null) or joins one. The server answers with the room (the lobby opens) or an error. */
+  private async connectOnline(name: string, code: string | null): Promise<void> {
+    const ui = this.onlineScreen;
+    this.save.data.settings.playerName = name;
+    this.save.save();
+    ui?.busy(true);
+    ui?.status("Connecting…");
+    let net = this.net;
+    if (!net?.connected) {
+      try {
+        net = await NetClient.connect(serverUrl());
+      } catch {
+        ui?.busy(false);
+        ui?.status("Could not reach the multiplayer server.", true);
+        return;
+      }
+      this.attachNet(net);
+    }
+    const player = this.onlinePlayer(name);
+    if (code) net.join(code, player);
+    else net.create(player);
+  }
+
+  private attachNet(net: NetClient): void {
+    this.net = net;
+    net.onRoom = (room) => this.onRoom(room);
+    net.onError = (message) => {
+      this.onlineScreen?.busy(false);
+      if (this.lobby?.isOpen()) this.lobby.status(message, true);
+      else if (this.onlineScreen?.isOpen()) this.onlineScreen.status(message, true);
+      else this.hud?.message(message, 2);
+    };
+    net.onStart = (setup, grid) => void this.startOnlineRace(setup, grid);
+    net.onState = (id, s) => {
+      if (this.session?.config.online) this.session.receiveRemote(id, s);
+    };
+    net.onClose = () => {
+      if (this.net !== net) return;
+      this.net = null;
+      if (this.session?.config.online && (this.state === "race" || this.state === "paused")) this.hud?.message("Lost the connection to the server", 3);
+      else if (this.lobby?.isOpen() || this.onlineScreen?.isOpen()) this.showMultiplayer("Lost the connection to the server.");
+    };
+  }
+
+  private onRoom(room: RoomInfo): void {
+    // Players who left disappear from the race.
+    const s = this.session;
+    if (s?.config.online) {
+      const ids = new Set(room.players.map((p) => p.id));
+      for (const id of s.remoteIds) if (!ids.has(id)) s.removeRemote(id);
+    }
+    if (this.lobby?.isOpen()) this.lobby.update(room);
+    else if (this.onlineScreen?.isOpen()) this.showLobby();
+  }
+
+  private showLobby(): void {
+    const net = this.net;
+    if (!net?.room) return this.showMultiplayer("Lost the connection to the server.");
+    this.onlineScreen = null;
+    this.lobby = this.menus.showLobby({
+      room: net.room,
+      you: net.id,
+      changeSetup: (setup) => net.setup(setup),
+      start: () => net.start(),
+      leave: () => {
+        this.leaveOnline();
+        this.showMultiplayer();
+      },
+    });
+  }
+
+  private leaveOnline(): void {
+    this.net?.close();
+    this.net = null;
+    this.lobby = null;
+    this.onlineScreen = null;
+  }
+
+  /** The host started a race: build the track, then tell the server this player is ready. */
+  private async startOnlineRace(setup: RaceSetup, grid: PlayerInfo[]): Promise<void> {
+    const net = this.net;
+    const me = grid.find((p) => p.id === net?.id);
+    if (!net || !me) return;
+    this.lobby = null;
+    this.onlineScreen = null;
+    const config: RaceConfig = {
+      ...this.baseConfig(me.carId),
+      mode: "race",
+      track: getTrack(setup.trackKey),
+      difficulty: DIFFICULTIES[this.setup.difficulty],
+      laps: setup.laps,
+      opponents: 0,
+      timeOfDay: setup.timeOfDay,
+      weather: setup.weather,
+      online: { you: net.id, grid, clock: () => net.raceTime() },
+    };
+    await this.launch(config, { kind: "online" });
+    const s = this.session;
+    if (!s || s.config !== config || this.net !== net) return;
+    s.onSnapshot = (snap) => net.sendState(snap);
+    net.loaded();
+    if (net.raceTime() === null) this.hud?.message("Waiting for the other players…", 2.5);
+  }
+
+  /** After an online race: back to the room, ready for the next one. */
+  private backToLobby(): void {
+    this.exitReplayState();
+    this.bankCoins();
+    this.session?.dispose();
+    this.session = null;
+    this.endRaceUi();
+    this.releaseWakeLock();
+    this.state = "menu";
+    this.input.setTouchVisible(false);
+    this.audio.playMusic("menu");
+    if (!this.showcaseCar) this.createShowcase();
+    if (this.net?.room) this.showLobby();
+    else this.showMultiplayer("Lost the connection to the server.");
   }
 
   private showCustomMaps(): void {
@@ -770,6 +922,12 @@ export class Game {
       xp = (100 + 300 * placeFactor) * diff.rewardMultiplier * lapFactor;
     }
 
+    // Online: the next race is the host's to start.
+    if (act.kind === "online") {
+      again = undefined;
+      next = { label: "Back to lobby", run: () => this.backToLobby() };
+    }
+
     // Coins picked up on the road are paid on top.
     const coins = s.pickups.bank();
     if (coins > 0) {
@@ -915,6 +1073,7 @@ export class Game {
   }
 
   private quitToMenu(): void {
+    if (this.activity.kind === "online") this.leaveOnline();
     this.bankCoins();
     this.exitReplayState();
     this.session?.dispose();
@@ -930,12 +1089,17 @@ export class Game {
       this.dynRes.applyDeferred();
       this.audio.setPaused(true);
       this.input.setTouchVisible(false);
+      // Online the race goes on behind the menu (the car just gets no input), and cannot be restarted.
+      const online = !!this.session?.config.online;
+      if (this.session) this.session.inputLocked = online;
       this.menus.showPause({
         resume: () => this.togglePause(),
-        restart: () => {
-          this.audio.setPaused(false);
-          if (this.lastConfig) this.beginSession(this.lastConfig);
-        },
+        restart: online
+          ? undefined
+          : () => {
+              this.audio.setPaused(false);
+              if (this.lastConfig) this.beginSession(this.lastConfig);
+            },
         settings: () => this.showSettings(() => {
           this.state = "race";
           this.togglePause();
@@ -947,6 +1111,7 @@ export class Game {
       });
     } else if (this.state === "paused") {
       this.state = "race";
+      if (this.session) this.session.inputLocked = false;
       this.audio.setPaused(false);
       this.menus.hide();
       this.input.setTouchVisible(this.input.usingTouch || isMobileDevice());
@@ -990,7 +1155,7 @@ export class Game {
       const focus = this.replay.cars[this.replay.focus]?.node.position ?? w.camera.camera.position;
       w.updateEnvironment(dt, focus);
       this.replayTick?.();
-    } else if (this.state === "race" || this.state === "results") {
+    } else if (this.state === "race" || this.state === "results" || (this.state === "paused" && this.session?.config.online)) {
       this.session?.update(dt);
       if (this.hud && this.session) this.hud.update(this.session, dt, this.engine.getFps());
     } else if (this.showcase && this.showcaseNode) {

@@ -6,6 +6,7 @@ import type { RaceMode, RaceResult } from "../game/RaceSession";
 import type { ChampionshipState, SaveManager, Settings } from "../save/SaveManager";
 import { xpForLevel } from "../save/SaveManager";
 import { button, el, escapeHtml, formatTime } from "./dom";
+import type { RaceSetup, RoomInfo } from "../net/NetClient";
 import { BIND_ACTIONS, clearBinding, defaultBindings, keyLabel, rebind } from "../input/Bindings";
 import { weaponFor, weaponsFor } from "../game/WeaponDefs";
 import { CUSTOM_MAPS, getCustomMap, type CustomMapDef, type CustomMapId } from "../game/CustomMaps";
@@ -68,6 +69,20 @@ const TIPS = [
   "Elimination: the last car at the end of each lap is out. Never be last!",
   "Watch the replay after a race: TV cameras, chase cam and orbit.",
 ];
+
+const TIME_NAMES: Record<TimeOfDay, string> = { morning: "Morning", noon: "Noon", sunset: "Sunset", night: "Night" };
+
+export interface OnlineScreen {
+  status: (text: string, error?: boolean) => void;
+  busy: (on: boolean) => void;
+  isOpen: () => boolean;
+}
+
+export interface LobbyScreen {
+  update: (room: RoomInfo) => void;
+  status: (text: string, error?: boolean) => void;
+  isOpen: () => boolean;
+}
 
 const stars = (n: number, max = 3) => `<span class="stars">${"★".repeat(n)}<span class="off">${"★".repeat(Math.max(0, max - n))}</span></span>`;
 
@@ -140,6 +155,7 @@ export class Menus {
     custom: () => void;
     championship: () => void;
     trial: () => void;
+    multiplayer: () => void;
     garage: () => void;
     records: () => void;
     settings: () => void;
@@ -170,12 +186,150 @@ export class Menus {
       button("✦ Custom Race", actions.custom, "btn custom"),
       button("Championship", actions.championship, "btn"),
       button("Time Trial", actions.trial, "btn"),
+      button("Multiplayer", actions.multiplayer, "btn"),
       button("Garage", actions.garage, "btn"),
       button("Records", actions.records, "btn"),
       button("Settings", actions.settings, "btn"),
       button("Credits", actions.credits, "btn ghost"),
     );
     this.show(s);
+  }
+
+  // ------------------------------------------------------------------ Multiplayer
+  /** Create a room or join one by its code. */
+  showOnline(o: { name: string; carName: string; server: string; create: (name: string) => void; join: (code: string, name: string) => void; back: () => void }): OnlineScreen {
+    const s = el("div", "screen online");
+    s.innerHTML = `<h2>Multiplayer</h2>
+      <div class="panel settings-grid online-form">
+        <label>Your name<input type="text" data-k="name" maxlength="16" autocomplete="nickname"></label>
+        <label>Room code<input type="text" data-k="code" maxlength="4" placeholder="ABCD" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+      </div>
+      <div class="online-status" role="status"></div>
+      <div class="menu-row"></div>
+      <p class="hint">You race the car selected in the Garage: <b>${escapeHtml(o.carName)}</b><br>Server: ${escapeHtml(o.server)}</p>`;
+    const name = s.querySelector<HTMLInputElement>('[data-k="name"]')!;
+    const code = s.querySelector<HTMLInputElement>('[data-k="code"]')!;
+    const statusEl = s.querySelector<HTMLElement>(".online-status")!;
+    name.value = o.name;
+    const playerName = () => name.value.trim() || "Racer";
+    const status = (text: string, error = false) => {
+      statusEl.textContent = text;
+      statusEl.classList.toggle("error", error);
+    };
+    code.addEventListener("input", () => (code.value = code.value.toUpperCase().replace(/[^A-Z]/g, "")));
+    const create = button("Create room", () => o.create(playerName()), "btn primary");
+    const join = button("Join room", () => {
+      if (code.value.length !== 4) {
+        status("Enter the 4-letter room code", true);
+        code.focus();
+        return;
+      }
+      o.join(code.value, playerName());
+    });
+    code.addEventListener("keydown", (e) => e.key === "Enter" && join.click());
+    s.querySelector(".menu-row")!.append(create, join, button("Back", o.back, "btn ghost"));
+    this.show(s);
+    return {
+      status,
+      busy: (on) => {
+        create.disabled = join.disabled = on;
+      },
+      isOpen: () => s.isConnected,
+    };
+  }
+
+  /** A room: who is in it, and the race the host picks and starts. */
+  showLobby(o: { room: RoomInfo; you: string; changeSetup: (s: RaceSetup) => void; start: () => void; leave: () => void }): LobbyScreen {
+    const s = el("div", "screen online lobby");
+    s.innerHTML = `<h2>Room <span class="room-code"></span></h2>
+      <div class="lobby-cols">
+        <section class="panel"><h3>Players</h3><ul class="lobby-players"></ul></section>
+        <section class="panel"><h3>Race</h3><div class="lobby-setup"></div></section>
+      </div>
+      <div class="online-status" role="status"></div>
+      <div class="menu-row"></div>
+      <p class="hint">Friends join with this code from Multiplayer → Join room.</p>`;
+    const statusEl = s.querySelector<HTMLElement>(".online-status")!;
+    const setupEl = s.querySelector<HTMLElement>(".lobby-setup")!;
+    const row = s.querySelector<HTMLElement>(".menu-row")!;
+    const startBtn = button("Start race", o.start, "btn primary");
+    row.append(startBtn, button("Leave room", o.leave, "btn ghost"));
+    let room = o.room;
+    /** What the setup panel shows now (rebuilt only when that changes) */
+    let shown = "";
+
+    const renderSetup = () => {
+      const host = room.hostId === o.you;
+      const key = host ? "host" : JSON.stringify(room.setup);
+      if (key === shown) return;
+      shown = key;
+      startBtn.style.display = host ? "" : "none";
+      if (!host) {
+        const st = room.setup;
+        const t = st && getTrack(st.trackKey);
+        setupEl.innerHTML = st && t
+          ? `<p class="lobby-race"><b>${escapeHtml(t.name)}</b> · ${escapeHtml(t.layout)}<br>${st.laps} lap${st.laps > 1 ? "s" : ""} · ${escapeHtml(TIME_NAMES[st.timeOfDay])} · ${escapeHtml(WEATHER_NAMES[st.weather])}</p>
+             <p class="hint">Waiting for the host to start…</p>`
+          : `<p class="hint">The host is picking a race…</p>`;
+        return;
+      }
+      const st: RaceSetup = room.setup ?? { trackKey: TRACKS[0].key, laps: 3, timeOfDay: "noon", weather: "clear" };
+      setupEl.innerHTML = `<div class="settings-grid lobby-form">
+          <label>Track<select data-k="track">${TRACKS.map((t) => `<option value="${t.key}">${escapeHtml(`${t.name} · ${t.layout}`)}</option>`).join("")}</select></label>
+          <label>Laps<select data-k="laps">${[1, 2, 3, 4, 5, 6, 8, 10].map((n) => `<option value="${n}">${n}</option>`).join("")}</select></label>
+          <label class="lobby-sky">Time of day<select data-k="tod">${(Object.keys(TIME_NAMES) as TimeOfDay[]).map((k) => `<option value="${k}">${TIME_NAMES[k]}</option>`).join("")}</select></label>
+          <label class="lobby-sky">Weather<select data-k="weather"></select></label>
+        </div>`;
+      const sel = (k: string) => setupEl.querySelector<HTMLSelectElement>(`[data-k="${k}"]`)!;
+      const read = (): RaceSetup => ({ trackKey: sel("track").value, laps: Number(sel("laps").value), timeOfDay: sel("tod").value as TimeOfDay, weather: sel("weather").value as Weather });
+      /** Weathers the track has (snow only where it snows...) */
+      const fillWeather = (want: Weather) => {
+        const env = getTrack(sel("track").value).environment;
+        const list = env.weathers;
+        sel("weather").innerHTML = list.map((w) => `<option value="${w}">${escapeHtml(WEATHER_NAMES[w])}</option>`).join("");
+        sel("weather").value = list.includes(want) ? want : "clear";
+        // A map with its own light (the volcano): nothing to pick.
+        setupEl.querySelectorAll<HTMLElement>(".lobby-sky").forEach((n) => (n.style.display = ownLight(env) ? "none" : ""));
+      };
+      sel("track").value = st.trackKey;
+      sel("laps").value = String(st.laps);
+      sel("tod").value = st.timeOfDay;
+      fillWeather(st.weather);
+      setupEl.querySelectorAll("select").forEach((x) =>
+        x.addEventListener("change", () => {
+          if (x === sel("track")) fillWeather(sel("weather").value as Weather);
+          o.changeSetup(read());
+        }),
+      );
+      if (!room.setup) o.changeSetup(read());
+    };
+
+    const render = () => {
+      s.querySelector(".room-code")!.textContent = room.code;
+      s.querySelector(".lobby-players")!.innerHTML = room.players
+        .map((p) => {
+          const tags = [p.id === room.hostId ? "host" : "", p.id === o.you ? "you" : ""].filter(Boolean).join(", ");
+          const paint = /^#[0-9a-f]{3,8}$/i.test(p.paint) ? p.paint : "#888";
+          return `<li><span class="lobby-swatch" style="background:${paint}"></span>
+            <span class="lobby-name">${escapeHtml(p.name)}${tags ? ` <small>(${tags})</small>` : ""}</span>
+            <span class="lobby-car">${escapeHtml(getCar(p.carId).name)}</span></li>`;
+        })
+        .join("");
+      renderSetup();
+    };
+    render();
+    this.show(s);
+    return {
+      update: (r) => {
+        room = r;
+        render();
+      },
+      status: (text, error = false) => {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("error", error);
+      },
+      isOpen: () => s.isConnected,
+    };
   }
 
   // ------------------------------------------------------------------ Custom Race
@@ -904,7 +1058,8 @@ export class Menus {
   }
 
   // ------------------------------------------------------------------ Pause
-  showPause(actions: { resume: () => void; restart: () => void; settings: () => void; quit: () => void }): void {
+  /** Without `restart` (online races) there is no Restart button. */
+  showPause(actions: { resume: () => void; restart?: () => void; settings: () => void; quit: () => void }): void {
     const s = el("div", "screen overlay pause");
     s.innerHTML = `<h2>Paused</h2><div class="menu-col"></div>
       <div class="controls-help">
@@ -914,7 +1069,7 @@ export class Menus {
       </div>`;
     s.querySelector(".menu-col")!.append(
       button("Resume", actions.resume, "btn primary"),
-      button("Restart", actions.restart, "btn"),
+      ...(actions.restart ? [button("Restart", actions.restart, "btn")] : []),
       button("Settings", actions.settings, "btn"),
       button("Quit to menu", actions.quit, "btn ghost"),
     );

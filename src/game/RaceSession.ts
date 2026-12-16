@@ -1,4 +1,6 @@
-import { PhysicsMotionType, Quaternion, TransformNode, Vector3 } from "@babylonjs/core";
+import { PhysicsMotionType, PhysicsPrestepType, Quaternion, TransformNode, Vector3 } from "@babylonjs/core";
+import { INTERP_DELAY, RemoteDriver } from "../net/RemoteDriver";
+import type { CarSnapshot, PlayerInfo } from "../net/NetClient";
 import { ReplayRecorder } from "./Replay";
 import { applyUpgrades, type UpgradeLevels } from "../vehicles/Upgrades";
 import type { CarClass } from "../vehicles/CarDefinitions";
@@ -75,7 +77,21 @@ export interface RaceConfig {
   steeringLimiter?: "auto" | "on" | "off";
   /** How fast the front wheels follow the input */
   steerRateScale?: number;
+  /** Online race: no AI, one car per player in the room */
+  online?: OnlineRace;
 }
+
+export interface OnlineRace {
+  /** This player's id */
+  you: string;
+  /** Every player, in grid order (this player included) */
+  grid: PlayerInfo[];
+  /** The shared race time (s since the green light); null until everyone has loaded */
+  clock: () => number | null;
+}
+
+/** Physics steps between two states sent to the other players (120 Hz / 6 = 20 a second) */
+const SNAPSHOT_STEPS = 6;
 
 export interface RaceCar {
   id: string;
@@ -95,6 +111,8 @@ export interface RaceCar {
   particles: CarParticles | null;
   engine: EngineVoice | null;
   ai: AIDriver | null;
+  /** Another player's car (online): moved by the states they send, not simulated here */
+  remote: RemoteDriver | null;
   state: RaceCarState;
   lastDist: number;
   lapsDone: number;
@@ -294,82 +312,38 @@ export class RaceSession {
     let pool = aiCars.filter((c) => classIndex(c.carClass) === myClass);
     if (pool.length < 2) pool = aiCars.filter((c) => Math.abs(classIndex(c.carClass) - myClass) <= 1);
 
-    for (let slot = 0; slot <= opponents; slot++) {
-      const isPlayer = slot === playerSlot;
-      const aiIndex = slot < playerSlot ? slot : slot - 1;
-      const def = isPlayer ? applyUpgrades(getCar(config.carId), config.upgrades) : pool[(aiIndex + 1) % pool.length];
-      const id = isPlayer ? "player" : `ai${slot}`;
-      const node = new TransformNode(`car_${id}`, world.scene);
-      node.rotationQuaternion = new Quaternion();
-      const g = world.track.grid[slot];
-      const groundOffset = def.cogHeight + 0.05;
-      node.position = g.pos.add(new Vector3(0, groundOffset, 0));
-      node.rotationQuaternion.copyFrom(g.rot);
-      const assists = isPlayer
-        ? { ...config.difficulty.assists, ...(config.assists ?? {}), autoGearbox: !config.manualGearbox }
-        : { abs: true, tcs: true, stability: 0.5, steering: 0, braking: 0, racingLine: false, autoGearbox: true };
-      const vehicle = new Vehicle(world.scene, node, def, world.physics, assists, world.surfaceOf);
-      vehicle.wetness = world.weatherFx.look.wetness;
-      vehicle.gripScale = world.weatherFx.look.grip;
-      vehicle.roadSurface = world.roadSurface;
-      const paint = isPlayer ? config.paint : AI_PAINTS[slot % AI_PAINTS.length];
-      const pose = new TransformNode(`carPose_${id}`, world.scene);
-      pose.position.copyFrom(node.position);
-      pose.rotationQuaternion = node.rotationQuaternion.clone();
-      const visual = new CarVisual(world.scene, def, pose, paint, id, isPlayer ? { glass: config.glass, glow: config.underglow, rim: config.rim } : {});
-      visual.setDetailDistance(world.quality.carDetailDistance);
-      // Night: a light pool on the road ahead, except for the player when the
-      // scene has a real headlight for them.
-      if (world.env.darkness >= 0.5 && !(isPlayer && world.env.headlight)) visual.setBeam(isPlayer ? 0.55 : 0.32);
-      world.env.addShadowCaster(visual.body, false);
-      const particles = new CarParticles(world.scene, world.particleTexture, world.quality, isPlayer ? [2, 3] : [3]);
-      const engine = audio.createEngine(def.cylinders, !isPlayer);
-      const state: RaceCarState = { vehicle, progress: 0, trackIndex: 0, lateral: 0 };
-      const near = spline.nearest(node.position.x, node.position.y, node.position.z);
-      state.trackIndex = near.index;
-      state.lateral = near.lateral;
-      // Cars behind the start line begin with negative progress (relative to it
-      // when the start is not the finish line: Space).
-      state.progress = spline.startDist + spline.delta(spline.startDist, near.dist);
-      const car: RaceCar = {
-        id,
-        name: isPlayer ? config.playerName || "You" : config.aiNames?.[aiIndex] ?? names[slot % names.length],
-        isPlayer,
-        def,
-        vehicle,
-        visual,
-        pose,
-        prevPos: node.position.clone(),
-        prevRot: node.rotationQuaternion.clone(),
-        particles,
-        engine,
-        ai: null,
-        state,
-        lastDist: near.dist,
-        lapsDone: 0,
-        lapStart: 0,
-        lapTimes: [],
-        bestLap: 0,
-        finished: false,
-        finishTime: 0,
-        position: slot + 1,
-        upsideDown: 0,
-        eliminated: false,
-        damage: 0,
-        puddle: -1,
-        inFire: false,
-        treeHit: -100,
-      };
-      if (!isPlayer) {
-        car.ai = new AIDriver(state, world.line, spline, config.difficulty, {
-          name: car.name,
+    const playerLook = { glass: config.glass, glow: config.underglow, rim: config.rim };
+    const playerDef = () => applyUpgrades(getCar(config.carId), config.upgrades);
+    const online = config.online;
+    if (online) {
+      // One car per player, in the grid order the server gave.
+      online.grid.slice(0, world.track.grid.length).forEach((p, slot) => {
+        if (p.id === online.you) {
+          this.player = this.addCar(slot, "player", config.playerName || "You", true, playerDef(), config.paint, playerLook);
+          return;
+        }
+        const car = this.addCar(slot, `net_${p.id}`, p.name, false, getCar(p.carId), p.paint, { glass: p.glass, glow: p.underglow, rim: p.rim });
+        car.remote = new RemoteDriver(p.id);
+        // Moved to where its driver says it is; it still pushes the cars it touches.
+        car.vehicle.body.setMotionType(PhysicsMotionType.ANIMATED);
+      });
+      if (!this.player) throw new Error("This player is not on the grid");
+    } else {
+      for (let slot = 0; slot <= opponents; slot++) {
+        if (slot === playerSlot) {
+          this.player = this.addCar(slot, "player", config.playerName || "You", true, playerDef(), config.paint, playerLook);
+          continue;
+        }
+        const aiIndex = slot < playerSlot ? slot : slot - 1;
+        const name = config.aiNames?.[aiIndex] ?? names[slot % names.length];
+        const car = this.addCar(slot, `ai${slot}`, name, false, pool[(aiIndex + 1) % pool.length], AI_PAINTS[slot % AI_PAINTS.length], {});
+        car.ai = new AIDriver(car.state, world.line, spline, config.difficulty, {
+          name,
           skill: 0.985 + Math.random() * 0.03 - slot * 0.004,
           aggression: config.difficulty.aiAggression,
           lineBias: (Math.random() - 0.5) * 1.2,
         });
       }
-      this.cars.push(car);
-      if (isPlayer) this.player = car;
     }
     // Speed profile for the AI cars, using their tire grip.
     const aiDef = pool[0];
@@ -390,6 +364,75 @@ export class RaceSession {
     world.camera.snap();
     audio.startRaceLayers();
     this.replay = new ReplayRecorder(this.cars.map((c) => c.id), this.time);
+  }
+
+  /** Builds a car on grid slot `slot` and adds it to the race. */
+  private addCar(slot: number, id: string, name: string, isPlayer: boolean, def: CarDef, paint: string, look: { glass?: string; glow?: string | null; rim?: string }): RaceCar {
+    const { world, config } = this;
+    const spline = world.spline;
+    const node = new TransformNode(`car_${id}`, world.scene);
+    node.rotationQuaternion = new Quaternion();
+    const g = world.track.grid[slot];
+    const groundOffset = def.cogHeight + 0.05;
+    node.position = g.pos.add(new Vector3(0, groundOffset, 0));
+    node.rotationQuaternion.copyFrom(g.rot);
+    const assists = isPlayer
+      ? { ...config.difficulty.assists, ...(config.assists ?? {}), autoGearbox: !config.manualGearbox }
+      : { abs: true, tcs: true, stability: 0.5, steering: 0, braking: 0, racingLine: false, autoGearbox: true };
+    const vehicle = new Vehicle(world.scene, node, def, world.physics, assists, world.surfaceOf);
+    vehicle.wetness = world.weatherFx.look.wetness;
+    vehicle.gripScale = world.weatherFx.look.grip;
+    vehicle.roadSurface = world.roadSurface;
+    const pose = new TransformNode(`carPose_${id}`, world.scene);
+    pose.position.copyFrom(node.position);
+    pose.rotationQuaternion = node.rotationQuaternion.clone();
+    const visual = new CarVisual(world.scene, def, pose, paint, id, look);
+    visual.setDetailDistance(world.quality.carDetailDistance);
+    // Night: a light pool on the road ahead, except for the player when the
+    // scene has a real headlight for them.
+    if (world.env.darkness >= 0.5 && !(isPlayer && world.env.headlight)) visual.setBeam(isPlayer ? 0.55 : 0.32);
+    world.env.addShadowCaster(visual.body, false);
+    const particles = new CarParticles(world.scene, world.particleTexture, world.quality, isPlayer ? [2, 3] : [3]);
+    const engine = this.audio.createEngine(def.cylinders, !isPlayer);
+    const state: RaceCarState = { vehicle, progress: 0, trackIndex: 0, lateral: 0 };
+    const near = spline.nearest(node.position.x, node.position.y, node.position.z);
+    state.trackIndex = near.index;
+    state.lateral = near.lateral;
+    // Cars behind the start line begin with negative progress (relative to it
+    // when the start is not the finish line: Space).
+    state.progress = spline.startDist + spline.delta(spline.startDist, near.dist);
+    const car: RaceCar = {
+      id,
+      name,
+      isPlayer,
+      def,
+      vehicle,
+      visual,
+      pose,
+      prevPos: node.position.clone(),
+      prevRot: node.rotationQuaternion.clone(),
+      particles,
+      engine,
+      ai: null,
+      remote: null,
+      state,
+      lastDist: near.dist,
+      lapsDone: 0,
+      lapStart: 0,
+      lapTimes: [],
+      bestLap: 0,
+      finished: false,
+      finishTime: 0,
+      position: slot + 1,
+      upsideDown: 0,
+      eliminated: false,
+      damage: 0,
+      puddle: -1,
+      inFire: false,
+      treeHit: -100,
+    };
+    this.cars.push(car);
+    return car;
   }
 
   get mode(): RaceMode {
@@ -413,9 +456,9 @@ export class RaceSession {
   /** Called once per rendered frame. */
   update(frameDt: number): void {
     const dt = Math.min(frameDt, 0.1);
-    this.accumulator += dt;
+    this.accumulator += this.simulationTime(dt);
     let steps = 0;
-    const playerInput = this.input.update(dt);
+    const playerInput = this.inputLocked ? this.idleInput : this.input.update(dt);
     while (this.accumulator >= PHYSICS_DT && steps < 8) {
       this.fixedStep(playerInput);
       this.accumulator -= PHYSICS_DT;
@@ -424,6 +467,30 @@ export class RaceSession {
     if (steps === 8) this.accumulator = 0;
     this.frameUpdate(dt);
   }
+
+  /**
+   * Seconds to simulate this frame. Offline: the frame time. Online: up to
+   * the shared race time, so every player's countdown and race clock agree
+   * (nothing moves until the server has set the green light).
+   */
+  private simulationTime(dt: number): number {
+    const clock = this.config.online?.clock;
+    if (!clock) return dt;
+    const t = clock();
+    if (t === null) return 0;
+    // Far behind (loaded late, or the tab was hidden): jump to the race time.
+    if (t - this.time > 1) {
+      this.time = t - PHYSICS_DT;
+      this.accumulator = 0;
+    }
+    return Math.max(0, Math.min(0.25, t - this.time - this.accumulator));
+  }
+
+  /** Online: the player's car gets no input (the pause menu is open; the race goes on) */
+  inputLocked = false;
+  private readonly idleInput: VehicleInput = emptyInput();
+  /** Online: called about 20 times a second with the player's car state, to send to the others */
+  onSnapshot: ((s: CarSnapshot) => void) | null = null;
 
   private fixedStep(playerInput: VehicleInput): void {
     const dt = PHYSICS_DT;
@@ -452,6 +519,10 @@ export class RaceSession {
     const states = active.map((c) => c.state);
     const hold: VehicleInput = emptyInput();
     for (const car of active) {
+      if (car.remote) {
+        this.driveRemote(car);
+        continue;
+      }
       let input: VehicleInput;
       // Space: a car that has finished stops on the Moon.
       const parkOnMoon = car.finished && !!this.world.space;
@@ -492,6 +563,98 @@ export class RaceSession {
     this.recorder?.sample(this.time - this.ghostLapStart, this.player.vehicle.node);
     this.steps++;
     this.replay.sample(this.time, active);
+    if (this.onSnapshot && this.steps % SNAPSHOT_STEPS === 0) this.onSnapshot(this.snapshot());
+  }
+
+  private readonly netPos = new Vector3();
+  private readonly netRot = new Quaternion();
+
+  /**
+   * Another player's car: placed where its driver's states say it was a
+   * moment ago (INTERP_DELAY), as an animated body so the physics still
+   * makes it push cars it touches. Wheels, engine and lights follow the state.
+   */
+  private driveRemote(car: RaceCar): void {
+    const r = car.remote!;
+    const v = car.vehicle;
+    const body = v.body;
+    if (r.teleporting) {
+      body.setPrestepType(PhysicsPrestepType.DISABLED);
+      r.teleporting = false;
+    }
+    const s = r.sample(this.time - INTERP_DELAY, this.netPos, this.netRot);
+    if (!s) return; // nothing heard yet: it waits on the grid
+    const node = v.node;
+    if (Vector3.DistanceSquared(node.position, this.netPos) > 15 * 15) {
+      // A reset or the Space bubble: move it there at once.
+      node.position.copyFrom(this.netPos);
+      node.rotationQuaternion!.copyFrom(this.netRot);
+      node.computeWorldMatrix(true);
+      body.setPrestepType(PhysicsPrestepType.TELEPORT);
+      // (A teleport keeps the velocity: it must not carry the car on from there.)
+      body.setLinearVelocity(Vector3.Zero());
+      body.setAngularVelocity(Vector3.Zero());
+      r.teleporting = true;
+    } else body.setTargetTransform(this.netPos, this.netRot);
+    v.speed = s.sp;
+    v.absSpeed = Math.hypot(s.v[0], s.v[1], s.v[2]);
+    v.steerAngle = s.st;
+    for (const w of v.wheels) {
+      w.steerAngle = w.front ? s.st : 0;
+      w.rollSpeed = s.sp;
+    }
+    v.drivetrain.rpm = s.rpm;
+    v.drivetrain.gear = s.g;
+    v.appliedThrottle = s.th;
+    v.appliedBrake = s.br;
+    v.boostTime = s.b ? 0.2 : 0;
+  }
+
+  /** The player's car state, for the other players. */
+  snapshot(): CarSnapshot {
+    const car = this.player;
+    const v = car.vehicle;
+    const p = v.node.position;
+    const q = v.node.rotationQuaternion!;
+    const vel = v.body.getLinearVelocity();
+    const r = (x: number, k = 1000) => Math.round(x * k) / k;
+    return {
+      t: r(this.time, 10000),
+      p: [r(p.x), r(p.y), r(p.z)],
+      q: [r(q.x, 10000), r(q.y, 10000), r(q.z, 10000), r(q.w, 10000)],
+      v: [r(vel.x, 100), r(vel.y, 100), r(vel.z, 100)],
+      sp: r(v.speed, 100),
+      st: r(v.steerAngle),
+      rpm: Math.round(v.rpm),
+      g: v.gear,
+      th: r(v.appliedThrottle, 100),
+      br: r(v.appliedBrake, 100),
+      b: v.boostTime > 0 ? 1 : 0,
+      pr: r(car.state.progress, 100),
+      lp: car.lapsDone,
+      bl: r(car.bestLap),
+      ft: car.finished ? r(car.finishTime) : 0,
+    };
+  }
+
+  /** A state from another player (online). */
+  receiveRemote(netId: string, s: CarSnapshot): void {
+    this.cars.find((c) => c.remote?.netId === netId)?.remote!.push(s);
+  }
+
+  /** Another player left the race: their car disappears. */
+  removeRemote(netId: string): void {
+    const car = this.cars.find((c) => c.remote?.netId === netId);
+    if (!car || car.eliminated) return;
+    car.eliminated = true;
+    this.eliminatedOrder.push(car);
+    this.retire(car);
+    this.onMessage(`${car.name} left the race`);
+  }
+
+  /** Ids of the other players still in this race */
+  get remoteIds(): string[] {
+    return this.cars.filter((c) => c.remote && !c.eliminated).map((c) => c.remote!.netId);
   }
 
   /** At the end of each lap of the leader, the last car still running is knocked out. */
@@ -516,6 +679,11 @@ export class RaceSession {
     this.eliminatedOrder.push(car);
     this.onEliminated(car.name, car.isPlayer);
     if (car.isPlayer) return; // the player keeps driving the cool-down lap
+    this.retire(car);
+  }
+
+  /** Takes a car off the road: hidden, silent, out of the physics. */
+  private retire(car: RaceCar): void {
     car.engine?.stop();
     car.engine = null;
     car.particles?.dispose();
@@ -566,7 +734,7 @@ export class RaceSession {
   /** Boost pads and puddles for every car, coins for the player. */
   private checkPickups(active: RaceCar[]): void {
     for (const car of active) {
-      if (car.finished) continue;
+      if (car.finished || car.remote) continue;
       const puddle = this.hazards.puddleAt(car.state.trackIndex, car.state.lateral);
       const pi = puddle ? this.hazards.puddles.indexOf(puddle) : -1;
       if (puddle && pi !== car.puddle) {
@@ -604,7 +772,7 @@ export class RaceSession {
   private checkTrees(active: RaceCar[]): void {
     const forest = this.world.forest!;
     for (const car of active) {
-      if (this.time - car.treeHit < 1.5) continue;
+      if (car.remote || this.time - car.treeHit < 1.5) continue;
       const v = car.vehicle;
       const m = v.node.getWorldMatrix();
       const fwd = Vector3.TransformNormal(Vector3.Forward(), m).normalize();
@@ -649,6 +817,10 @@ export class RaceSession {
     car.lastDist = near.dist;
     car.state.trackIndex = near.index;
     car.state.lateral = near.lateral;
+    if (car.remote) {
+      this.trackRemote(car);
+      return;
+    }
     if (this.phase === "countdown") return;
     if (!car.finished) car.state.progress += delta;
 
@@ -727,6 +899,20 @@ export class RaceSession {
     }
   }
 
+  /** Another player's race: distance, laps and finish as their game counted them. */
+  private trackRemote(car: RaceCar): void {
+    const s = car.remote!.latest;
+    if (!s) return;
+    car.state.progress = s.pr;
+    car.lapsDone = s.lp;
+    car.bestLap = s.bl;
+    if (s.ft > 0 && !car.finished) {
+      car.finished = true;
+      car.finishTime = s.ft;
+      this.finishOrder.push(car);
+    }
+  }
+
   private rubberBand(): void {
     const rb = this.config.difficulty.rubberBand;
     for (const car of this.cars) {
@@ -765,7 +951,9 @@ export class RaceSession {
 
   results(): RaceResult[] {
     const unfinished = this.cars.filter((c) => !c.finished && !c.eliminated).sort((a, b) => b.state.progress - a.state.progress);
-    const order = [...this.finishOrder.filter((c) => !c.eliminated), ...unfinished, ...[...this.eliminatedOrder].reverse()];
+    // By finish time: another player's finish may be heard a moment after a later one.
+    const finished = this.finishOrder.filter((c) => !c.eliminated).sort((a, b) => a.finishTime - b.finishTime);
+    const order = [...finished, ...unfinished, ...[...this.eliminatedOrder].reverse()];
     const leader = order[0];
     return order.map((c, i) => ({
       position: i + 1,
