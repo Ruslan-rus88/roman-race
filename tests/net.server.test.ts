@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { AddressInfo } from "node:net";
 import WebSocket from "ws";
-import { GO_DELAY_MS, MAX_PLAYERS, startServer } from "../server/index";
+import { GO_DELAY_MS, MAX_PLAYERS, cleanSnapshot, startServer, type Limits } from "../server/index";
 import type { CarSnapshot, ClientMsg, PlayerJoin, ServerMsg } from "../server/protocol";
 
 let stop: (() => Promise<void>) | null = null;
@@ -11,15 +11,25 @@ afterEach(async () => {
   stop = null;
 });
 
-async function server(): Promise<string> {
-  const s = await startServer(0);
+async function server(limits: Partial<Limits> = {}): Promise<string> {
+  const s = await startServer(0, limits);
   stop = s.close;
   return `ws://127.0.0.1:${(s.server.address() as AddressInfo).port}`;
 }
 
+/** A connection the server should turn away: resolves with the HTTP status it answered. */
+function refused(url: string, origin?: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url, origin ? { origin } : {});
+    ws.on("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+    ws.on("open", () => reject(new Error("the server accepted it")));
+    ws.on("error", () => undefined);
+  });
+}
+
 /** A test client: sends messages and waits for the next one of a kind. */
-async function client(url: string) {
-  const ws = new WebSocket(url);
+async function client(url: string, origin?: string) {
+  const ws = new WebSocket(url, origin ? { origin } : {});
   const inbox: ServerMsg[] = [];
   const waiters: { t: string; resolve: (m: ServerMsg) => void }[] = [];
   ws.on("message", (d) => {
@@ -142,5 +152,90 @@ describe("multiplayer server", () => {
     const late = await client(url);
     late.send({ t: "join", code, player: player("Late") });
     expect((await late.next("error")).message).toMatch(/full/);
+  });
+});
+
+describe("multiplayer server protection", () => {
+  it("lets browsers in only from the game's own sites", async () => {
+    const url = await server();
+    expect(await refused(url, "https://evil.example")).toBe(403);
+    expect(await refused(url, "https://roman-race.vercel.app.evil.example")).toBe(403);
+    for (const ok of ["https://roman-race.vercel.app", "https://roman-race-git-main-ruslan-khousseins-projects.vercel.app", "http://localhost:5173", "http://192.168.1.20:5173"]) {
+      const c = await client(url, ok);
+      c.ws.close();
+    }
+  });
+
+  it("caps connections per address", async () => {
+    const url = await server({ maxPerIp: 2 });
+    const a = await client(url);
+    await client(url);
+    expect(await refused(url)).toBe(429);
+    a.ws.close();
+    await new Promise((r) => setTimeout(r, 50));
+    await client(url); // a place is free again
+  });
+
+  it("cuts off a connection that floods messages", async () => {
+    const url = await server({ maxMessagesPerSecond: 20 });
+    const a = await client(url);
+    const closed = new Promise<number>((r) => a.ws.on("close", (code) => r(code)));
+    for (let i = 0; i < 40; i++) a.send({ t: "ping", c: i });
+    expect(await closed).toBe(1008);
+  });
+
+  it("stops an address from trying room codes one after another", async () => {
+    const url = await server({ maxFailedJoinsPerMinute: 3 });
+    const a = await client(url);
+    for (let i = 0; i < 3; i++) {
+      a.send({ t: "join", code: `ZZZ${"ABC"[i]}`, player: player("Ann") });
+      expect((await a.next("error")).message).toMatch(/No room/);
+    }
+    a.send({ t: "join", code: "ZZZD", player: player("Ann") });
+    expect((await a.next("error")).message).toMatch(/Too many wrong codes/);
+  });
+
+  it("caps the number of rooms", async () => {
+    const url = await server({ maxRooms: 1 });
+    const a = await client(url);
+    const b = await client(url);
+    a.send({ t: "create", player: player("Ann") });
+    await a.next("room");
+    b.send({ t: "create", player: player("Ben") });
+    expect((await b.next("error")).message).toMatch(/full/);
+  });
+
+  it("passes on only well-formed car states, rebuilt with the known fields", async () => {
+    const url = await server();
+    const a = await client(url);
+    const b = await client(url);
+    a.send({ t: "create", player: player("Ann") });
+    const { code } = (await a.next("room")).room;
+    b.send({ t: "join", code, player: player("Ben") });
+    await b.next("room");
+    await a.next("room");
+    const bad = [{ ...snap(1), p: [1, 2] }, { ...snap(1), t: "1" }, { ...snap(1), v: [0, Number.MAX_VALUE, 0] }, null, "x"];
+    for (const s of bad) b.send({ t: "state", s } as unknown as ClientMsg);
+    b.send({ t: "state", s: { ...snap(2), extra: "x".repeat(2000) } as CarSnapshot });
+    const got = await a.next("state");
+    expect(got.s.t).toBe(2); // the bad ones never arrived
+    expect(Object.keys(got.s).sort()).toEqual(Object.keys(snap(2)).sort());
+    expect(cleanSnapshot({ ...snap(1), q: [0, 0, 0, 1.5] })).toBeNull();
+  });
+});
+
+describe("room codes picked by the host", () => {
+  it("creates the room with the code typed, refuses a taken one, and others join it by that code", async () => {
+    const url = await server();
+    const a = await client(url);
+    const b = await client(url);
+    a.send({ t: "create", player: player("Ann"), code: "aaaa" });
+    expect((await a.next("room")).room.code).toBe("AAAA");
+    b.send({ t: "create", player: player("Ben"), code: "AAAA" });
+    expect((await b.next("error")).message).toMatch(/AAAA is taken/);
+    b.send({ t: "join", code: "AAAA", player: player("Ben") });
+    expect((await b.next("room")).room.players.map((p) => p.name)).toEqual(["Ann", "Ben"]);
+    b.send({ t: "create", player: player("Ben"), code: "AB1" });
+    expect((await b.next("error")).message).toMatch(/4 letters/);
   });
 });

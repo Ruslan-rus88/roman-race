@@ -70,6 +70,9 @@ const TIPS = [
   "Watch the replay after a race: TV cameras, chase cam and orbit.",
 ];
 
+/** Cyrillic capitals that look like Latin ones */
+const CYRILLIC_LATIN: Record<string, string> = { А: "A", В: "B", Е: "E", К: "K", М: "M", Н: "H", О: "O", Р: "P", С: "C", Т: "T", Х: "X", У: "Y" };
+
 const TIME_NAMES: Record<TimeOfDay, string> = { morning: "Morning", noon: "Noon", sunset: "Sunset", night: "Night" };
 
 export interface OnlineScreen {
@@ -197,13 +200,15 @@ export class Menus {
 
   // ------------------------------------------------------------------ Multiplayer
   /** Create a room or join one by its code. */
-  showOnline(o: { name: string; carName: string; server: string; create: (name: string) => void; join: (code: string, name: string) => void; back: () => void }): OnlineScreen {
+  /** `create` gets the code typed (empty: a random code); `join` always gets 4 letters. */
+  showOnline(o: { name: string; carName: string; server: string; create: (code: string, name: string) => void; join: (code: string, name: string) => void; back: () => void }): OnlineScreen {
     const s = el("div", "screen online");
     s.innerHTML = `<h2>Multiplayer</h2>
       <div class="panel settings-grid online-form">
         <label>Your name<input type="text" data-k="name" maxlength="16" autocomplete="nickname"></label>
-        <label>Room code<input type="text" data-k="code" maxlength="4" placeholder="ABCD" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+        <label>Room code<input type="text" data-k="code" maxlength="4" placeholder="ABCD" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false"></label>
       </div>
+      <p class="hint">Create room: type a code to pick it (like AAAA), or leave it empty for a random one.<br>Join room: type the code of your friend's room.</p>
       <div class="online-status" role="status"></div>
       <div class="menu-row"></div>
       <p class="hint">You race the car selected in the Garage: <b>${escapeHtml(o.carName)}</b><br>Server: ${escapeHtml(o.server)}</p>`;
@@ -216,8 +221,16 @@ export class Menus {
       statusEl.textContent = text;
       statusEl.classList.toggle("error", error);
     };
-    code.addEventListener("input", () => (code.value = code.value.toUpperCase().replace(/[^A-Z]/g, "")));
-    const create = button("Create room", () => o.create(playerName()), "btn primary");
+    // Latin letters only; Cyrillic look-alikes (a Russian keyboard) become their Latin twins.
+    code.addEventListener("input", () => (code.value = [...code.value.toUpperCase()].map((ch) => CYRILLIC_LATIN[ch] ?? ch).join("").replace(/[^A-Z]/g, "")));
+    const create = button("Create room", () => {
+      if (code.value.length && code.value.length !== 4) {
+        status("A room code is 4 letters (or leave it empty for a random one)", true);
+        code.focus();
+        return;
+      }
+      o.create(code.value, playerName());
+    }, "btn primary");
     const join = button("Join room", () => {
       if (code.value.length !== 4) {
         status("Enter the 4-letter room code", true);

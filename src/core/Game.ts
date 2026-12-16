@@ -391,8 +391,8 @@ export class Game {
       name: this.save.data.settings.playerName || "",
       carName: getCar(this.save.data.garage.selected).name,
       server: serverUrl(),
-      create: (name) => void this.connectOnline(name, null),
-      join: (code, name) => void this.connectOnline(name, code),
+      create: (code, name) => void this.connectOnline(name, code, true),
+      join: (code, name) => void this.connectOnline(name, code, false),
       back: () => {
         this.leaveOnline();
         this.showMenu();
@@ -408,8 +408,11 @@ export class Game {
     return { name, carId, paint: c.paint, glass: c.glass, underglow: c.underglow, rim: c.rim };
   }
 
-  /** Creates a room (`code` null) or joins one. The server answers with the room (the lobby opens) or an error. */
-  private async connectOnline(name: string, code: string | null): Promise<void> {
+  /**
+   * Creates a room (with `code` if one is given, else a random code) or joins the room `code`.
+   * The server answers with the room (the lobby opens) or an error.
+   */
+  private async connectOnline(name: string, code: string, create: boolean): Promise<void> {
     const ui = this.onlineScreen;
     this.save.data.settings.playerName = name;
     this.save.save();
@@ -427,8 +430,8 @@ export class Game {
       this.attachNet(net);
     }
     const player = this.onlinePlayer(name);
-    if (code) net.join(code, player);
-    else net.create(player);
+    if (create) net.create(player, code || undefined);
+    else net.join(code, player);
   }
 
   private attachNet(net: NetClient): void {

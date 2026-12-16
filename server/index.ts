@@ -3,13 +3,91 @@
 // simulates their own car and shows the others from what they send.
 //
 // Run: node server/index.ts   (Node 22.18+ runs TypeScript directly)
-// PORT sets the port (default 8080).
+// PORT sets the port (default 8080). ALLOWED_ORIGINS (comma-separated) adds
+// web addresses the game may be served from, besides DEFAULT_ORIGINS.
+//
+// The address of this server is public (every player's browser connects to
+// it), so it protects itself: only the game's own sites may connect from a
+// browser, connections, rooms and messages are capped, room codes cannot be
+// guessed in bulk, and car states are checked before they are passed on.
 
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { ClientMsg, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo, ServerMsg } from "./protocol.ts";
+import type { CarSnapshot, ClientMsg, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo, ServerMsg } from "./protocol.ts";
+
+/** Web pages allowed to connect (a browser always says where it comes from; other programs can say anything) */
+export const DEFAULT_ORIGINS: (string | RegExp)[] = [
+  "https://roman-race.vercel.app",
+  // Vercel preview deployments of the game
+  /^https:\/\/roman-race-[a-z0-9-]+-ruslan-khousseins-projects\.vercel\.app$/,
+  // Development: this computer, and phones on the home network (npm run dev:lan)
+  /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/,
+  /^http:\/\/(10(\.\d{1,3}){3}|192\.168(\.\d{1,3}){2}|172\.(1[6-9]|2\d|3[01])(\.\d{1,3}){2})(:\d+)?$/,
+];
+
+export interface Limits {
+  origins: (string | RegExp)[];
+  maxConnections: number;
+  /** Connections from one address (a family or a LAN party shares one) */
+  maxPerIp: number;
+  maxRooms: number;
+  /** Messages a second one connection may send before it is cut off (a racing player sends about 21) */
+  maxMessagesPerSecond: number;
+  /** Wrong room codes one address may try a minute */
+  maxFailedJoinsPerMinute: number;
+}
+
+export const DEFAULT_LIMITS: Limits = {
+  origins: DEFAULT_ORIGINS,
+  maxConnections: 400,
+  maxPerIp: 12,
+  maxRooms: 150,
+  maxMessagesPerSecond: 80,
+  maxFailedJoinsPerMinute: 8,
+};
+
+/**
+ * The player's address. Behind Railway's proxy the connection comes from the
+ * proxy: the player's address is the last one the proxy added to
+ * X-Forwarded-For (earlier entries could be made up by the client).
+ */
+function clientIp(req: IncomingMessage): string {
+  const real = req.headers["x-real-ip"];
+  if (typeof real === "string" && real) return real.trim();
+  const fwd = req.headers["x-forwarded-for"];
+  const list = (Array.isArray(fwd) ? fwd.join(",") : fwd ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  return list[list.length - 1] ?? req.socket.remoteAddress ?? "?";
+}
+
+/** Logs (not during tests). */
+const log = (line: string) => {
+  if (!process.env.VITEST) console.log(line);
+};
+
+/** An address with its end hidden, for the log: 85.12.x.x */
+const maskIp = (ip: string) => (ip.includes(".") ? ip.split(".").slice(0, 2).join(".") + ".x.x" : ip.split(":").slice(0, 3).join(":") + ":…");
+
+const num = (v: unknown, max = 1e6): number | null => (typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max ? v : null);
+const vec = (v: unknown, n: number, max: number): number[] | null => {
+  if (!Array.isArray(v) || v.length !== n) return null;
+  const out = v.map((x) => num(x, max));
+  return out.every((x) => x !== null) ? (out as number[]) : null;
+};
+
+/** A car state with exactly the expected fields, all finite numbers in range; null if it is not one. */
+export function cleanSnapshot(s: unknown): CarSnapshot | null {
+  if (!s || typeof s !== "object") return null;
+  const o = s as Record<string, unknown>;
+  const p = vec(o.p, 3, 1e5);
+  const q = vec(o.q, 4, 1.01);
+  const v = vec(o.v, 3, 500);
+  const f = { t: num(o.t, 1e5), sp: num(o.sp, 500), st: num(o.st, 2), rpm: num(o.rpm, 30000), g: num(o.g, 20), th: num(o.th, 1), br: num(o.br, 1), pr: num(o.pr, 1e7), lp: num(o.lp, 1000), bl: num(o.bl, 1e5), ft: num(o.ft, 1e5) };
+  if (!p || !q || !v || Object.values(f).some((x) => x === null)) return null;
+  const n = f as Record<keyof typeof f, number>;
+  return { t: n.t, p: p as CarSnapshot["p"], q: q as CarSnapshot["q"], v: v as CarSnapshot["v"], sp: n.sp, st: n.st, rpm: n.rpm, g: n.g, th: n.th, br: n.br, b: o.b ? 1 : 0, pr: n.pr, lp: n.lp, bl: n.bl, ft: n.ft };
+}
 
 export const MAX_PLAYERS = 8;
 /** The green light comes this long after everyone has loaded (holds the 3.6 s countdown plus latency) */
@@ -26,6 +104,10 @@ interface Client {
   player: PlayerInfo | null;
   room: Room | null;
   alive: boolean;
+  ip: string;
+  /** Messages in the current second, and when that second started */
+  msgCount: number;
+  msgWindow: number;
 }
 
 interface Room {
@@ -69,16 +151,49 @@ function cleanSetup(s: unknown): RaceSetup | null {
   return { trackKey, laps: Math.max(1, Math.min(20, laps)), timeOfDay: o.timeOfDay as RaceSetup["timeOfDay"], weather: o.weather as RaceSetup["weather"] };
 }
 
-export function startServer(port: number): Promise<{ server: Server; close: () => Promise<void> }> {
+export function startServer(port: number, limits: Partial<Limits> = {}): Promise<{ server: Server; close: () => Promise<void> }> {
+  const lim: Limits = { ...DEFAULT_LIMITS, ...limits };
+  const extra = (process.env.ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const origins = [...lim.origins, ...extra];
   const rooms = new Map<string, Room>();
   const clients = new Map<WebSocket, Client>();
+  /** Open connections per address */
+  const perIp = new Map<string, number>();
+  /** Wrong room codes per address in the current minute */
+  const failedJoins = new Map<string, { n: number; since: number }>();
 
   const http = createServer((_req, res) => {
     // Health check (Railway) and a sign of life in a browser.
     res.writeHead(200, { "content-type": "text/plain" });
     res.end(`Roman Race multiplayer server: ${rooms.size} room(s)\n`);
   });
-  const wss = new WebSocketServer({ server: http, maxPayload: 8 * 1024 });
+  const allowedOrigin = (origin: string | undefined) =>
+    // No origin: not a browser (a test, a script). Those can claim any origin anyway.
+    !origin || origins.some((o) => (typeof o === "string" ? o === origin : o.test(origin)));
+  const wss = new WebSocketServer({
+    server: http,
+    maxPayload: 8 * 1024,
+    verifyClient: (info, done) => {
+      const ip = clientIp(info.req);
+      const refuse = (code: number, why: string) => {
+        log(`refused ${maskIp(ip)}: ${why}${info.origin ? ` (from ${info.origin})` : ""}`);
+        done(false, code, why);
+      };
+      if (!allowedOrigin(info.origin)) return refuse(403, "Origin not allowed");
+      if (clients.size >= lim.maxConnections) return refuse(503, "Server full");
+      if ((perIp.get(ip) ?? 0) >= lim.maxPerIp) return refuse(429, "Too many connections");
+      done(true);
+    },
+  });
+
+  /** Counts a wrong room code; true when this address has tried too many this minute. */
+  const tooManyFailedJoins = (ip: string, failed: boolean): boolean => {
+    const now = Date.now();
+    let f = failedJoins.get(ip);
+    if (!f || now - f.since > 60_000) failedJoins.set(ip, (f = { n: 0, since: now }));
+    if (failed) f.n++;
+    return f.n >= lim.maxFailedJoinsPerMinute;
+  };
 
   const send = (c: Client, msg: ServerMsg) => {
     if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify(msg));
@@ -142,15 +257,26 @@ export function startServer(port: number): Promise<{ server: Server; close: () =
         if (typeof msg.c === "number") send(c, { t: "pong", c: msg.c, s: Date.now() });
         return;
       case "create": {
-        const room: Room = { code: newCode(), hostId: c.id, clients: [], setup: null, loading: null, loadTimer: null };
+        if (rooms.size >= lim.maxRooms) return send(c, { t: "error", message: "The server is full. Try again later" });
+        // The host may pick the code (easy to tell friends), else a random one.
+        const wanted = typeof msg.code === "string" ? msg.code.toUpperCase().trim() : "";
+        if (wanted && !/^[A-Z]{4}$/.test(wanted)) return send(c, { t: "error", message: "A room code is 4 letters" });
+        if (wanted && rooms.has(wanted)) return send(c, { t: "error", message: `Room ${wanted} is taken. Join it, or pick another code` });
+        const room: Room = { code: wanted || newCode(), hostId: c.id, clients: [], setup: null, loading: null, loadTimer: null };
         rooms.set(room.code, room);
         join(c, room, msg.player);
         if (!c.room) rooms.delete(room.code);
         return;
       }
       case "join": {
-        const room = rooms.get(String(msg.code ?? "").toUpperCase().trim());
-        if (!room) return send(c, { t: "error", message: `No room with code ${String(msg.code ?? "").toUpperCase()}` });
+        // Wrong codes are limited, so codes cannot be tried one after another.
+        if (tooManyFailedJoins(c.ip, false)) return send(c, { t: "error", message: "Too many wrong codes. Wait a minute" });
+        const code = String(msg.code ?? "").toUpperCase().trim().slice(0, 8);
+        const room = rooms.get(code);
+        if (!room) {
+          tooManyFailedJoins(c.ip, true);
+          return send(c, { t: "error", message: `No room with code ${code}` });
+        }
         join(c, room, msg.player);
         return;
       }
@@ -183,19 +309,34 @@ export function startServer(port: number): Promise<{ server: Server; close: () =
         if (!r.loading.size) go(r);
         return;
       case "state": {
-        if (!r || !msg.s || typeof msg.s !== "object") return;
-        const out = JSON.stringify({ t: "state", id: c.id, s: msg.s } satisfies ServerMsg);
+        // Only in a room, and only a well-formed state (it goes to everybody's physics).
+        const s = r && cleanSnapshot(msg.s);
+        if (!r || !s) return;
+        const out = JSON.stringify({ t: "state", id: c.id, s } satisfies ServerMsg);
         for (const x of r.clients) if (x !== c && x.ws.readyState === x.ws.OPEN) x.ws.send(out);
         return;
       }
     }
   };
 
-  wss.on("connection", (ws) => {
-    const c: Client = { ws, id: randomUUID().slice(0, 8), player: null, room: null, alive: true };
+  wss.on("connection", (ws, req) => {
+    const ip = clientIp(req);
+    const c: Client = { ws, id: randomUUID().slice(0, 8), player: null, room: null, alive: true, ip, msgCount: 0, msgWindow: Date.now() };
     clients.set(ws, c);
+    perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
+    log(`connect ${maskIp(ip)} (${clients.size} open, ${rooms.size} rooms)`);
     ws.on("pong", () => (c.alive = true));
     ws.on("message", (data) => {
+      // A flood: cut the connection off.
+      const now = Date.now();
+      if (now - c.msgWindow >= 1000) {
+        c.msgWindow = now;
+        c.msgCount = 0;
+      }
+      if (++c.msgCount > lim.maxMessagesPerSecond) {
+        ws.close(1008, "Too many messages");
+        return;
+      }
       let msg: ClientMsg;
       try {
         msg = JSON.parse(String(data));
@@ -206,6 +347,9 @@ export function startServer(port: number): Promise<{ server: Server; close: () =
     });
     ws.on("close", () => {
       clients.delete(ws);
+      const n = (perIp.get(ip) ?? 1) - 1;
+      if (n > 0) perIp.set(ip, n);
+      else perIp.delete(ip);
       leave(c);
     });
     ws.on("error", () => ws.terminate());
@@ -214,6 +358,8 @@ export function startServer(port: number): Promise<{ server: Server; close: () =
 
   // Drop connections that stopped answering (a phone that went to sleep).
   const heartbeat = setInterval(() => {
+    const now = Date.now();
+    for (const [ip, f] of failedJoins) if (now - f.since > 60_000) failedJoins.delete(ip);
     for (const c of clients.values()) {
       if (!c.alive) {
         c.ws.terminate();

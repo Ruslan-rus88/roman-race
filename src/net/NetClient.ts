@@ -96,8 +96,9 @@ export class NetClient {
     return this.goAt === null ? null : (this.serverNow() - this.goAt) / 1000;
   }
 
-  create(player: PlayerJoin): void {
-    this.send({ t: "create", player });
+  /** Creates a room: with the 4-letter `code` given, else a random one. */
+  create(player: PlayerJoin, code?: string): void {
+    this.send(code ? { t: "create", player, code: code.trim().toUpperCase() } : { t: "create", player });
   }
 
   join(code: string, player: PlayerJoin): void {

@@ -3,6 +3,7 @@
 // room in one, joins it from the other, races 1 lap on autopilot, and checks
 // that each window shows the other player's car where it really is.
 // Screenshots go to .playwright/. Usage: node tools/mp-test.mjs [--swiftshader]
+// [--game https://…] (test a deployed game and the server it is built with, instead of local ones)
 import { createServer } from "vite";
 import { chromium } from "playwright-core";
 import fs from "node:fs";
@@ -23,11 +24,19 @@ const browsers = [
 const executablePath = browsers.find((p) => fs.existsSync(p));
 if (!executablePath) throw new Error("No Chrome or Edge found");
 
-const mp = await startServer(0);
-const mpUrl = `ws://127.0.0.1:${mp.server.address().port}`;
-const vite = await createServer({ root, server: { port: 5198, strictPort: false }, logLevel: "error" });
-await vite.listen();
-const url = `${vite.resolvedUrls.local[0]}?quality=low&server=${encodeURIComponent(mpUrl)}`;
+const gameArg = process.argv.indexOf("--game");
+const deployed = gameArg > 0 ? process.argv[gameArg + 1] : null;
+let mp = null;
+let vite = null;
+let url;
+if (deployed) url = `${deployed.replace(/\/$/, "")}/?quality=low`;
+else {
+  mp = await startServer(0);
+  const mpUrl = `ws://127.0.0.1:${mp.server.address().port}`;
+  vite = await createServer({ root, server: { port: 5198, strictPort: false }, logLevel: "error" });
+  await vite.listen();
+  url = `${vite.resolvedUrls.local[0]}?quality=low&server=${encodeURIComponent(mpUrl)}`;
+}
 console.log("game:", url);
 
 const browser = await chromium.launch({
@@ -156,7 +165,7 @@ try {
   const errors = [...a.errors, ...b.errors];
   if (errors.length) console.log("page errors:\n  " + errors.join("\n  "));
   await browser.close();
-  await vite.close();
-  await mp.close();
+  await vite?.close();
+  await mp?.close();
 }
 process.exit(failed ? 1 : 0);

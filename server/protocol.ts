@@ -66,7 +66,8 @@ export interface CarSnapshot {
 export type PlayerJoin = Omit<PlayerInfo, "id">;
 
 export type ClientMsg =
-  | { t: "create"; player: PlayerJoin }
+  /** `code`: the 4 letters the host picked (none: a random code) */
+  | { t: "create"; player: PlayerJoin; code?: string }
   | { t: "join"; code: string; player: PlayerJoin }
   /** Host: the race the lobby shows */
   | { t: "setup"; setup: RaceSetup }
