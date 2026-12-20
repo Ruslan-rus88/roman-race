@@ -1,6 +1,6 @@
 /** The weapons the player can take into a race (see Weapons.ts for what they do). */
 
-export type WeaponId = "fire" | "wind" | "food" | "ice" | "electro" | "dabcha" | "snow" | "human";
+export type WeaponId = "fire" | "wind" | "food" | "ice" | "electro" | "dabcha" | "snow" | "human" | "backwards";
 
 export interface WeaponDef {
   id: WeaponId;
@@ -19,6 +19,7 @@ export const WEAPONS: WeaponDef[] = [
   { id: "electro", name: "Electro", icon: "⚡", description: "A lightning bolt shocks the car ahead: it can't move for 20 s, sparking and smoking." },
   { id: "dabcha", name: "Dabcha", icon: "🕺", description: "Dance party! Every other car stops and hops in place for 10 s while its driver dances on the roof." },
   { id: "human", name: "Hu-Changer", icon: "🏃", description: "A magic spark turns the car ahead into a human for 20 s: it has to run on foot, then it turns back into a car." },
+  { id: "backwards", name: "Backwards", icon: "⏪", description: "A rewind spark hits the car ahead: it rolls back along the road at 8 km/h for 90 s." },
   { id: "snow", name: "Snow Cannon", icon: "❄️", description: "The gRSport's own cannon fires a giant snowflake at the car ahead: it is buried under a heap of snow and stuck for 20 s.", car: "grsport" },
 ];
 

@@ -129,6 +129,14 @@ export class Vehicle {
   private stunLength = 0;
   /** Yaw rate at the start of a stun spin (rad/s), easing to 0 at its end */
   private stunSpin = 0;
+  /**
+   * Backwards weapon: seconds left rolling back along the road, how fast
+   * (m/s), and which way (flat, unit; the race sets it each step to the road
+   * backwards where the car is). The driver's pedals do nothing meanwhile.
+   */
+  rollTime = 0;
+  rollSpeed = 0;
+  readonly rollDir = new Vector3(0, 0, -1);
   /** Highest speed allowed (m/s) and share of the throttle that gets through: the food weapon */
   speedCap = Infinity;
   throttleScale = 1;
@@ -330,6 +338,12 @@ export class Vehicle {
     this.stunSpin = turns ? (4 * Math.PI * turns) / seconds : 0;
   }
 
+  /** Hit by Backwards: rolls back along the road at `speed` (m/s) for `seconds`. */
+  roll(seconds: number, speed: number): void {
+    this.rollTime = seconds;
+    this.rollSpeed = speed;
+  }
+
   /** Drove into deep water: loses `fraction` of its speed over about a third of a second. */
   hitWater(fraction: number): void {
     this.waterDv = this.absSpeed * fraction;
@@ -368,6 +382,32 @@ export class Vehicle {
     } else {
       this.body.setAngularVelocity(this.body.getAngularVelocity().scaleInPlace(k));
     }
+  }
+
+  /**
+   * Runs after the tire forces while rolling back: the flat velocity eases to
+   * rollDir × rollSpeed, and the car turns to face along the road (the way it
+   * was going) so it rolls straight back, not into a wall.
+   */
+  private applyRoll(dt: number, up: Vector3): void {
+    this.rollTime = Math.max(0, this.rollTime - dt);
+    const v = this.body.getLinearVelocity();
+    // Slows down smoothly from racing speed, then holds the roll speed exactly
+    // (the tyres and engine braking would pull it down a little each step).
+    const tx = this.rollDir.x * this.rollSpeed;
+    const tz = this.rollDir.z * this.rollSpeed;
+    const k = Math.hypot(tx - v.x, tz - v.z) < 1.5 ? 1 : 1 - Math.exp(-dt * 12);
+    v.x += (tx - v.x) * k;
+    v.z += (tz - v.z) * k;
+    this.body.setLinearVelocity(v);
+    const f = Vector3.TransformNormal(Vector3.Forward(), this.world);
+    f.y = 0;
+    f.normalize();
+    // The road ahead is the opposite of the roll; turn towards it about the up axis.
+    const want = new Vector3(-this.rollDir.x, 0, -this.rollDir.z);
+    const turn = Math.atan2(Vector3.Cross(f, want).y, Vector3.Dot(f, want));
+    const yaw = Math.max(-1.5, Math.min(1.5, turn * 3));
+    this.body.setAngularVelocity(up.scale(yaw));
   }
 
   private applySpeedCap(dt: number): void {
@@ -448,6 +488,9 @@ export class Vehicle {
     } else if (this.stunTime > 0) {
       throttle = 0;
       brake = 1;
+    } else if (this.rollTime > 0) {
+      throttle = 0;
+      brake = 0;
     } else if (dtv.automatic) {
       if (dtv.gear > 0 && brake > 0.1 && throttle < 0.1 && vLongBody < 0.6) dtv.setReverse(true);
       else if (dtv.gear < 0 && throttle > 0.1 && vLongBody > -0.6) dtv.setReverse(false);
@@ -759,6 +802,7 @@ export class Vehicle {
 
     // ---- Weapons: held still (and maybe spinning), or slowed down
     if (this.stunTime > 0) this.applyStun(dt, up);
+    else if (this.rollTime > 0) this.applyRoll(dt, up);
     else if (this.speedCap < Infinity) this.applySpeedCap(dt);
 
     // ---- Monster truck: throw the cars it rams

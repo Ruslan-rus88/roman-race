@@ -374,3 +374,26 @@ describe("room list, passwords and car rules", () => {
     expect((await c.next("error")).message).toMatch(/Too many/);
   });
 });
+
+describe("Dabcha's dancers", () => {
+  it("passes on the players the thrower picked, keeping only other players of the room", async () => {
+    const url = await server();
+    const a = await client(url);
+    const b = await client(url);
+    const c = await client(url);
+    const out = await client(url);
+    a.send({ t: "create", player: { ...player("Ann"), weapon: "dabcha" } });
+    const code = (await a.next("room")).room.code;
+    for (const [x, n] of [[b, "Ben"], [c, "Cat"]] as const) {
+      x.send({ t: "join", code, player: player(n) });
+      await x.next("room");
+    }
+    // Only outsiders and the thrower: nobody left to dance, dropped.
+    a.send({ t: "shot", k: "dabcha", to: "*", targets: [out.id, a.id] });
+    await new Promise((r) => setTimeout(r, 100));
+    expect([b, c].some((x) => x.inbox.some((m) => m.t === "shot"))).toBe(false);
+
+    a.send({ t: "shot", k: "dabcha", to: "*", targets: [b.id, out.id, b.id] });
+    for (const x of [b, c]) expect(await x.next("shot")).toEqual({ t: "shot", id: a.id, k: "dabcha", to: "*", targets: [b.id] });
+  });
+});

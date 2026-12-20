@@ -29,7 +29,7 @@ export const WEAPON_RECHARGE = 10;
 /** How far ahead (m along the track) a target can be */
 export const WEAPON_RANGE = 250;
 /** How long each weapon holds its target (s) */
-const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10, snow: 20, human: 20 };
+const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10, snow: 20, human: 20, backwards: 90 };
 /** Snow: how long the snow keeps falling hard on a buried car, and how long the heap takes to melt away */
 const SNOW_FALL = 3;
 const SNOW_MELT = 0.8;
@@ -45,6 +45,8 @@ const HUMAN_STRIDE = 2.2;
 const HUMAN_SCALE = 1.45;
 /** Hu-Changer: how long the change (car into human and back) takes, s */
 const HUMAN_MORPH = 0.3;
+/** Backwards: how fast the hit car rolls back along the road (m/s: 8 km/h) */
+const BACKWARDS_SPEED = 8 / 3.6;
 
 interface Shot {
   source: RaceCar;
@@ -105,6 +107,8 @@ export class Weapons {
   /** Electro: the lightning from the player's car to the flying spark */
   private shotBolt: Bolt | null = null;
   private danceMats: DanceMats | null = null;
+  /** Backwards: the glow of the rewind signs */
+  private rewindMat: StandardMaterial | null = null;
   private readonly particleScale: number;
   private readonly trailLook: { c1: Color4; c2: Color4; dead: Color4; additive: boolean; scale: number };
   /** The target was hit (effect starts) / the effect ended (not called for Dabcha: see onDance) */
@@ -142,11 +146,13 @@ export class Weapons {
       dabcha: [new Color4(1, 0.25, 0.6, 1), new Color4(0.25, 0.85, 1, 1), new Color4(1, 0.9, 0.2, 0)],
       // Magic sparkles: violet and pink, fading to white.
       human: [new Color4(0.75, 0.45, 1, 1), new Color4(1, 0.5, 0.9, 0.9), new Color4(1, 1, 1, 0)],
+      // Rewind: bright cyan to blue.
+      backwards: [new Color4(0.45, 1, 1, 1), new Color4(0.2, 0.6, 1, 0.9), new Color4(0.3, 0.6, 1, 0)],
       // Powder snow, a little blue in the shade.
       snow: [new Color4(1, 1, 1, 0.95), new Color4(0.82, 0.9, 1, 0.85), new Color4(0.9, 0.95, 1, 0)],
     };
     const [c1, c2, dead] = colors[kind];
-    const additive = kind === "fire" || kind === "ice" || kind === "electro" || kind === "human";
+    const additive = kind === "fire" || kind === "ice" || kind === "electro" || kind === "human" || kind === "backwards";
     const burstColors = colors[kind];
     const burstAdditive = additive;
     const scale = Math.max(0.3, quality.particles);
@@ -169,7 +175,7 @@ export class Weapons {
     b.maxEmitPower = 9;
     b.direction1 = new Vector3(-1, 0.6, -1);
     b.direction2 = new Vector3(1, 2, 1);
-    b.gravity = new Vector3(0, kind === "fire" ? 2 : kind === "wind" || kind === "human" ? 0 : kind === "snow" ? -5 : -12, 0);
+    b.gravity = new Vector3(0, kind === "fire" ? 2 : kind === "wind" || kind === "human" || kind === "backwards" ? 0 : kind === "snow" ? -5 : -12, 0);
     [b.color1, b.color2, b.colorDead] = burstColors;
     b.blendMode = burstAdditive ? ParticleSystem.BLENDMODE_ADD : ParticleSystem.BLENDMODE_STANDARD;
     b.emitRate = 0;
@@ -231,6 +237,18 @@ export class Weapons {
         best = c;
       }
     }
+    return best;
+  }
+
+  /** Every car still racing ahead of `from` (further along the race): online Dabcha's dancers. */
+  static carsAhead(from: RaceCar, cars: RaceCar[]): RaceCar[] {
+    return cars.filter((c) => c !== from && !c.eliminated && !c.finished && c.state.progress > from.state.progress);
+  }
+
+  /** The leader of the race, if it is ahead of `from` (the car furthest along of those still racing): online Fire's target, at any distance. */
+  static leaderAhead(from: RaceCar, cars: RaceCar[]): RaceCar | null {
+    let best: RaceCar | null = null;
+    for (const c of Weapons.carsAhead(from, cars)) if (!best || c.state.progress > best.state.progress) best = c;
     return best;
   }
 
@@ -349,6 +367,7 @@ export class Weapons {
     if (car.remote) {
       /* nothing to hold */
     } else if (this.kind === "wind") v.stun(length, WIND_TURNS);
+    else if (this.kind === "backwards") v.roll(length, BACKWARDS_SPEED);
     else if (this.kind === "human") {
       v.speedCap = HUMAN_SPEED;
       v.throttleScale = 0.35;
@@ -385,7 +404,8 @@ export class Weapons {
   private clearHit(h: Hit): void {
     const root = h.car.visual.root;
     // The hold ends with the effect (physics and frames can drift apart a little).
-    if (this.kind !== "food" && this.kind !== "human") h.car.vehicle.stunTime = 0;
+    if (this.kind !== "food" && this.kind !== "human" && this.kind !== "backwards") h.car.vehicle.stunTime = 0;
+    if (this.kind === "backwards") h.car.vehicle.rollTime = 0;
     if (this.kind === "human") {
       h.car.vehicle.speedCap = Infinity;
       h.car.vehicle.throttleScale = 1;
@@ -546,6 +566,13 @@ export class Weapons {
         this.snowMat = own(snowMaterial(scene));
         break;
       }
+      case "backwards": {
+        // A glowing rewind sign ⏪, always facing the camera, round a bright core.
+        this.rewindMat = own(rewindMaterial(scene));
+        rewindSign(scene, this.rewindMat, root, 1.2);
+        add(MeshBuilder.CreateSphere("rewindCore", { diameter: 0.35, segments: 8 }, scene), glow("rewindCore", new Color3(0.85, 1, 1)));
+        break;
+      }
       case "human": {
         add(MeshBuilder.CreateSphere("magicCore", { diameter: 0.4, segments: 10 }, scene), glow("magicCore", new Color3(1, 0.9, 1)));
         const shell = add(MeshBuilder.CreateSphere("magicShell", { diameter: 1.1, segments: 12 }, scene), glow("magicShell", new Color3(0.7, 0.35, 1)));
@@ -610,6 +637,16 @@ export class Weapons {
       const m = this.danceMats!;
       const shirt = m.shirts[(car.id.charCodeAt(car.id.length - 1) + 3) % m.shirts.length];
       h.dancer = buildDancer(scene, m, shirt, car.visual.root, ground + b.cabin.roofHeight - 0.02);
+      return;
+    }
+    if (this.kind === "backwards") {
+      // A rewind sign floating over the roof, its arrows pointing back.
+      const node = new TransformNode(`weaponHit_${car.id}`, scene);
+      h.node = node;
+      node.parent = car.pose;
+      node.position.y = ground + b.cabin.roofHeight + 0.9;
+      h.layers.push(rewindSign(scene, this.rewindMat!, node, 1.8));
+      node.scaling.setAll(0.01);
       return;
     }
     if (this.kind === "human") {
@@ -699,6 +736,13 @@ export class Weapons {
     }
     if (this.kind === "human") {
       this.drawHuman(h, dt);
+      return;
+    }
+    if (this.kind === "backwards") {
+      // The sign bobs and pulses over the car.
+      const node = h.node!;
+      node.scaling.setAll(k * (1 + Math.sin(h.t * 6) * 0.06));
+      node.position.y = -car.def.cogHeight + car.def.body.cabin.roofHeight + 1.1 + Math.sin(h.t * 3) * 0.12;
       return;
     }
     if (this.kind === "dabcha") {
@@ -1113,6 +1157,63 @@ interface DanceMats {
   helmet: PBRMaterial;
   visor: PBRMaterial;
   shirts: PBRMaterial[];
+}
+
+/** The rewind sign of the Backwards weapon (⏪): a glowing card always facing the camera, `size` m high, in `parent`. */
+function rewindSign(scene: Scene, mat: StandardMaterial, parent: TransformNode, size: number): Mesh {
+  const m = MeshBuilder.CreatePlane("rewindSign", { width: size * 2, height: size }, scene);
+  m.billboardMode = Mesh.BILLBOARDMODE_ALL;
+  m.material = mat;
+  m.parent = parent;
+  m.isPickable = false;
+  return m;
+}
+
+/** Two cyan arrows pointing left (rewind), with a soft glow, on a clear card. */
+function rewindMaterial(scene: Scene): StandardMaterial {
+  const W = 256;
+  const H = 128;
+  const tex = new DynamicTexture("rewindSign", { width: W, height: H }, scene, true);
+  const g = tex.getContext() as unknown as CanvasRenderingContext2D;
+  g.clearRect(0, 0, W, H);
+  const arrow = (x: number) => {
+    g.beginPath();
+    g.moveTo(x, H / 2);
+    g.lineTo(x + 92, 18);
+    g.lineTo(x + 92, H - 18);
+    g.closePath();
+  };
+  // Glow, then a white-hot core inside a cyan rim.
+  g.shadowColor = "rgba(80, 230, 255, 1)";
+  g.shadowBlur = 18;
+  g.fillStyle = "rgb(70, 220, 255)";
+  for (const x of [22, 112]) {
+    arrow(x);
+    g.fill();
+  }
+  g.shadowBlur = 0;
+  g.fillStyle = "rgb(225, 255, 255)";
+  g.save();
+  for (const x of [22, 112]) {
+    g.save();
+    g.translate(x + 60, H / 2);
+    g.scale(0.62, 0.62);
+    g.translate(-(x + 60), -H / 2);
+    arrow(x);
+    g.fill();
+    g.restore();
+  }
+  g.restore();
+  tex.update(true);
+  tex.hasAlpha = true;
+  const m = new StandardMaterial("rewindSign", scene);
+  m.diffuseTexture = tex;
+  m.emissiveTexture = tex;
+  m.useAlphaFromDiffuseTexture = true;
+  m.disableLighting = true;
+  m.backFaceCulling = false;
+  m.onDisposeObservable.add(() => tex.dispose());
+  return m;
 }
 
 /** Skin, trousers, helmet and visor for the Hu-Changer's human (the shirt is the car's colour). */

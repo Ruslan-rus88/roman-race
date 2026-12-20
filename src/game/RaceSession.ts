@@ -94,7 +94,7 @@ export interface OnlineRace {
 /** Physics steps between two states sent to the other players (120 Hz / 6 = 20 a second) */
 const SNAPSHOT_STEPS = 6;
 /** Online: how long a weapon hit holds a car (s) */
-const ONLINE_EFFECT_TIME = 2;
+const ONLINE_EFFECT_TIME = 3;
 
 export interface RaceCar {
   id: string;
@@ -193,7 +193,7 @@ export class RaceSession {
   /** Online: another player's weapon hit this player's car */
   onHitByPlayer: (kind: WeaponId, shooter: string) => void = () => undefined;
   /** Online: the player threw their weapon at another player (send it to them) */
-  onShot: ((kind: WeaponId, targetNetId: string) => void) | null = null;
+  onShot: ((kind: WeaponId, targetNetId: string, targets?: string[]) => void) | null = null;
   onWeaponEnd: (kind: WeaponId) => void = () => undefined;
   /** Null when the player races without one (solo modes, no weapon picked) */
   readonly weapons: Weapons | null = null;
@@ -558,10 +558,15 @@ export class RaceSession {
       if (this.phase === "countdown") input = hold;
       else if (car.ai) {
         // A car held by a weapon isn't stuck: no reset to the track for it.
-        if (car.vehicle.stunTime > 0) car.ai.clearStuck();
+        if (car.vehicle.stunTime > 0 || car.vehicle.rollTime > 0) car.ai.clearStuck();
         if (car.ai.update(dt, states)) this.resetCar(car);
         input = car.ai.input;
       } else input = this.playerAids(car, playerInput);
+      // Backwards: rolls the way the road came, where the car is now.
+      if (car.vehicle.rollTime > 0) {
+        const t = this.world.spline.sample(car.state.trackIndex).tangent;
+        car.vehicle.rollDir.set(-t.x, 0, -t.z).normalize();
+      }
       car.vehicle.step(dt, input);
       if (this.phase === "countdown" && car.isPlayer) {
         // Rev the engine on the grid.
@@ -1123,11 +1128,14 @@ export class RaceSession {
     const w = this.weapons;
     if (!w) return null;
     if (hitsAll(w.kind)) return this.weaponVictims[0] ?? null;
+    // Online, Fire goes to the leader, however far ahead.
+    if (this.config.online && w.kind === "fire") return Weapons.leaderAhead(this.player, this.cars);
     return Weapons.targetFor(this.player, this.cars, this.world.spline.length);
   }
 
-  /** Every other car still racing (Dabcha). */
+  /** Every other car still racing (Dabcha); online, only the cars ahead of the player. */
   private get weaponVictims(): RaceCar[] {
+    if (this.config.online) return Weapons.carsAhead(this.player, this.cars);
     return this.cars.filter((c) => c !== this.player && !c.eliminated && !c.finished);
   }
 
@@ -1140,7 +1148,8 @@ export class RaceSession {
       const all = this.weaponVictims;
       if (!all.length) return "noTarget";
       w.fireAll(this.player, all);
-      if (this.config.online) this.onShot?.(w.kind, "*");
+      // The others are told exactly who dances, so every screen agrees.
+      if (this.config.online) this.onShot?.(w.kind, "*", all.flatMap((c) => (c.remote ? [c.remote.netId] : [])));
       return "fired";
     }
     const target = this.weaponTarget;
@@ -1155,7 +1164,7 @@ export class RaceSession {
    * another one). It flies here too; when it lands on this player's car, the
    * car is held.
    */
-  receiveShot(from: string, kind: WeaponId, to: string): void {
+  receiveShot(from: string, kind: WeaponId, to: string, targets?: string[]): void {
     const w = this.remoteWeapons.get(kind);
     const you = this.config.online?.you;
     if (!w || !you || this.phase !== "racing") return;
@@ -1163,8 +1172,9 @@ export class RaceSession {
     const source = car(from);
     if (!source || source.eliminated) return;
     if (hitsAll(kind)) {
-      // Everyone but the one who threw it.
-      const all = this.cars.filter((c) => c !== source && !c.eliminated && !c.finished);
+      // The players the thrower picked (those ahead of them); from an older game, everyone but them.
+      const hit = targets ? new Set(targets) : null;
+      const all = this.cars.filter((c) => c !== source && !c.eliminated && !c.finished && (!hit || hit.has(c === this.player ? you : (c.remote?.netId ?? ""))));
       if (!all.length) return;
       w.fireAll(source, all);
       if (all.includes(this.player)) this.onHitByPlayer(kind, source.name);

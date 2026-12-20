@@ -149,7 +149,7 @@ const TIMES = new Set(["morning", "noon", "sunset", "night"]);
 const WEATHERS = new Set(["clear", "cloudy", "rain", "fog", "snow"]);
 
 /** The weapons (the game's WEAPONS), and those only one car may take */
-export const NET_WEAPONS: readonly NetWeapon[] = ["fire", "wind", "food", "ice", "electro", "dabcha", "snow", "human"];
+export const NET_WEAPONS: readonly NetWeapon[] = ["fire", "wind", "food", "ice", "electro", "dabcha", "snow", "human", "backwards"];
 export const CAR_WEAPONS: Partial<Record<NetWeapon, string>> = { ice: "grsport", snow: "grsport" };
 /** Weapons that hit every other player at once */
 const HITS_ALL = new Set<NetWeapon>(["dabcha"]);
@@ -389,9 +389,16 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
         const k = c.player?.weapon ?? "fire";
         if (!r || msg.k !== k || typeof msg.to !== "string") return;
         if (HITS_ALL.has(k) ? msg.to !== "*" : msg.to === c.id || !r.clients.some((x) => x.id === msg.to)) return;
+        // Dabcha's dancers: other players of the room, each once.
+        let targets: string[] | undefined;
+        if (HITS_ALL.has(k) && msg.targets !== undefined) {
+          if (!Array.isArray(msg.targets) || msg.targets.length > MAX_PLAYERS) return;
+          targets = [...new Set(msg.targets)].filter((id) => typeof id === "string" && id !== c.id && r.clients.some((x) => x.id === id));
+          if (!targets.length) return;
+        }
         if (now - c.lastShot < SHOT_INTERVAL_MS) return;
         c.lastShot = now;
-        const out = JSON.stringify({ t: "shot", id: c.id, k, to: msg.to } satisfies ServerMsg);
+        const out = JSON.stringify({ t: "shot", id: c.id, k, to: msg.to, ...(targets ? { targets } : {}) } satisfies ServerMsg);
         for (const x of r.clients) if (x !== c && x.ws.readyState === x.ws.OPEN) x.ws.send(out);
         return;
       }

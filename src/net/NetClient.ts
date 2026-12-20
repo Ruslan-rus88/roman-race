@@ -37,7 +37,7 @@ export class NetClient {
   onStart: (setup: RaceSetup, grid: PlayerInfo[]) => void = () => undefined;
   onState: (id: string, s: CarSnapshot) => void = () => undefined;
   /** Player `from` threw a weapon at player `to` (maybe you) */
-  onShot: (from: string, kind: NetWeapon, to: string) => void = () => undefined;
+  onShot: (from: string, kind: NetWeapon, to: string, targets?: string[]) => void = () => undefined;
   onError: (message: string) => void = () => undefined;
   /** The connection dropped (not called after close()) */
   onClose: () => void = () => undefined;
@@ -136,8 +136,8 @@ export class NetClient {
   }
 
   /** Tells the others you threw a weapon at player `to` ("*": everyone, for Dabcha). */
-  sendShot(kind: NetWeapon, to: string): void {
-    this.send({ t: "shot", k: kind, to });
+  sendShot(kind: NetWeapon, to: string, targets?: string[]): void {
+    this.send({ t: "shot", k: kind, to, ...(targets ? { targets } : {}) });
   }
 
   /** Leaves the room and disconnects. */
@@ -173,7 +173,7 @@ export class NetClient {
         this.onState(msg.id, msg.s);
         break;
       case "shot":
-        this.onShot(msg.id, msg.k, msg.to);
+        this.onShot(msg.id, msg.k, msg.to, msg.targets);
         break;
       case "pong":
         this.clockSample(msg.c, msg.s);

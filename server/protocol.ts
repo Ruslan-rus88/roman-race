@@ -81,7 +81,7 @@ export interface CarSnapshot {
 }
 
 /** The weapons (the game's WeaponId): the hit player's own game holds their car */
-export type NetWeapon = "fire" | "wind" | "food" | "ice" | "electro" | "dabcha" | "snow" | "human";
+export type NetWeapon = "fire" | "wind" | "food" | "ice" | "electro" | "dabcha" | "snow" | "human" | "backwards";
 
 /** Player details sent when creating or joining a room (the server adds the id) */
 export type PlayerJoin = Omit<PlayerInfo, "id">;
@@ -101,8 +101,12 @@ export type ClientMsg =
   /** The track is built: ready for the countdown */
   | { t: "loaded" }
   | { t: "state"; s: CarSnapshot }
-  /** A weapon thrown at player `to` ("*": every other player, for Dabcha). The target's own game holds its car when it lands */
-  | { t: "shot"; k: NetWeapon; to: string }
+  /**
+   * A weapon thrown at player `to` ("*" for Dabcha: the players in `targets`,
+   * those ahead of the thrower; none: every other player). The target's own
+   * game holds its car when it lands
+   */
+  | { t: "shot"; k: NetWeapon; to: string; targets?: string[] }
   /** Clock sync: `c` is the client's clock when sent */
   | { t: "ping"; c: number }
   | { t: "leave" };
@@ -117,7 +121,7 @@ export type ServerMsg =
   | { t: "go"; at: number }
   | { t: "state"; id: string; s: CarSnapshot }
   /** Player `id` threw a weapon at player `to` */
-  | { t: "shot"; id: string; k: NetWeapon; to: string }
+  | { t: "shot"; id: string; k: NetWeapon; to: string; targets?: string[] }
   /** Reply to a ping: `s` is the server's clock (ms) */
   | { t: "pong"; c: number; s: number }
   | { t: "error"; message: string };

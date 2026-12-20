@@ -56,6 +56,7 @@ const WEAPON_HIT_TEXT: Record<WeaponId, (name: string) => string> = {
   dabcha: () => "🕺 Dabcha! Everybody dance!",
   snow: (n) => `❄️ ${n} is buried in snow!`,
   human: (n) => `🏃 ${n} is a human now! Run!`,
+  backwards: (n) => `⏪ ${n} is going backwards!`,
 };
 
 /** Online: another player's weapon hit you */
@@ -68,6 +69,7 @@ const HIT_BY_TEXT: Record<WeaponId, (shooter: string) => string> = {
   dabcha: (n) => `🕺 ${n} made you dance!`,
   snow: (n) => `❄️ ${n} buried you in snow!`,
   human: (n) => `🏃 ${n} turned you into a human! Run!`,
+  backwards: (n) => `⏪ ${n} sent you backwards!`,
 };
 
 export class Game {
@@ -503,8 +505,8 @@ export class Game {
     net.onState = (id, s) => {
       if (this.session?.config.online) this.session.receiveRemote(id, s);
     };
-    net.onShot = (from, kind, to) => {
-      if (this.session?.config.online) this.session.receiveShot(from, kind, to);
+    net.onShot = (from, kind, to, targets) => {
+      if (this.session?.config.online) this.session.receiveShot(from, kind, to, targets);
     };
     net.onClose = () => {
       if (this.net !== net) return;
@@ -605,7 +607,7 @@ export class Game {
     const s = this.session;
     if (!s || s.config !== config || this.net !== net) return;
     s.onSnapshot = (snap) => net.sendState(snap);
-    s.onShot = (kind, to) => net.sendShot(kind, to);
+    s.onShot = (kind, to, targets) => net.sendShot(kind, to, targets);
     net.loaded();
     if (net.raceTime() === null) this.hud?.message("Waiting for the other players…", 2.5);
   }
@@ -1087,7 +1089,7 @@ export class Game {
       this.input.rumble(0.3, 120);
     } else if (r === "noTarget" || r === "charging") {
       this.hud.weaponRefused();
-      if (r === "noTarget") this.hud.message(kind === "dabcha" ? "Nobody left to dance" : "No car ahead to hit", 1.2);
+      if (r === "noTarget") this.hud.message(kind === "dabcha" ? (this.session.config.online ? "Nobody ahead of you to dance" : "Nobody left to dance") : "No car ahead to hit", 1.2);
     }
   }
 

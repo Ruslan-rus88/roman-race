@@ -571,6 +571,13 @@ export class AudioManager {
       this.sweep("sine", 900, 2400, 0.3, 0.12, 0.05);
       return;
     }
+    if (kind === "backwards") {
+      // A tape rewinding: a fast falling warble and a hiss.
+      this.sweep("sawtooth", 2200, 260, 0.45, 0.08);
+      this.sweep("square", 1600, 200, 0.45, 0.04, 0.03);
+      this.noiseBurst("bandpass", 3000, 900, 0.45, 0.16, 2);
+      return;
+    }
     if (kind === "human") {
       // A magic sparkle: a rising twinkle of bells and a soft whoosh.
       [1568, 2093, 2637, 3136].forEach((f, i) => this.sweep("sine", f, f * 1.02, 0.35, 0.07, i * 0.05));
@@ -610,6 +617,11 @@ export class AudioManager {
         break;
       case "human":
         this.weaponPoof();
+        break;
+      case "backwards":
+        // A reversed whoosh (rising into the hit) and a falling "wah".
+        this.noiseBurst("bandpass", 300, 3200, 0.5, 0.3, 1.5);
+        this.sweep("triangle", 520, 140, 0.6, 0.2, 0.45);
         break;
       case "snow":
         // A heavy flump of snow landing, a crunch, and a frosty tinkle.

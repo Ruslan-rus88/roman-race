@@ -342,7 +342,7 @@ export class Menus {
         <section class="panel lobby-me"><h3>Your car</h3>
           <div class="settings-grid lobby-form"><label>Car<select data-k="car"></select></label></div>
           <div class="weapon-box"></div>
-          <p class="hint">${o.room.cars === "all" ? "All cars room: every car is open, all fully upgraded." : "Own cars room: you race a car you own, as you upgraded it."} Online, every weapon holds a car for 2 s only.</p>
+          <p class="hint">${o.room.cars === "all" ? "All cars room: every car is open, all fully upgraded." : "Own cars room: you race a car you own, as you upgraded it."} Online, every weapon holds a car for 3 s only.</p>
         </section>
       </div>
       <div class="online-status" role="status"></div>

@@ -178,7 +178,7 @@ try {
   await step("remote cars within 3 m of the truth", async () => {
     if (worst > 3) throw new Error(`worst error ${worst.toFixed(2)} m`);
   });
-  await step("weapons: the car behind hits the one ahead, held 2 s on the target's own game", async () => {
+  await step("weapons: the car behind hits the one ahead, held 3 s on the target's own game", async () => {
     // Whoever has the other in range shoots (charged at once for the test).
     let shooter = null;
     let victim = null;
@@ -220,7 +220,7 @@ try {
     const s = await held;
     if (s < 0) throw new Error("the fireball never held the target");
     console.log(`${shooter.name} hit ${victim.name}: held for ${s.toFixed(2)} s`);
-    if (s < 1.7 || s > 2.4) throw new Error(`held ${s.toFixed(2)} s, not 2 s`);
+    if (s < 2.7 || s > 3.4) throw new Error(`held ${s.toFixed(2)} s, not 3 s`);
   });
   await step("both finish and see both names in the results", async () => {
     for (const p of [a, b]) {
