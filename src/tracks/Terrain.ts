@@ -274,7 +274,7 @@ export function buildTerrain(scene: Scene, def: TrackDef, spline: TrackSpline, r
   const colors = new Float32Array((res + 1) * (res + 1) * 4);
   const polar = env.terrain === "antarctic";
   // Patches of another colour: bare snow, ash, dry grass, or the brown floor of the forest (needles and leaves).
-  const dry: [number, number, number] = polar ? [0.74, 0.84, 0.94] : env.terrain === "volcano" ? [0.08, 0.07, 0.065] : env.terrain === "forest" ? [0.3, 0.22, 0.12] : env.terrain === "pyramids" ? [0.94, 0.8, 0.56] : [0.62, 0.55, 0.34];
+  const dry: [number, number, number] = polar ? [0.74, 0.84, 0.94] : env.terrain === "volcano" ? [0.08, 0.07, 0.065] : env.terrain === "forest" ? [0.3, 0.22, 0.12] : env.terrain === "pyramids" ? [0.88, 0.71, 0.46] : [0.62, 0.55, 0.34];
   for (let k = 0; k < (res + 1) * (res + 1); k++) {
     const x = positions[k * 3];
     const y = positions[k * 3 + 1];

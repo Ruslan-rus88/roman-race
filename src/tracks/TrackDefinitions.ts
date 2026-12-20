@@ -298,7 +298,7 @@ export const PYRAMIDS: EnvironmentDef = {
   description: "Golden dunes under the pyramids: sphinxes, statues of the pharaohs, palms and eagles overhead.",
   seaLevel: null,
   terrain: "pyramids",
-  grassColor: [0.86, 0.68, 0.42],
+  grassColor: [0.8, 0.6, 0.34],
   rockColor: [0.72, 0.56, 0.36],
   sandColor: [0.9, 0.76, 0.5],
   fogDensity: 0.0006,
