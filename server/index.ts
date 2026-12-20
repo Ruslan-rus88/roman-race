@@ -134,6 +134,7 @@ interface Client {
 
 interface Room {
   code: string;
+  name: string;
   hostId: string;
   clients: Client[];
   setup: RaceSetup | null;
@@ -159,6 +160,13 @@ const weaponOf = (w: unknown, carId: string): NetWeapon => {
   const k = NET_WEAPONS.find((x) => x === w);
   return k && (!CAR_WEAPONS[k] || CAR_WEAPONS[k] === carId) ? k : "fire";
 };
+
+/** A room name: up to MAX_ROOM_NAME characters, one line */
+export const MAX_ROOM_NAME = 15;
+export const cleanRoomName = (v: unknown): string =>
+  typeof v === "string" ? [...v.replace(/\s+/g, " ").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/ +/g, " ").trim()].slice(0, MAX_ROOM_NAME).join("").trim() : "";
+/** Names for rooms whose host gave none */
+export const ROOM_NAMES = ["Circus Maximus", "Via Appia", "Colosseo", "Foro Romano", "Palatino", "Campidoglio", "Trastevere", "Aventino", "Pantheon", "Ostia Antica", "Tivoli", "Pompei", "Via Sacra", "Campo Marzio", "Gianicolo", "Quirinale", "Esquilino", "Testaccio", "Celio", "Viminale"];
 
 const str = (v: unknown, max: number): string | undefined => (typeof v === "string" ? v.slice(0, max) : undefined);
 
@@ -236,11 +244,11 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
   const send = (c: Client, msg: ServerMsg) => {
     if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify(msg));
   };
-  const roomInfo = (r: Room): RoomInfo => ({ code: r.code, hostId: r.hostId, players: r.clients.map((c) => c.player!), setup: r.setup, cars: r.cars, weapons: r.weapons, locked: !!r.password });
+  const roomInfo = (r: Room): RoomInfo => ({ code: r.code, name: r.name, hostId: r.hostId, players: r.clients.map((c) => c.player!), setup: r.setup, cars: r.cars, weapons: r.weapons, locked: !!r.password });
   /** The room list: rooms with space first, then the fullest (friends gather there) */
   const roomList = (): RoomSummary[] =>
     [...rooms.values()]
-      .map((r) => ({ code: r.code, host: r.clients.find((c) => c.id === r.hostId)?.player?.name ?? "", players: r.clients.length, max: MAX_PLAYERS, cars: r.cars, weapons: r.weapons, locked: !!r.password }))
+      .map((r) => ({ code: r.code, name: r.name, host: r.clients.find((c) => c.id === r.hostId)?.player?.name ?? "", players: r.clients.length, max: MAX_PLAYERS, cars: r.cars, weapons: r.weapons, locked: !!r.password }))
       .sort((a, b) => Number(a.players >= a.max) - Number(b.players >= b.max) || b.players - a.players || a.code.localeCompare(b.code))
       .slice(0, MAX_LISTED_ROOMS);
   const broadcastRoom = (r: Room) => {
@@ -253,6 +261,18 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
       let code = "";
       for (let i = 0; i < 4; i++) code += CODE_LETTERS[Math.floor(Math.random() * CODE_LETTERS.length)];
       if (!rooms.has(code)) return code;
+    }
+  };
+
+  /** A name no other room has: a free Roman place, else one with a number */
+  const newName = (): string => {
+    const used = new Set([...rooms.values()].map((r) => r.name));
+    const free = ROOM_NAMES.filter((n) => !used.has(n));
+    if (free.length) return free[Math.floor(Math.random() * free.length)];
+    const short = ROOM_NAMES.filter((n) => n.length <= MAX_ROOM_NAME - 3);
+    for (;;) {
+      const n = `${short[Math.floor(Math.random() * short.length)]} ${10 + Math.floor(Math.random() * 90)}`;
+      if (!used.has(n)) return n;
     }
   };
 
@@ -308,7 +328,7 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
         if (wanted && rooms.has(wanted)) return send(c, { t: "error", message: `Room ${wanted} is taken. Join it, or pick another code` });
         const password = typeof msg.password === "string" ? msg.password.trim().slice(0, MAX_PASSWORD) : "";
         const cars: CarRule = msg.cars === "all" ? "all" : "owned";
-        const room: Room = { code: wanted || newCode(), hostId: c.id, clients: [], setup: null, cars, weapons: msg.weapons !== false, password, loading: null, loadTimer: null };
+        const room: Room = { code: wanted || newCode(), name: cleanRoomName(msg.name) || newName(), hostId: c.id, clients: [], setup: null, cars, weapons: msg.weapons !== false, password, loading: null, loadTimer: null };
         rooms.set(room.code, room);
         join(c, room, msg.player);
         if (!c.room) rooms.delete(room.code);

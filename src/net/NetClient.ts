@@ -9,6 +9,8 @@ export type { CarRule, CarSnapshot, NetWeapon, PlayerInfo, PlayerJoin, RaceSetup
  */
 /** What the host picks for a new room */
 export interface RoomOptions {
+  /** Empty: the server picks one */
+  name: string;
   cars: CarRule;
   weapons: boolean;
   /** Empty: open to all */
@@ -110,10 +112,11 @@ export class NetClient {
   /** Creates a room: with the 4-letter `code` given, else a random one. */
 /**
    * Creates a room: `code` picked by the host (none: random), the cars it
-   * races, with or without weapons, and a password (empty: open).
+   * races, with or without weapons, a name (empty: the server picks one) and
+   * a password (empty: open).
    */
   create(player: PlayerJoin, code: string | undefined, o: RoomOptions): void {
-    this.send({ t: "create", player, cars: o.cars, weapons: o.weapons, ...(code ? { code: code.trim().toUpperCase() } : {}), ...(o.password ? { password: o.password } : {}) });
+    this.send({ t: "create", player, ...(o.name.trim() ? { name: o.name.trim() } : {}), cars: o.cars, weapons: o.weapons, ...(code ? { code: code.trim().toUpperCase() } : {}), ...(o.password ? { password: o.password } : {}) });
   }
 
   join(code: string, player: PlayerJoin, password = ""): void {

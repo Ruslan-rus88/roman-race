@@ -1,4 +1,5 @@
 import { escapeHtml } from "./dom";
+import { stageElement } from "./Rotate";
 
 /**
  * Small message box at the bottom of the screen, above everything else.
@@ -13,7 +14,7 @@ export function showBanner(text: string, kind: "error" | "info" = "info"): void 
   if (!box) {
     box = document.createElement("div");
     box.className = "banner-box";
-    document.body.appendChild(box);
+    stageElement().appendChild(box);
   }
   const item = document.createElement("div");
   item.className = `banner ${kind}`;

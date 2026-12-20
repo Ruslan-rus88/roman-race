@@ -1,6 +1,7 @@
 import "./ui/styles.css";
 import { Game } from "./core/Game";
 import { showBanner } from "./ui/Banner";
+import { initRotation } from "./ui/Rotate";
 
 // The game code is running: retire the plain-HTML boot screen of index.html.
 (window as unknown as { __romanRaceStarted: boolean }).__romanRaceStarted = true;
@@ -15,12 +16,15 @@ window.addEventListener("unhandledrejection", (e) => {
 
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const ui = document.getElementById("ui") as HTMLElement;
+// A phone held upright: the game turns to landscape by itself.
+let game: Game | null = null;
+initRotation(document.getElementById("stage") as HTMLElement, () => game?.resize());
 
 // Block browser gestures (pinch zoom, pull-to-refresh) while playing.
 document.addEventListener("gesturestart", (e) => e.preventDefault());
 document.addEventListener("contextmenu", (e) => e.preventDefault());
 
-const game = new Game(canvas, ui);
+game = new Game(canvas, ui);
 game.start().catch((err: unknown) => {
   console.error(err);
   ui.innerHTML = `<div class="screen fatal"><h2>Roman Race could not start</h2>

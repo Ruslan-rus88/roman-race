@@ -28,6 +28,8 @@ export type CarRule = "owned" | "all";
 
 export interface RoomInfo {
   code: string;
+  /** The room's name (the host's, or one the server picked) */
+  name: string;
   hostId: string;
   players: PlayerInfo[];
   setup: RaceSetup | null;
@@ -41,6 +43,7 @@ export interface RoomInfo {
 /** A room as the room list shows it */
 export interface RoomSummary {
   code: string;
+  name: string;
   host: string;
   players: number;
   max: number;
@@ -91,7 +94,7 @@ export type PlayerJoin = Omit<PlayerInfo, "id">;
 
 export type ClientMsg =
   /** `code`: the 4 letters the host picked (none: a random code); `password`: none or empty for an open room; `weapons`: none means on */
-  | { t: "create"; player: PlayerJoin; code?: string; cars?: CarRule; weapons?: boolean; password?: string }
+  | { t: "create"; player: PlayerJoin; code?: string; name?: string; cars?: CarRule; weapons?: boolean; password?: string }
   | { t: "join"; code: string; player: PlayerJoin; password?: string }
   /** The rooms there are now (answered with "rooms") */
   | { t: "list" }

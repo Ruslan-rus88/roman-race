@@ -1,3 +1,4 @@
+import { alongWidth, isRotated } from "../ui/Rotate";
 import { emptyInput, type VehicleInput } from "../physics/Vehicle";
 import type { SteeringMode } from "../save/SaveManager";
 import { defaultBindings, type BindAction, type KeyBindings } from "./Bindings";
@@ -120,7 +121,8 @@ export class Input {
 
   private onOrientation(e: DeviceOrientationEvent): void {
     if (e.beta === null || e.gamma === null) return;
-    const angle = (screen.orientation?.angle ?? (window as unknown as { orientation?: number }).orientation ?? 0) as number;
+    // The game turned on an upright phone (Rotate.ts) is held as landscape-primary.
+    const angle = isRotated() ? 90 : ((screen.orientation?.angle ?? (window as unknown as { orientation?: number }).orientation ?? 0) as number);
     // In landscape the "steering wheel" rotation of the phone is the beta angle.
     let raw = angle === 90 ? e.beta : angle === 270 || angle === -90 ? -e.beta : e.gamma;
     if (this.tiltCenter === null) this.tiltCenter = raw;
@@ -182,15 +184,13 @@ export class Input {
     const knob = root.querySelector(".steer-knob") as HTMLElement;
     const pointerSteer = (e: PointerEvent) => {
       if (this.steeringMode === "slider") {
-        const r = slider.getBoundingClientRect();
-        const v = ((e.clientX - r.left) / r.width) * 2 - 1;
+        const v = alongWidth(slider, e) * 2 - 1;
         this.touchSlider = shapeAxis(v * 1.15, 0.03, 1.2, this.sensitivity);
-        knob.style.transform = `translateX(${Math.max(-1, Math.min(1, v)) * (r.width / 2 - 28)}px)`;
+        knob.style.transform = `translateX(${Math.max(-1, Math.min(1, v)) * (slider.offsetWidth / 2 - 28)}px)`;
         return;
       }
       if (this.steeringMode !== "buttons") return;
-      const r = steerZone.getBoundingClientRect();
-      active.set(e.pointerId, e.clientX - r.left < r.width / 2 ? -1 : 1);
+      active.set(e.pointerId, alongWidth(steerZone, e) < 0.5 ? -1 : 1);
       update();
     };
     steerZone.addEventListener("pointerdown", (e) => {

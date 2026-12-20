@@ -6,6 +6,7 @@ import type { RaceMode, RaceResult } from "../game/RaceSession";
 import type { ChampionshipState, SaveManager, Settings } from "../save/SaveManager";
 import { xpForLevel } from "../save/SaveManager";
 import { button, el, escapeHtml, formatTime } from "./dom";
+import { stageX } from "./Rotate";
 import type { CarRule, RaceSetup, RoomInfo, RoomOptions, RoomSummary } from "../net/NetClient";
 import { BIND_ACTIONS, clearBinding, defaultBindings, keyLabel, rebind } from "../input/Bindings";
 import { WEAPONS, weaponFor, weaponsFor, type WeaponId } from "../game/WeaponDefs";
@@ -79,6 +80,31 @@ const weaponIcon = (w: string | undefined, carId: string): string => {
   return def ? ` · <span title="${escapeHtml(def.name)}">${def.icon}</span>` : "";
 };
 
+/** The map's static picture (public/maps, made by tools/map-shots.mjs) */
+const mapPic = (trackKey: string): string => `${import.meta.env.BASE_URL}maps/${trackKey}.webp`;
+
+/** One choice of a dialog (see Menus.dialog) */
+interface Choice {
+  id: string;
+  label: string;
+  icon?: string;
+  /** Picture on top (a map) */
+  img?: string;
+  /** HTML before the label (a class badge) */
+  badge?: string;
+  sub?: string;
+  desc?: string;
+  locked?: boolean;
+}
+
+interface ChoiceSection {
+  title?: string;
+  items: Choice[];
+  current: string;
+  pick: (id: string) => void;
+  className?: string;
+}
+
 const TIME_NAMES: Record<TimeOfDay, string> = { morning: "Morning", noon: "Noon", sunset: "Sunset", night: "Night" };
 
 export interface OnlineScreen {
@@ -102,6 +128,8 @@ export class Menus {
   private screen: HTMLElement | null = null;
   /** Cleanup of the current screen (window listeners) */
   private onHide: (() => void) | null = null;
+  /** Closes the open dialog (see dialog) */
+  private closeDialog: (() => void) | null = null;
 
   constructor(
     private readonly root: HTMLElement,
@@ -117,6 +145,7 @@ export class Menus {
   }
 
   hide(): void {
+    this.closeDialog?.();
     this.onHide?.();
     this.onHide = null;
     this.screen?.remove();
@@ -224,12 +253,13 @@ export class Menus {
     s.innerHTML = `<h2>Multiplayer</h2>
       <div class="panel settings-grid online-form">
         <label>Your name<input type="text" data-k="name" maxlength="16" autocomplete="nickname"></label>
+        <label>Room name<input type="text" data-k="room" maxlength="15" placeholder="optional" autocomplete="off"></label>
         <label>Room code<input type="text" data-k="code" maxlength="4" placeholder="ABCD" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false"></label>
         <label>Password<input type="password" data-k="password" maxlength="32" placeholder="none: open room" autocomplete="off"></label>
         <div class="online-cars"><span>Cars in a new room</span><div class="opts"></div></div>
         <div class="online-weapons"><span>Weapons in a new room</span><div class="opts"></div></div>
       </div>
-      <p class="hint">Create room: type a code to pick it (like AAAA), or leave it empty for a random one. With a password, only friends who type it can join.<br>Join room: pick a room below, or type its code (and its password if it has one).</p>
+      <p class="hint">Create room: give it a name (up to 15 characters) and a code (like AAAA) if you like, or leave them empty and they are picked for you. With a password, only friends who type it can join.<br>Join room: pick a room below, or type its code (and its password if it has one).</p>
       <div class="online-status" role="status"></div>
       <div class="menu-row"></div>
       <section class="panel online-rooms"><h3>Rooms</h3><ul class="room-list"><li class="hint">Looking for rooms…</li></ul></section>
@@ -237,6 +267,7 @@ export class Menus {
     const name = s.querySelector<HTMLInputElement>('[data-k="name"]')!;
     const code = s.querySelector<HTMLInputElement>('[data-k="code"]')!;
     const password = s.querySelector<HTMLInputElement>('[data-k="password"]')!;
+    const roomName = s.querySelector<HTMLInputElement>('[data-k="room"]')!;
     const list = s.querySelector<HTMLElement>(".room-list")!;
     const statusEl = s.querySelector<HTMLElement>(".online-status")!;
     name.value = o.name;
@@ -263,7 +294,7 @@ export class Menus {
         code.focus();
         return;
       }
-      o.create(code.value, playerName(), { cars, weapons, password: password.value.trim() });
+      o.create(code.value, playerName(), { name: [...roomName.value.trim()].slice(0, 15).join(""), cars, weapons, password: password.value.trim() });
     }, "btn primary");
     /** Joins room `c`; `locked`: it is known to have a password */
     const joinRoom = (c: string, locked = false) => {
@@ -311,7 +342,7 @@ export class Menus {
           const li = el("li", "room-row");
           const full = r.players >= r.max;
           li.innerHTML = `<b class="room-row-code">${escapeHtml(r.code)}</b>
-            <span class="room-row-host">${escapeHtml(r.host || "—")}</span>
+            <span class="room-row-host"><b>${escapeHtml(r.name || "Room")}</b> <small>${escapeHtml(r.host || "—")}</small></span>
             <span class="room-row-info">${r.players}/${r.max}${r.locked ? " · 🔒" : ""} · ${r.cars === "all" ? "All cars" : "Own cars"}${r.weapons === false ? " · No weapons" : ""}</span>`;
           const b = button(full ? "Full" : "Join", () => joinRoom(r.code, r.locked), "btn small");
           b.disabled = full || busy;
@@ -346,7 +377,7 @@ export class Menus {
     const weapons = o.room.weapons !== false;
     const rules = [all ? "All cars · full power" : "Own cars", weapons ? "With weapons (3 s hits)" : "No weapons"].join(" · ");
     const s = el("div", "screen online lobby");
-    s.innerHTML = `<div class="lobby-head"><h2>Room <span class="room-code"></span>${o.room.locked ? ` <span class="room-lock" title="Joining needs the password">🔒</span>` : ""}</h2>
+    s.innerHTML = `<div class="lobby-head"><h2><span class="room-name"></span> <span class="room-code"></span>${o.room.locked ? ` <span class="room-lock" title="Joining needs the password">🔒</span>` : ""}</h2>
         <div class="lobby-rules">${escapeHtml(rules)}</div></div>
       <div class="lobby-main">
         <section class="panel lobby-side"><h3>Players</h3><ul class="lobby-players"></ul></section>
@@ -358,7 +389,7 @@ export class Menus {
         <section class="panel lobby-side"><h3>Race</h3><div class="lobby-setup"></div></section>
       </div>
       <div class="lobby-bottom">
-        ${weapons ? `<div class="panel lobby-weapon weapon-box"></div>` : ""}
+        <div class="lobby-loadout"></div>
         <div class="online-status" role="status"></div>
         <div class="menu-row"></div>
       </div>`;
@@ -369,7 +400,7 @@ export class Menus {
     row.append(startBtn, button("Leave room", o.leave, "btn ghost"));
     // Your car (from the cars you own, or any car in an All cars room), on the turntable, and the weapon it takes.
     const garage = this.save.data.garage;
-    const weaponBox = s.querySelector<HTMLElement>(".lobby-weapon");
+    const loadout = s.querySelector<HTMLElement>(".lobby-loadout")!;
     const info = s.querySelector<HTMLElement>(".lobby-car-info")!;
     const cars = CARS_BY_CLASS().filter((c) => all || garage.owned.includes(c.id));
     let index = Math.max(0, cars.findIndex((c) => c.id === o.carId));
@@ -380,15 +411,27 @@ export class Menus {
       info.innerHTML = `<div class="gs-name"><span class="cls cls-${car.carClass}">${car.carClass}</span>${escapeHtml(car.name)}</div>
         <div class="gs-rating">${rating(starRating(def))}<span class="pi">PI ${performanceIndex(def)}${all ? " · full power" : ""}</span></div>
         <div class="gs-state ${owned ? "ok" : "price"}">${owned ? "Your car" : "🔓 Open in this room"} · ${index + 1} / ${cars.length}</div>`;
-      if (weaponBox) this.weaponPicker(weaponBox, car.id, o.changeMe);
+      // One button: the car and its weapon; it opens the dialog to change them.
+      const w = this.currentWeapon(car.id);
+      this.carButton(loadout, car.id, openLoadout, weapons ? `<span class="pick-weapon" title="Weapon">${w.icon} ${escapeHtml(w.name)}</span>` : "", `PI ${performanceIndex(def)} · ${owned ? "Your car" : "🔓 Open in this room"}`);
     };
-    const step = (d: number) => {
-      if (cars.length < 2) return;
-      index = (index + d + cars.length) % cars.length;
+    const pickCar = (i: number) => {
+      index = i;
       showCar();
       o.preview(cars[index].id);
       o.changeCar(cars[index].id);
     };
+    const step = (d: number) => {
+      if (cars.length > 1) pickCar((index + d + cars.length) % cars.length);
+    };
+    const openLoadout = () =>
+      this.dialog(weapons ? "Your car and weapon" : "Your car", () => [
+        ...(weapons ? [this.weaponSection(cars[index].id, () => {
+          o.changeMe();
+          showCar();
+        }, "Weapon · every hit lasts 3 s here")] : []),
+        this.carSection(cars, cars[index].id, all, (id) => pickCar(Math.max(0, cars.findIndex((c) => c.id === id))), "Car"),
+      ]);
     s.querySelector<HTMLElement>(".gs-arrow.prev")!.addEventListener("click", () => {
       this.sound();
       step(-1);
@@ -415,44 +458,50 @@ export class Menus {
         const st = room.setup;
         const t = st && getTrack(st.trackKey);
         setupEl.innerHTML = st && t
-          ? `<p class="lobby-race"><b>${escapeHtml(t.name)}</b> · ${escapeHtml(t.layout)}<br>${st.laps} lap${st.laps > 1 ? "s" : ""} · ${escapeHtml(TIME_NAMES[st.timeOfDay])} · ${escapeHtml(WEATHER_NAMES[st.weather])}</p>
+          ? `<img class="lobby-map" src="${mapPic(t.key)}" alt="" decoding="async"><p class="lobby-race"><b>${escapeHtml(t.name)}</b> · ${escapeHtml(t.layout)}<br>${st.laps} lap${st.laps > 1 ? "s" : ""} · ${escapeHtml(TIME_NAMES[st.timeOfDay])} · ${escapeHtml(WEATHER_NAMES[st.weather])}</p>
              <p class="hint">Waiting for the host to start…</p>`
           : `<p class="hint">The host is picking a race…</p>`;
         return;
       }
       const st: RaceSetup = room.setup ?? { trackKey: TRACKS[0].key, laps: 3, timeOfDay: "noon", weather: "clear" };
       setupEl.innerHTML = `<div class="settings-grid lobby-form">
-          <label>Track<select data-k="track">${TRACKS.map((t) => `<option value="${t.key}">${escapeHtml(`${t.name} · ${t.layout}`)}</option>`).join("")}</select></label>
+          <div class="lobby-track"></div>
           <label>Laps<select data-k="laps">${[1, 2, 3, 4, 5, 6, 8, 10].map((n) => `<option value="${n}">${n}</option>`).join("")}</select></label>
           <label class="lobby-sky">Time of day<select data-k="tod">${(Object.keys(TIME_NAMES) as TimeOfDay[]).map((k) => `<option value="${k}">${TIME_NAMES[k]}</option>`).join("")}</select></label>
           <label class="lobby-sky">Weather<select data-k="weather"></select></label>
         </div>`;
       const sel = (k: string) => setupEl.querySelector<HTMLSelectElement>(`[data-k="${k}"]`)!;
-      const read = (): RaceSetup => ({ trackKey: sel("track").value, laps: Number(sel("laps").value), timeOfDay: sel("tod").value as TimeOfDay, weather: sel("weather").value as Weather });
+      let trackKey = st.trackKey;
+      const read = (): RaceSetup => ({ trackKey, laps: Number(sel("laps").value), timeOfDay: sel("tod").value as TimeOfDay, weather: sel("weather").value as Weather });
       /** Weathers the track has (snow only where it snows...) */
       const fillWeather = (want: Weather) => {
-        const env = getTrack(sel("track").value).environment;
+        const env = getTrack(trackKey).environment;
         const list = env.weathers;
         sel("weather").innerHTML = list.map((w) => `<option value="${w}">${escapeHtml(WEATHER_NAMES[w])}</option>`).join("");
         sel("weather").value = list.includes(want) ? want : "clear";
         // A map with its own light (the volcano): nothing to pick.
         setupEl.querySelectorAll<HTMLElement>(".lobby-sky").forEach((n) => (n.style.display = ownLight(env) ? "none" : ""));
       };
-      sel("track").value = st.trackKey;
+      const showTrack = () =>
+        this.trackButton(setupEl.querySelector<HTMLElement>(".lobby-track")!, TRACKS, trackKey, (v) => {
+          trackKey = v;
+          showTrack();
+          fillWeather(sel("weather").value as Weather);
+          o.changeSetup(read());
+        });
+      showTrack();
       sel("laps").value = String(st.laps);
       sel("tod").value = st.timeOfDay;
       fillWeather(st.weather);
       setupEl.querySelectorAll("select").forEach((x) =>
-        x.addEventListener("change", () => {
-          if (x === sel("track")) fillWeather(sel("weather").value as Weather);
-          o.changeSetup(read());
-        }),
+        x.addEventListener("change", () => o.changeSetup(read())),
       );
       if (!room.setup) o.changeSetup(read());
     };
 
     const render = () => {
       s.querySelector(".room-code")!.textContent = room.code;
+      s.querySelector(".room-name")!.textContent = room.name || "Room";
       s.querySelector(".lobby-players")!.innerHTML = room.players
         .map((p) => {
           const tags = [p.id === room.hostId ? "host" : "", p.id === o.you ? "you" : ""].filter(Boolean).join(", ");
@@ -489,10 +538,11 @@ export class Menus {
       <div class="setup-foot"></div>`;
     const grid = s.querySelector(".map-grid") as HTMLElement;
     for (const m of CUSTOM_MAPS) {
-      const tracks = TRACKS.filter((t) => t.environment.id === m.environment).length;
+      const list = TRACKS.filter((t) => t.environment.id === m.environment);
+      const tracks = list.length;
       const b = el("button", `map-card ${m.theme}`);
       b.type = "button";
-      b.innerHTML = `<span class="map-icon">${m.icon}</span><span class="map-name">${escapeHtml(m.name)}</span>
+      b.innerHTML = `${list[0] ? `<img class="map-pic" src="${mapPic(list[0].key)}" alt="" loading="lazy" decoding="async">` : ""}<span class="map-icon">${m.icon}</span><span class="map-name">${escapeHtml(m.name)}</span>
         <span class="map-tag">${escapeHtml(m.tagline)}</span><span class="map-sub">${tracks} track${tracks === 1 ? "" : "s"}</span>`;
       b.addEventListener("click", () => open(m));
       grid.appendChild(b);
@@ -524,20 +574,170 @@ export class Menus {
    */
   private weaponPicker(box: HTMLElement, carId: string, onChange?: () => void): void {
     const st = this.save.data.settings;
-    const list = weaponsFor(carId);
     const render = () => {
-      const current = weaponFor(st.weapon, carId);
-      const w = list.find((x) => x.id === current) ?? list[0];
+      const w = this.currentWeapon(carId);
       const key = keyLabel(st.keyBindings.weapon[0]);
-      box.innerHTML = `<h3>Weapon</h3><div class="opts weapon-opts"></div><div class="diff-desc weapon-desc"></div>`;
-      this.renderOpts(box.querySelector(".weapon-opts") as HTMLElement, list.map((x) => ({ id: x.id, label: `${x.icon} ${x.name}`, sub: x.car ? "This car only" : undefined })), () => current, (v) => {
-        st.weapon = v;
-        this.save.save();
-        onChange?.();
-      }, render);
-      (box.querySelector(".weapon-desc") as HTMLElement).textContent = `${w.description} Ready every 10 s: press ${key} or tap ${w.icon}.`;
+      box.innerHTML = `<h3>Weapon</h3>`;
+      const b = this.pickButton(`<span class="pick-icon">${w.icon}</span><span class="pick-text"><b>${escapeHtml(w.name)}</b></span>`, "weapon-btn", () =>
+        this.dialog("Weapon", () => [this.weaponSection(carId, () => {
+          onChange?.();
+          render();
+        })], { closeOnPick: true }),
+      );
+      box.append(b, el("div", "diff-desc weapon-desc", escapeHtml(`${w.description} Ready every 10 s: press ${key} or tap ${w.icon}.`)));
     };
     render();
+  }
+
+  /** The weapon the car races with (the saved pick, or Fire when the car can't take it) */
+  private currentWeapon(carId: string) {
+    const list = weaponsFor(carId);
+    return list.find((x) => x.id === weaponFor(this.save.data.settings.weapon, carId)) ?? list[0];
+  }
+
+  /** The weapons a car can take, for a dialog; picking one saves it. */
+  private weaponSection(carId: string, changed: () => void, title?: string): ChoiceSection {
+    const st = this.save.data.settings;
+    return {
+      title,
+      className: "weapons",
+      items: weaponsFor(carId).map((x) => ({ id: x.id, label: x.name, icon: x.icon, sub: x.car ? "This car only" : undefined, desc: x.description })),
+      current: weaponFor(st.weapon, carId),
+      pick: (v) => {
+        st.weapon = v as WeaponId;
+        this.save.save();
+        changed();
+      },
+    };
+  }
+
+  /** The tracks to pick from, with their pictures */
+  private trackSection(list: typeof TRACKS, current: string, pick: (key: string) => void): ChoiceSection {
+    return { className: "maps", items: list.map((t) => ({ id: t.key, label: t.name, img: mapPic(t.key), sub: `${t.layout} · ${t.environment.name}` })), current, pick };
+  }
+
+  /** The chosen track as a button (its picture, name and layout) that opens the list of tracks */
+  private trackButton(box: HTMLElement, list: typeof TRACKS, current: string, pick: (key: string) => void): void {
+    const t = getTrack(current);
+    box.innerHTML = "";
+    box.appendChild(
+      this.pickButton(`<img class="pick-img" src="${mapPic(t.key)}" alt="" decoding="async"><span class="pick-text"><b>${escapeHtml(t.name)}</b><small>${escapeHtml(`${t.layout} · ${t.environment.name}`)}</small></span>`, "track-btn", () =>
+        this.dialog("Track", () => [this.trackSection(list, current, pick)], { closeOnPick: true }),
+      ),
+    );
+  }
+
+  /** Cars for a dialog: class, name, stars and PI (`full`: with every upgrade, as in an All cars room) */
+  private carSection(cars: CarDef[], current: string, full: boolean, pick: (id: string) => void, title?: string): ChoiceSection {
+    const owned = this.save.data.garage.owned;
+    return {
+      title,
+      className: "cars",
+      items: cars.map((car) => {
+        const def = applyUpgrades(car, full ? FULL_UPGRADES : this.save.data.garage.upgrades[car.id]);
+        return { id: car.id, label: car.name, badge: `<span class="cls cls-${car.carClass}">${car.carClass}</span>`, sub: `${"★".repeat(starRating(def))} · PI ${performanceIndex(def)}${owned.includes(car.id) ? "" : " · 🔓 open here"}` };
+      }),
+      current,
+      pick,
+    };
+  }
+
+  /** The chosen car as a button (class and name) */
+  private carButton(box: HTMLElement, carId: string, open: () => void, extra = "", sub?: string): void {
+    const car = getCar(carId);
+    box.innerHTML = "";
+    box.appendChild(this.pickButton(`<span class="cls cls-${car.carClass}">${car.carClass}</span><span class="pick-text"><b>${escapeHtml(car.name)}</b><small>${escapeHtml(sub ?? `Class ${car.carClass} · ${car.drive}`)}</small></span>${extra}`, "car-btn", open));
+  }
+
+  /** A button that shows the current choice and opens its dialog */
+  private pickButton(html: string, className: string, open: () => void): HTMLButtonElement {
+    const b = el("button", `pick-btn ${className}`);
+    b.type = "button";
+    b.innerHTML = `${html}<span class="pick-more" aria-hidden="true">▾</span>`;
+    b.addEventListener("click", () => {
+      this.sound();
+      open();
+    });
+    return b;
+  }
+
+  /**
+   * A dialog over the screen: sections of choices (rebuilt after each pick).
+   * Closes on a pick when `closeOnPick`, else with Done; always with ✕,
+   * Escape or a tap outside. Returns a function that closes it.
+   */
+  private dialog(title: string, sections: () => ChoiceSection[], o: { closeOnPick?: boolean; onClose?: () => void } = {}): () => void {
+    const d = el("div", "choice-dialog");
+    d.setAttribute("role", "dialog");
+    d.setAttribute("aria-modal", "true");
+    d.setAttribute("aria-label", title);
+    const box = el("div", "choice-box panel");
+    const head = el("div", "choice-head", `<h3>${escapeHtml(title)}</h3>`);
+    const x = button("✕", () => close(), "choice-close");
+    x.setAttribute("aria-label", "Close");
+    head.appendChild(x);
+    const body = el("div", "choice-body");
+    box.append(head, body);
+    if (!o.closeOnPick) {
+      const foot = el("div", "choice-foot");
+      foot.appendChild(button("Done", () => close(), "btn primary"));
+      box.appendChild(foot);
+    }
+    d.appendChild(box);
+    let open = true;
+    const onKey = (e: KeyboardEvent) => {
+      if (!d.isConnected) return window.removeEventListener("keydown", onKey, true);
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close();
+    };
+    const close = () => {
+      if (!open) return;
+      open = false;
+      window.removeEventListener("keydown", onKey, true);
+      d.remove();
+      if (this.closeDialog === close) this.closeDialog = null;
+      o.onClose?.();
+    };
+    const render = () => {
+      const scroll = body.scrollTop;
+      body.innerHTML = "";
+      for (const sec of sections()) {
+        if (sec.title) body.appendChild(el("h4", "choice-title", escapeHtml(sec.title)));
+        const grid = el("div", `choice-grid ${sec.className ?? ""}`);
+        for (const it of sec.items) {
+          const on = it.id === sec.current;
+          const b = el("button", "choice" + (on ? " on" : "") + (it.locked ? " locked" : ""));
+          b.type = "button";
+          b.dataset.id = it.id;
+          b.setAttribute("aria-pressed", String(on));
+          b.innerHTML = `${it.img ? `<img class="choice-img" src="${it.img}" alt="" loading="lazy" decoding="async">` : ""}
+            <span class="choice-label">${it.icon ? `<span class="choice-icon">${it.icon}</span>` : ""}${it.badge ?? ""}<span>${it.locked ? "🔒 " : ""}${escapeHtml(it.label)}</span></span>
+            ${it.sub ? `<small>${escapeHtml(it.sub)}</small>` : ""}${it.desc ? `<span class="choice-desc">${escapeHtml(it.desc)}</span>` : ""}`;
+          b.addEventListener("click", () => {
+            if (it.locked) return;
+            this.sound();
+            sec.pick(it.id);
+            if (o.closeOnPick) close();
+            else if (open) render();
+          });
+          grid.appendChild(b);
+        }
+        body.appendChild(grid);
+      }
+      body.scrollTop = scroll;
+    };
+    d.addEventListener("click", (e) => e.target === d && close());
+    window.addEventListener("keydown", onKey, true);
+    render();
+    this.closeDialog?.();
+    this.closeDialog = close;
+    this.root.appendChild(d);
+    const on = body.querySelector<HTMLElement>(".choice.on");
+    on?.scrollIntoView({ block: "nearest" });
+    on?.focus({ preventScroll: true });
+    return close;
   }
 
   private stepper(container: HTMLElement, get: () => number, set: (v: number) => void, min: number, max: number, refresh: () => void): void {
@@ -574,7 +774,7 @@ export class Menus {
       <div class="setup-grid">
         <section class="panel">
           ${quick ? `<h3>Mode</h3><div class="opts mode"></div><div class="diff-desc mode-desc"></div>` : ""}
-          <h3>Track</h3><div class="opts tracks"></div>
+          <h3>Track</h3><div class="track-pick"></div>
           <div class="row-2 sky-row"><div><h3>Time of day</h3><div class="opts tod"></div></div><div><h3>Weather</h3><div class="opts weather"></div></div></div>
           ${quick ? `<h3>Difficulty</h3><div class="opts diff"></div><div class="diff-desc"></div>` : ""}
           <div class="row-2">
@@ -583,7 +783,7 @@ export class Menus {
           </div>
         </section>
         <section class="panel car-panel">
-          <h3>Car</h3><div class="opts cars"></div>
+          <h3>Car</h3><div class="car-pick"></div>
           <div class="car-card"></div>
           <h3>Paint</h3><div class="swatches"></div><div class="hint">Unlock more colors in the Garage.</div>
           ${quick ? `<div class="weapon-box"></div>` : ""}
@@ -596,7 +796,10 @@ export class Menus {
         this.renderOpts(q(".mode"), (["race", "elimination", "drift"] as RaceMode[]).map((m) => ({ id: m, label: m === "race" ? "Race" : m === "elimination" ? "Elimination" : "Drift" })), () => c.mode, (v) => (c.mode = v), refresh);
         q(".mode-desc").textContent = c.mode === "race" ? EVENT_TYPE_HELP.race.replace(": 1st = 3 stars, 2nd = 2, 3rd = 1.", ".").replace("Finish on the podium", "Classic race against the field") : EVENT_TYPE_HELP[c.mode as "elimination" | "drift"];
       }
-      this.renderOpts(q(".tracks"), trackList.map((t) => ({ id: t.key, label: t.name, sub: `${t.layout} · ${t.environment.name}` })), () => c.trackKey, (v) => (c.trackKey = v), refresh);
+      this.trackButton(q(".track-pick"), trackList, c.trackKey, (v) => {
+        c.trackKey = v;
+        refresh();
+      });
       this.renderOpts(q(".tod"), [{ id: "morning" as TimeOfDay, label: "Morning" }, { id: "noon" as TimeOfDay, label: "Noon" }, { id: "sunset" as TimeOfDay, label: "Sunset" }, { id: "night" as TimeOfDay, label: "Night" }], () => c.timeOfDay, (v) => (c.timeOfDay = v), refresh);
       const weathers = getTrack(c.trackKey).environment.weathers;
       if (!weathers.includes(c.weather)) c.weather = "clear";
@@ -615,10 +818,14 @@ export class Menus {
       }
       this.stepper(q(".laps"), () => c.laps, (v) => (c.laps = v), 1, 10, refresh);
       const owned = this.save.data.garage.owned;
-      this.renderOpts(q(".cars"), CARS_BY_CLASS().filter((car) => owned.includes(car.id)).map((car) => ({ id: car.id, label: car.name, sub: `Class ${car.carClass} · ${car.drive}` })), () => c.carId, (v) => {
-        c.carId = v;
-        c.paint = this.save.data.garage.paint[v] ?? getCar(v).colors.paint;
-      }, refresh);
+      const cars = CARS_BY_CLASS().filter((car) => owned.includes(car.id));
+      this.carButton(q(".car-pick"), c.carId, () =>
+        this.dialog("Car", () => [this.carSection(cars, c.carId, false, (v) => {
+          c.carId = v;
+          c.paint = this.save.data.garage.paint[v] ?? getCar(v).colors.paint;
+          refresh();
+        })], { closeOnPick: true }),
+      );
       q(".car-card").innerHTML = carCard(this.upgraded(c.carId)) + `<div class="hint">More cars and upgrades in the Garage.</div>`;
       this.swatches(q(".swatches"), getCar(c.carId), () => c.paint, (color) => {
         c.paint = color;
@@ -815,9 +1022,10 @@ export class Menus {
     // Swipe the car (or use the arrow keys) to change slides.
     const stage = q(".gs-stage");
     let downX: number | null = null;
-    stage.addEventListener("pointerdown", (e) => (downX = e.clientX));
+    stage.addEventListener("pointerdown", (e) => (downX = stageX(e)));
     stage.addEventListener("pointerup", (e) => {
-      if (downX !== null && Math.abs(e.clientX - downX) > 50) go(e.clientX < downX ? 1 : -1);
+      const x = stageX(e);
+      if (downX !== null && Math.abs(x - downX) > 50) go(x < downX ? 1 : -1);
       downX = null;
     });
     const onKey = (e: KeyboardEvent) => {

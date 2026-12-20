@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { AddressInfo } from "node:net";
 import WebSocket from "ws";
-import { CAR_WEAPONS, GO_DELAY_MS, MAX_PLAYERS, NET_WEAPONS, cleanSnapshot, startServer, type Limits } from "../server/index";
+import { CAR_WEAPONS, GO_DELAY_MS, MAX_PLAYERS, MAX_ROOM_NAME, NET_WEAPONS, ROOM_NAMES, cleanRoomName, cleanSnapshot, startServer, type Limits } from "../server/index";
 import { WEAPONS } from "../src/game/WeaponDefs";
 import type { CarSnapshot, ClientMsg, PlayerJoin, ServerMsg } from "../server/protocol";
 
@@ -343,8 +343,8 @@ describe("room list, passwords and car rules", () => {
     look.send({ t: "list" });
     const list = (await look.next("rooms")).rooms;
     expect(list).toEqual([
-      { code: "LOCK", host: "Ben", players: 1, max: MAX_PLAYERS, cars: "all", weapons: true, locked: true },
-      { code: "OPEN", host: "Ann", players: 1, max: MAX_PLAYERS, cars: "owned", weapons: true, locked: false },
+      { code: "LOCK", name: expect.any(String), host: "Ben", players: 1, max: MAX_PLAYERS, cars: "all", weapons: true, locked: true },
+      { code: "OPEN", name: expect.any(String), host: "Ann", players: 1, max: MAX_PLAYERS, cars: "owned", weapons: true, locked: false },
     ]);
     // The password itself never leaves the server.
     expect(JSON.stringify(list) + JSON.stringify(locked)).not.toContain("secret");
@@ -413,5 +413,35 @@ describe("rooms without weapons", () => {
     b.send({ t: "shot", k: "fire", to: a.id });
     await new Promise((r) => setTimeout(r, 100));
     expect(a.inbox.some((m) => m.t === "shot")).toBe(false);
+  });
+});
+
+describe("room names", () => {
+  it("keeps the host's name, up to 15 characters on one line", () => {
+    expect(cleanRoomName("  Friday   race ")).toBe("Friday race");
+    expect(cleanRoomName("A very long room name indeed")).toHaveLength(MAX_ROOM_NAME);
+    expect(cleanRoomName("Ro\u0000ma\n\u202eX")).toBe("Roma X");
+    expect(cleanRoomName("🏎️🏎️🏎️🏎️🏎️🏎️🏎️🏎️🏎️🏎️")).not.toMatch(/\uD83C$/);
+    expect(cleanRoomName(42)).toBe("");
+    expect(ROOM_NAMES.every((n) => n.length <= MAX_ROOM_NAME)).toBe(true);
+  });
+
+  it("names the room as the host typed it, or picks a free Roman name when none is given", async () => {
+    const url = await server();
+    const a = await client(url);
+    const b = await client(url);
+    const c = await client(url);
+    a.send({ t: "create", player: player("Ann"), name: "Ann's room" });
+    expect((await a.next("room")).room.name).toBe("Ann's room");
+    b.send({ t: "create", player: player("Ben") });
+    const picked = (await b.next("room")).room.name;
+    expect(ROOM_NAMES).toContain(picked);
+    c.send({ t: "create", player: player("Cid"), name: "   " });
+    const other = (await c.next("room")).room.name;
+    expect(ROOM_NAMES).toContain(other);
+    expect(other).not.toBe(picked);
+    c.send({ t: "list" });
+    const list = (await c.next("rooms")).rooms;
+    expect(list.map((r) => r.name).sort()).toEqual(["Ann's room", picked, other].sort());
   });
 });

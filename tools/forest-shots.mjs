@@ -93,7 +93,10 @@ try {
   await shot("custom");
   await page.locator(".map-card.forest-mode").click();
   await page.waitForTimeout(500);
-  if (trackIndex > 0) await page.locator(".opts.tracks .opt").nth(trackIndex).click();
+  if (trackIndex > 0) {
+    await page.click(".track-pick .pick-btn");
+    await page.locator(".choice-dialog .choice").nth(trackIndex).click();
+  }
   await shot("setup");
   await page.getByText("Start", { exact: true }).click();
   await page.waitForSelector(".hud", { timeout: 180000 });

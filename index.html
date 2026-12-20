@@ -14,11 +14,10 @@
     <title>Roman Race</title>
   </head>
   <body>
-    <canvas id="renderCanvas" touch-action="none"></canvas>
-    <div id="ui"></div>
-    <div id="rotate-hint">
-      <div class="phone-icon"></div>
-      <p>Turn your phone sideways to race</p>
+    <!-- The game: turned to landscape on a phone held upright (src/ui/Rotate.ts) -->
+    <div id="stage">
+      <canvas id="renderCanvas" touch-action="none"></canvas>
+      <div id="ui"></div>
     </div>
     <noscript>Roman Race needs JavaScript to run.</noscript>
     <!-- Shown until the game code runs. Plain HTML + old-style JavaScript, so

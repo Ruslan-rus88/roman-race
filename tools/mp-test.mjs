@@ -86,14 +86,17 @@ let failed = false;
 const [a, b] = await Promise.all([player("alpha"), player("bravo")]);
 try {
   const password = "roma " + Math.random().toString(36).slice(2, 6);
-  const code = await step("alpha creates an All cars room with a password", async () => {
+  const roomName = "Alpha's Arena";
+  const code = await step("alpha creates a named All cars room with a password", async () => {
     await a.page.getByText("Multiplayer", { exact: true }).click();
     await a.page.fill('[data-k="name"]', "Alpha");
+    await a.page.fill('[data-k="room"]', roomName);
     await a.page.fill('[data-k="password"]', password);
     await a.page.locator(".online-cars .opt", { hasText: "All cars" }).click();
     await a.page.getByText("Create room", { exact: true }).click();
     await a.page.waitForSelector(".lobby .room-code");
     if (!(await a.page.isVisible(".lobby .room-lock"))) throw new Error("no lock on the room");
+    if ((await a.page.textContent(".lobby .room-name")) !== roomName) throw new Error("the lobby does not show the room's name");
     return (await a.page.textContent(".lobby .room-code")).trim();
   });
   console.log("room code:", code);
@@ -104,7 +107,7 @@ try {
     await row.waitFor({ timeout: 8000 });
     await b.shot("rooms");
     const info = await row.textContent();
-    if (!info.includes("Alpha") || !info.includes("🔒") || !info.includes("All cars")) throw new Error(`room row: ${info}`);
+    if (!info.includes("Alpha") || !info.includes(roomName) || !info.includes("🔒") || !info.includes("All cars")) throw new Error(`room row: ${info}`);
     await row.getByRole("button", { name: "Join" }).click();
     await b.page.waitForFunction(() => /password/.test(document.querySelector(".online-status")?.textContent ?? ""));
     await b.page.fill('[data-k="password"]', "wrong");
@@ -136,7 +139,11 @@ try {
     locked.id = await b.page.evaluate(() => window.romanRace.setup.carId);
     const turntable = await b.page.evaluate(() => window.romanRace.showcaseCar?.def?.name ?? null);
     if (turntable && turntable !== locked.name) throw new Error(`turntable shows ${turntable}, not ${locked.name}`);
-    await b.page.locator(".lobby-weapon .weapon-opts .opt", { hasText: "Electro" }).click();
+    // One button for the car and the weapon: it opens the dialog.
+    await b.page.click(".lobby-loadout .pick-btn");
+    await b.page.locator(".choice-dialog .choice", { hasText: "Electro" }).click();
+    await b.page.click(".choice-dialog .choice-foot .btn");
+    if (!(await b.page.textContent(".lobby-loadout .pick-weapon")).includes("Electro")) throw new Error("the button does not show Electro");
     await a.page.waitForFunction((name) => [...document.querySelectorAll(".lobby-players li")].some((li) => li.textContent.includes("Bravo") && li.textContent.includes(name) && li.textContent.includes("⚡")), locked.name, { timeout: 5000 });
   });
   console.log("bravo's car:", locked?.name, locked?.id);
@@ -169,12 +176,25 @@ try {
     const k = (t - p[0]) / (q[0] - p[0] || 1);
     return [1, 2, 3].map((j) => p[j] + (q[j] - p[j]) * k);
   };
+  /** Times a player's own car jumped (put back on the track): over 8 m between two samples 20 ms apart */
+  const jumps = (h) => {
+    const out = [];
+    for (let i = 1; i < h.length; i++) {
+      const d = Math.hypot(h[i][1] - h[i - 1][1], h[i][2] - h[i - 1][2], h[i][3] - h[i - 1][3]);
+      if (d > 8 && h[i][0] - h[i - 1][0] < 0.1) out.push([h[i][0], d]);
+    }
+    return out;
+  };
   let worst = 0;
-  for (const [me, h, other] of [["alpha", ha, hb], ["bravo", hb, ha]]) {
+  for (const [me, h, other, them] of [["alpha", ha, hb, "bravo"], ["bravo", hb, ha, "alpha"]]) {
+    // Around a jump of the other car the two records cross it at slightly different moments: those samples don't count.
+    const jumped = jumps(other);
+    if (jumped.length) console.log(`  ${them}'s car was put back on the track at t = ${jumped.map(([t, d]) => `${t.toFixed(2)} (${d.toFixed(0)} m)`).join(", ")}`);
+    const nearJump = (t) => jumped.some(([j]) => t >= j - 0.05 && t <= j + 0.4);
     const errs = [];
     for (const x of h) {
       const truth = at(other, x[0] - 0.12);
-      if (!truth) continue;
+      if (!truth || nearJump(x[0])) continue;
       errs.push([Math.hypot(x[4] - truth[0], x[5] - truth[1], x[6] - truth[2]), x[0]]);
     }
     errs.sort((u, v) => u[0] - v[0]);
@@ -258,11 +278,15 @@ try {
     const row = b.page.locator(".room-row", { hasText: code2 });
     await row.waitFor({ timeout: 8000 });
     if (!(await row.textContent()).includes("No weapons")) throw new Error("the room list does not say No weapons");
+    // No name given: the server picked one.
+    const picked = (await a.page.textContent(".lobby .room-name")).trim();
+    if (!picked || picked === "Room" || picked.length > 15) throw new Error(`room name picked by the server: "${picked}"`);
+    console.log("picked room name:", picked);
     await b.page.fill('[data-k="password"]', "");
     await row.getByRole("button", { name: "Join" }).click();
     await b.page.waitForSelector(".lobby");
     for (const p of [a, b]) {
-      if (await p.page.$(".lobby-weapon")) throw new Error(`${p.name} has a weapon picker`);
+      if (await p.page.$(".lobby-loadout .pick-weapon")) throw new Error(`${p.name} has a weapon picker`);
       if (!(await p.page.textContent(".lobby-rules")).includes("No weapons")) throw new Error(`${p.name}: rules do not say No weapons`);
     }
     await a.page.waitForFunction(() => document.querySelectorAll(".lobby-players li").length === 2);

@@ -266,6 +266,11 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- World management
+  /** The game's frame changed size (a window resize, or turned on an upright phone) */
+  resize(): void {
+    this.engine.resize();
+  }
+
   private async ensureWorld(trackKey: string, tod: TimeOfDay, weather: Weather = "clear"): Promise<void> {
     const key = `${trackKey}|${tod}|${weather}|${this.quality.tier}`;
     if (this.world && this.worldKey === key) return;
@@ -830,8 +835,8 @@ export class Game {
       // ask first, before anything is awaited.
       const tilt = this.save.data.settings.steeringMode === "tilt" ? this.input.requestTiltPermission() : null;
       try {
+        // Fullscreen, but the screen may turn: held upright, the game turns itself (Rotate.ts).
         await document.documentElement.requestFullscreen?.({ navigationUI: "hide" });
-        await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.("landscape");
       } catch {
         /* optional */
       }
