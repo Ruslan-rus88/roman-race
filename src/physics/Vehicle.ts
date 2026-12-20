@@ -55,7 +55,7 @@ export interface WheelState {
 }
 
 /** Returns the surface type of whatever a wheel ray hit. */
-export type SurfaceLookup = (body: PhysicsBody | undefined) => SurfaceId;
+export type SurfaceLookup = (body: PhysicsBody | undefined, point: Vector3) => SurfaceId;
 
 const UP = Vector3.Up();
 const tmpV = Array.from({ length: 12 }, () => new Vector3());
@@ -611,7 +611,7 @@ export class Vehicle {
         w.compression = Math.max(0, Math.min(s.restLength, rayLen - this.ray.hitDistance));
         w.contactPoint.copyFrom(this.ray.hitPointWorld);
         w.contactNormal.copyFrom(this.ray.hitNormalWorld);
-        w.surface = this.surfaceOf(this.ray.body);
+        w.surface = this.surfaceOf(this.ray.body, this.ray.hitPointWorld);
       } else {
         w.grounded = false;
         w.compression = 0;

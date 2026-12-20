@@ -93,6 +93,8 @@ describe("multiplayer server", () => {
     a.send({ t: "setup", setup });
     expect((await b.next("room")).room.setup).toEqual(setup);
 
+    b.send({ t: "ready", ready: true });
+    await b.next("room");
     a.send({ t: "start" });
     const sa = await a.next("start");
     const sb = await b.next("start");
@@ -120,8 +122,11 @@ describe("multiplayer server", () => {
     await a.next("room");
     b.send({ t: "join", code, player: player("Ben") });
     await b.next("room");
+    b.send({ t: "ready", ready: true });
+    await b.next("room");
     a.send({ t: "start" });
     await b.next("start");
+    await b.next("room"); // Ready undone for the next race
     b.send({ t: "loaded" });
     a.ws.close(); // the host leaves while loading
     const room = (await b.next("room")).room;
@@ -300,6 +305,8 @@ describe("cars and weapons in the lobby", () => {
     // The race grid has the new car.
     a.send({ t: "setup", setup });
     await b.next("room");
+    b.send({ t: "ready", ready: true });
+    await b.next("room");
     a.send({ t: "start" });
     expect((await b.next("start")).grid.find((p) => p.id === a.id)?.carId).toBe("grsport");
   });
@@ -443,5 +450,71 @@ describe("room names", () => {
     c.send({ t: "list" });
     const list = (await c.next("rooms")).rooms;
     expect(list.map((r) => r.name).sort()).toEqual(["Ann's room", picked, other].sort());
+  });
+});
+
+describe("ready before the start", () => {
+  it("starts only once every guest pressed Ready; a new race or the start undoes it", async () => {
+    const url = await server();
+    const a = await client(url);
+    const b = await client(url);
+    const c = await client(url);
+    a.send({ t: "create", player: player("Ann") });
+    const { code } = (await a.next("room")).room;
+    a.send({ t: "setup", setup });
+    await a.next("room");
+    b.send({ t: "join", code, player: player("Ben") });
+    await b.next("room");
+    c.send({ t: "join", code, player: player("Cid") });
+    const joined = (await c.next("room")).room;
+    expect(joined.players.map((p) => p.ready)).toEqual([false, false, false]);
+
+    // Nobody ready: no start, and the host is told who it waits for.
+    a.send({ t: "start" });
+    expect((await a.next("error")).message).toBe("Waiting for Ben, Cid to be ready");
+    b.send({ t: "ready", ready: true });
+    expect((await c.next("room")).room.players.find((p) => p.id === b.id)?.ready).toBe(true);
+    a.send({ t: "start" });
+    expect((await a.next("error")).message).toBe("Waiting for Cid to be ready");
+
+    // A different race undoes Ready.
+    a.send({ t: "setup", setup: { ...setup, laps: 5 } });
+    let room = (await b.next("room")).room;
+    while (room.setup?.laps !== 5) room = (await b.next("room")).room;
+    expect(room.players.every((p) => !p.ready)).toBe(true);
+
+    // A new car keeps it.
+    b.send({ t: "ready", ready: true });
+    c.send({ t: "ready", ready: true });
+    for (;;) {
+      room = (await a.next("room")).room;
+      if (room.players.filter((p) => p.ready).length === 2) break;
+    }
+    b.send({ t: "player", player: { ...player("Ben"), carId: "grsport" } });
+    for (;;) {
+      room = (await a.next("room")).room;
+      if (room.players.find((p) => p.id === b.id)?.carId === "grsport") break;
+    }
+    expect(room.players.find((p) => p.id === b.id)?.ready).toBe(true);
+
+    // Everyone ready: it starts, and Ready is undone for the race after.
+    a.send({ t: "start" });
+    await c.next("start");
+    for (;;) {
+      room = (await c.next("room")).room;
+      if (room.players.every((p) => !p.ready)) break;
+    }
+    expect(a.inbox.some((m) => m.t === "error")).toBe(false);
+  });
+
+  it("lets the host race alone without anyone pressing Ready", async () => {
+    const url = await server();
+    const a = await client(url);
+    a.send({ t: "create", player: player("Ann") });
+    await a.next("room");
+    a.send({ t: "setup", setup });
+    await a.next("room");
+    a.send({ t: "start" });
+    expect((await a.next("start")).grid).toHaveLength(1);
   });
 });

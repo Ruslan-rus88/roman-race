@@ -21,6 +21,8 @@ import { Forest, forestSites } from "../tracks/Forest";
 import { forestLayout, type ForestLayout } from "../tracks/ForestLayout";
 import { buildSkyTrack } from "../tracks/SkyTrack";
 import { Unicorns } from "../tracks/Unicorns";
+import { Pyramids, pyramidSites } from "../tracks/Pyramids";
+import { SandDrifts } from "../tracks/SandDrifts";
 import { SkidMarks, Sparks, createParticleTexture } from "../graphics/Effects";
 import type { SurfaceId } from "../physics/Surfaces";
 import type { CarVisual } from "../vehicles/CarVisual";
@@ -60,6 +62,10 @@ export class World {
   forestLayout: ForestLayout | null = null;
   /** Cloud islands, the rainbow and the flying unicorns (Unicorns only) */
   unicorns: Unicorns | null = null;
+  /** Pyramids, sphinxes, statues and eagles (Pyramids only) */
+  pyramids: Pyramids | null = null;
+  /** Sand blown over the road (Pyramids only) */
+  sand: SandDrifts | null = null;
 
   private constructor(
     readonly engine: AbstractEngine,
@@ -126,9 +132,12 @@ export class World {
     const polar = def.environment.fauna === "penguins";
     const volcanic = def.environment.lavaLevel !== undefined;
     const undersea = def.environment.waterSurface !== undefined;
-    await progress(0.75, polar ? "Waking the penguins" : volcanic ? "Cooling the basalt" : undersea ? "Growing the coral" : inSpace ? "Lighting the stars" : inSky ? "Waking the unicorns" : layout ? "Growing the forest" : "Planting the olive groves");
+    const egypt = !!def.environment.pyramids;
+    await progress(0.75, polar ? "Waking the penguins" : volcanic ? "Cooling the basalt" : undersea ? "Growing the coral" : inSpace ? "Lighting the stars" : inSky ? "Waking the unicorns" : layout ? "Growing the forest" : egypt ? "Raising the pyramids" : "Planting the olive groves");
     const sites = layout ? forestSites(def, spline, terrain) : null;
-    const decor = inSpace || inSky ? { casters: [], species: {} } : decorate(scene, def, spline, terrain, quality, sites?.clearings ?? []);
+    const monuments = egypt ? pyramidSites(def, spline, terrain) : null;
+    const decor = inSpace || inSky ? { casters: [], species: {} } : decorate(scene, def, spline, terrain, quality, sites?.clearings ?? monuments?.clearings ?? []);
+    if (egypt) w.sand = new SandDrifts(scene, spline, def.key);
     if (layout && sites) {
       w.forest = new Forest(scene, def, spline, terrain, quality, layout, sites, decor.species, env.darkness >= 0.5);
       for (const m of w.forest.casters) env.addShadowCaster(m, false);
@@ -157,6 +166,11 @@ export class World {
       await progress(0.92, "Fuelling the rockets");
       w.space = new Space(scene, def, spline, spaceTrack, quality, tex);
       for (const m of w.space.casters) env.addShadowCaster(m, false);
+    }
+    if (monuments) {
+      await progress(0.92, "Carving the sphinx");
+      w.pyramids = new Pyramids(scene, def, spline, quality, monuments, tex);
+      for (const m of w.pyramids.casters) env.addShadowCaster(m, false);
     }
     if (inSky) {
       await progress(0.92, "Painting the rainbow");
@@ -200,13 +214,15 @@ export class World {
   }
 
   /** Which surface a wheel ray hit. */
-  surfaceOf = (body: PhysicsBody | undefined): SurfaceId => {
+  surfaceOf = (body: PhysicsBody | undefined, point?: Vector3): SurfaceId => {
     if (!body) return "asphalt";
     if (body === this.terrain.body) {
       const t = this.def.environment.terrain;
-      return t === "desert" || t === "volcano" ? "dirt" : t === "antarctic" ? "snow" : t === "ocean" ? "sand" : t === "space" || t === "sky" ? "asphalt" : "grass";
+      return t === "desert" || t === "volcano" ? "dirt" : t === "antarctic" ? "snow" : t === "ocean" || t === "pyramids" ? "sand" : t === "space" || t === "sky" ? "asphalt" : "grass";
     }
     const s = this.track.surfaceOf(body);
+    // Pyramids: a drift of sand on the road.
+    if (this.sand && point && (s === "asphalt" || s === "curb") && this.sand.covers(point.x, point.z)) return "sandRoad";
     return this.def.environment.icyRoad && (s === "asphalt" || s === "curb") ? "iceRoad" : s;
   };
 
@@ -226,6 +242,7 @@ export class World {
     if (cam && this.space) this.space.update(dt, cam.globalPosition);
     if (cam && this.forest) this.forest.update(dt, cam.globalPosition);
     if (cam && this.unicorns) this.unicorns.update(dt, cam.globalPosition);
+    if (cam && this.pyramids) this.pyramids.update(dt, cam.globalPosition);
     if (cam) this.weatherFx.update(dt, cam.globalPosition, cam.getDirection(Vector3.Forward()));
   }
 
@@ -257,6 +274,8 @@ export class World {
     this.space?.dispose();
     this.forest?.dispose();
     this.unicorns?.dispose();
+    this.pyramids?.dispose();
+    this.sand?.dispose();
     this.post.dispose();
     this.env.dispose();
     this.scene.dispose();

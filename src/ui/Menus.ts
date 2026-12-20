@@ -370,6 +370,8 @@ export class Menus {
     changeSetup: (s: RaceSetup) => void;
     changeCar: (carId: string) => void;
     changeMe: () => void;
+    /** A guest pressed Ready (or took it back) */
+    ready: (on: boolean) => void;
     start: () => void;
     leave: () => void;
   }): LobbyScreen {
@@ -386,7 +388,7 @@ export class Menus {
           <div class="lobby-car-info"></div>
           <button class="gs-arrow next" type="button" aria-label="Next car">›</button>
         </div>
-        <section class="panel lobby-side"><h3>Race</h3><div class="lobby-setup"></div></section>
+        <section class="panel lobby-side"><h3>Race</h3><div class="lobby-setup"></div><p class="lobby-wait" role="status"></p></section>
       </div>
       <div class="lobby-bottom">
         <div class="lobby-loadout"></div>
@@ -397,7 +399,10 @@ export class Menus {
     const setupEl = s.querySelector<HTMLElement>(".lobby-setup")!;
     const row = s.querySelector<HTMLElement>(".menu-row")!;
     const startBtn = button("Start race", o.start, "btn primary");
-    row.append(startBtn, button("Leave room", o.leave, "btn ghost"));
+    // Guests: Ready (pressed again: not ready). The host starts once every guest is ready.
+    const readyBtn = button("Ready", () => o.ready(!room.players.find((p) => p.id === o.you)?.ready), "btn primary ready-btn");
+    row.append(startBtn, readyBtn, button("Leave room", o.leave, "btn ghost"));
+    const waitEl = s.querySelector<HTMLElement>(".lobby-wait")!;
     // Your car (from the cars you own, or any car in an All cars room), on the turntable, and the weapon it takes.
     const garage = this.save.data.garage;
     const loadout = s.querySelector<HTMLElement>(".lobby-loadout")!;
@@ -458,8 +463,7 @@ export class Menus {
         const st = room.setup;
         const t = st && getTrack(st.trackKey);
         setupEl.innerHTML = st && t
-          ? `<img class="lobby-map" src="${mapPic(t.key)}" alt="" decoding="async"><p class="lobby-race"><b>${escapeHtml(t.name)}</b> · ${escapeHtml(t.layout)}<br>${st.laps} lap${st.laps > 1 ? "s" : ""} · ${escapeHtml(TIME_NAMES[st.timeOfDay])} · ${escapeHtml(WEATHER_NAMES[st.weather])}</p>
-             <p class="hint">Waiting for the host to start…</p>`
+          ? `<img class="lobby-map" src="${mapPic(t.key)}" alt="" decoding="async"><p class="lobby-race"><b>${escapeHtml(t.name)}</b> · ${escapeHtml(t.layout)}<br>${st.laps} lap${st.laps > 1 ? "s" : ""} · ${escapeHtml(TIME_NAMES[st.timeOfDay])} · ${escapeHtml(WEATHER_NAMES[st.weather])}</p>`
           : `<p class="hint">The host is picking a race…</p>`;
         return;
       }
@@ -504,14 +508,36 @@ export class Menus {
       s.querySelector(".room-name")!.textContent = room.name || "Room";
       s.querySelector(".lobby-players")!.innerHTML = room.players
         .map((p) => {
-          const tags = [p.id === room.hostId ? "host" : "", p.id === o.you ? "you" : ""].filter(Boolean).join(", ");
+          // The host is marked ★ (see mark).
+          const tags = p.id === o.you ? "you" : "";
           const paint = /^#[0-9a-f]{3,8}$/i.test(p.paint) ? p.paint : "#888";
-          return `<li><span class="lobby-swatch" style="background:${paint}"></span>
+          // Before the name: ★ the host (who starts), ✓ ready, … not yet.
+          const mark = p.id === room.hostId ? `<span class="lobby-ready host" title="Host: starts the race">★</span>` : p.ready ? `<span class="lobby-ready on" title="Ready">✓</span>` : `<span class="lobby-ready" title="Not ready yet">…</span>`;
+          return `<li${p.ready ? ` class="ready"` : ""}><span class="lobby-swatch" style="background:${paint}"></span>${mark}
             <span class="lobby-name">${escapeHtml(p.name)}${tags ? ` <small>(${tags})</small>` : ""}</span>
             <span class="lobby-car">${escapeHtml(getCar(p.carId).name)}${weapons ? weaponIcon(p.weapon, p.carId) : ""}</span></li>`;
         })
         .join("");
       renderSetup();
+      // Ready: guests press it; the host's Start waits for all of them.
+      const host = room.hostId === o.you;
+      const me = room.players.find((p) => p.id === o.you);
+      const waiting = room.players.filter((p) => p.id !== room.hostId && !p.ready);
+      readyBtn.style.display = host ? "none" : "";
+      readyBtn.textContent = me?.ready ? "✓ Ready" : "Ready";
+      readyBtn.classList.toggle("on", !!me?.ready);
+      readyBtn.setAttribute("aria-pressed", String(!!me?.ready));
+      startBtn.disabled = host && waiting.length > 0;
+      waitEl.textContent = host
+        ? waiting.length
+          ? `Waiting for ${waiting.map((p) => p.name).join(", ")} to press Ready`
+          : room.players.length > 1
+            ? "Everyone is ready: start when you like"
+            : ""
+        : me?.ready
+          ? "You are ready: waiting for the host to start…"
+          : "Pick your car, then press Ready.";
+      waitEl.classList.toggle("go", host ? waiting.length === 0 && room.players.length > 1 : !!me?.ready);
     };
     render();
     this.show(s);

@@ -13,6 +13,8 @@ export interface PlayerInfo {
   rim?: string;
   /** The weapon they race with (none: Fire) */
   weapon?: NetWeapon;
+  /** Pressed Ready for the next race (the host starts it once every other player has) */
+  ready?: boolean;
 }
 
 /** What the host has picked for the next race */
@@ -100,9 +102,11 @@ export type ClientMsg =
   | { t: "list" }
   /** In a room: a new car or weapon (from the next race) */
   | { t: "player"; player: PlayerJoin }
+  /** Ready (or not) for the next race */
+  | { t: "ready"; ready: boolean }
   /** Host: the race the lobby shows */
   | { t: "setup"; setup: RaceSetup }
-  /** Host: start the race for everyone in the room */
+  /** Host: start the race for everyone in the room (once every other player is ready) */
   | { t: "start" }
   /** The track is built: ready for the countdown */
   | { t: "loaded" }

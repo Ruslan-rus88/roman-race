@@ -14,7 +14,7 @@ if (process.platform === "win32") root = root[0].toUpperCase() + root.slice(1);
 const out = path.join(root, ".playwright");
 fs.mkdirSync(out, { recursive: true });
 const exe = ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find((p) => fs.existsSync(p));
-const server = await createServer({ root, server: { port: 5200, strictPort: false }, logLevel: "error" });
+const server = await createServer({ root, server: { port: 5200, strictPort: false, hmr: false, watch: null }, logLevel: "error" });
 await server.listen();
 const browser = await chromium.launch({ executablePath: exe, headless: true, args: ["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist"] });
 const context = await browser.newContext({

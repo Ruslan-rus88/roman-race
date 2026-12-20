@@ -185,6 +185,7 @@ function cleanPlayer(id: string, p: unknown): PlayerInfo | null {
     underglow: o.underglow === null ? null : str(o.underglow, 32),
     rim: str(o.rim, 32),
     weapon: weaponOf(o.weapon, carId),
+    ready: false,
   };
 }
 
@@ -365,7 +366,16 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
         const p = cleanPlayer(c.id, msg.player);
         if (!p) return send(c, { t: "error", message: "Bad player details" });
         c.lastChange = now;
-        c.player = p;
+        // Still ready: a new car does not undo it.
+        c.player = { ...p, ready: c.player.ready };
+        broadcastRoom(r);
+        return;
+      }
+      case "ready": {
+        if (!r || !c.player) return;
+        const ready = msg.ready === true;
+        if (c.player.ready === ready) return;
+        c.player.ready = ready;
         broadcastRoom(r);
         return;
       }
@@ -373,6 +383,8 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
         if (!r || r.hostId !== c.id) return;
         const setup = cleanSetup(msg.setup);
         if (!setup) return;
+        // A different race: everyone says again that they are ready for it.
+        if (JSON.stringify(setup) !== JSON.stringify(r.setup)) for (const x of r.clients) if (x.player) x.player.ready = false;
         r.setup = setup;
         broadcastRoom(r);
         return;
@@ -380,6 +392,8 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
       case "start": {
         if (!r || r.hostId !== c.id) return;
         if (!r.setup) return send(c, { t: "error", message: "Pick a track first" });
+        const waiting = r.clients.filter((x) => x.id !== r.hostId && !x.player?.ready);
+        if (waiting.length) return send(c, { t: "error", message: `Waiting for ${waiting.map((x) => x.player?.name ?? "a player").join(", ")} to be ready` });
         // A random grid every race.
         const grid = r.clients.map((x) => x.player!).sort(() => Math.random() - 0.5);
         if (r.loadTimer) clearTimeout(r.loadTimer);
@@ -387,6 +401,9 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
         r.loadTimer = setTimeout(() => go(r), LOAD_TIMEOUT_MS);
         const out: ServerMsg = { t: "start", setup: r.setup, grid };
         for (const x of r.clients) send(x, out);
+        // Back in the room after the race, everyone presses Ready again.
+        for (const x of r.clients) if (x.player) x.player.ready = false;
+        broadcastRoom(r);
         return;
       }
       case "loaded":

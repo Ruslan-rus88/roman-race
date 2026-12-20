@@ -3,7 +3,7 @@
  * menu entry. To add a map: give its environment's tracks (TrackDefinitions)
  * and one entry here; the menu and the race setup pick it up.
  */
-export type CustomMapId = "antarctica" | "volcano" | "ocean" | "space" | "unicorns";
+export type CustomMapId = "antarctica" | "volcano" | "ocean" | "pyramids" | "space" | "unicorns";
 
 export interface CustomMapDef {
   id: CustomMapId;
@@ -50,6 +50,15 @@ export const CUSTOM_MAPS: CustomMapDef[] = [
     note: "The tube has cracks: now and then one leaks and a puddle grows under it (−30% speed). A fish may come down with the water: hit it and your car brakes.",
     theme: "ocean-mode",
     fixedSky: true,
+  },
+  {
+    id: "pyramids",
+    name: "Pyramids",
+    icon: "🏜️",
+    environment: "pyramids",
+    tagline: "Golden dunes under the pyramids: sphinxes, pharaohs and eagles in the sky.",
+    note: "Rocks fall on the road: a shadow with an amber ring shows where. A rock landing on you takes 45% of your speed, and it lies there a few seconds: hit it and you lose 35%. Sand blows across the road in places: it drags and slides.",
+    theme: "pyramid-mode",
   },
   {
     id: "space",

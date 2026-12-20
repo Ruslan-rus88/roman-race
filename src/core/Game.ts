@@ -551,6 +551,7 @@ export class Game {
         this.changeMe();
       },
       changeMe: () => this.changeMe(),
+      ready: (on) => net.setReady(on),
       start: () => {
         // A change not sent yet goes first, so the race has it.
         if (this.changeMeTimer !== undefined) {
@@ -908,6 +909,8 @@ export class Game {
     };
     session.onLavaBurn = () => this.hud?.message("🔥 Lava! Your car is burning: −20% speed", 1.8);
     session.onAsteroid = (direct) => this.hud?.message(direct ? "☄️ Asteroid hit! −40% speed" : "🔥 Burning crater! −22% speed", 1.6);
+    session.onRock = (how) => this.hud?.message(how === "direct" ? "🪨 Falling rock! −45% speed" : "🪨 You hit a rock! −35% speed", 1.6);
+    session.onSand = () => this.hud?.message("🏜️ Sand on the road! It drags and slides", 1.6);
     session.onPopcorn = (direct) => this.hud?.message(direct ? "🍿 Popcorn hit! Down to 18 km/h" : "🍿 Stuck in the popcorn! Down to 18 km/h", 1.6);
     session.onBubble = () => this.hud?.message(`🫧 Back to the Earth! Lap ${Math.min(session.laps, session.player.lapsDone + 1)}/${session.laps}`, 1.8);
     session.onMessage = (text) => this.hud?.message(text, 1.6);

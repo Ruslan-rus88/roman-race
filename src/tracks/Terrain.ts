@@ -23,6 +23,7 @@ function naturalHeight(style: TrackDef["environment"]["terrain"], x: number, z: 
   if (style === "volcano") return volcanoHeight(x, z);
   if (style === "ocean") return oceanHeight(x, z);
   if (style === "forest") return forestHeight(x, z);
+  if (style === "pyramids") return pyramidsHeight(x, z);
   return coastalHeight(x, z);
 }
 
@@ -41,6 +42,44 @@ function oceanHeight(x: number, z: number): number {
   // Cliffs at the edge of sight.
   const r = Math.hypot(x, z);
   h += smoothstep(620, 900, r) * (25 + ridged(x / 130, z / 130, 4, 707) * 70);
+  return h;
+}
+
+/**
+ * Pyramids: where they stand (centre, base side and height in m). Square,
+ * facing the four points of the compass; the ground under each is levelled
+ * to PYRAMID_PLATEAU. One great pyramid in the infield, the rest in groups
+ * out in the desert.
+ */
+export const PYRAMID_SITES: { x: number; z: number; base: number; height: number }[] = [
+  { x: 30, z: -70, base: 136, height: 88 },
+  { x: -130, z: 700, base: 230, height: 146 },
+  { x: 175, z: 770, base: 200, height: 128 },
+  { x: 390, z: 835, base: 104, height: 66 },
+  { x: 470, z: 700, base: 46, height: 30 },
+  { x: 530, z: 700, base: 46, height: 30 },
+  { x: 760, z: -380, base: 150, height: 96 },
+  { x: -720, z: -330, base: 120, height: 76 },
+  { x: -640, z: -470, base: 48, height: 31 },
+];
+export const PYRAMID_PLATEAU = 15;
+
+/**
+ * Golden dunes: long wavy ridges with a gentle windward side and a steep lee,
+ * high sand seas on the horizon, flat stony ground under the pyramids.
+ */
+function pyramidsHeight(x: number, z: number): number {
+  let h = 13 + fbm(x / 260, z / 260, 4, 901) * 12;
+  const w = x * 0.8 + z * 0.6 + fbm(x / 140, z / 140, 3, 903) * 90;
+  const f = w / 72 - Math.floor(w / 72);
+  const ridge = f < 0.72 ? f / 0.72 : (1 - f) / 0.28;
+  h += smoothstep(0, 1, ridge) * (1.5 + fbm(x / 110, z / 110, 2, 905) * 6);
+  const r = Math.hypot(x, z);
+  h += smoothstep(560, 920, r) * (25 + fbm(x / 190, z / 190, 4, 907) * 95);
+  for (const p of PYRAMID_SITES) {
+    const d = Math.max(Math.abs(x - p.x), Math.abs(z - p.z));
+    h = lerp(PYRAMID_PLATEAU, h, smoothstep(p.base / 2 + 12, p.base / 2 + 75, d));
+  }
   return h;
 }
 
@@ -235,7 +274,7 @@ export function buildTerrain(scene: Scene, def: TrackDef, spline: TrackSpline, r
   const colors = new Float32Array((res + 1) * (res + 1) * 4);
   const polar = env.terrain === "antarctic";
   // Patches of another colour: bare snow, ash, dry grass, or the brown floor of the forest (needles and leaves).
-  const dry: [number, number, number] = polar ? [0.74, 0.84, 0.94] : env.terrain === "volcano" ? [0.08, 0.07, 0.065] : env.terrain === "forest" ? [0.3, 0.22, 0.12] : [0.62, 0.55, 0.34];
+  const dry: [number, number, number] = polar ? [0.74, 0.84, 0.94] : env.terrain === "volcano" ? [0.08, 0.07, 0.065] : env.terrain === "forest" ? [0.3, 0.22, 0.12] : env.terrain === "pyramids" ? [0.94, 0.8, 0.56] : [0.62, 0.55, 0.34];
   for (let k = 0; k < (res + 1) * (res + 1); k++) {
     const x = positions[k * 3];
     const y = positions[k * 3 + 1];
@@ -266,6 +305,13 @@ export function buildTerrain(scene: Scene, def: TrackDef, spline: TrackSpline, r
       const band = 0.85 + 0.25 * Math.sin(y * 0.9 + n * 2);
       const k = 1 + (band - 1) * clamp(rock, 0, 1);
       c = [c[0] * k, c[1] * k, c[2] * k];
+    }
+    if (env.terrain === "pyramids") {
+      // Stony, darker ground under the pyramids; wind-blown streaks on the dunes.
+      let stone = 0;
+      for (const p of PYRAMID_SITES) stone = Math.max(stone, smoothstep(p.base / 2 + 40, p.base / 2 + 5, Math.max(Math.abs(x - p.x), Math.abs(z - p.z))));
+      const streak = 0.94 + 0.1 * Math.sin((x * 0.8 + z * 0.6) / 9 + n * 4);
+      c = [lerp(c[0] * streak, 0.66, stone * 0.6), lerp(c[1] * streak, 0.55, stone * 0.6), lerp(c[2] * streak, 0.4, stone * 0.6)];
     }
     if (env.terrain === "forest") {
       // Away from the road the hills are covered in forest: seen from the

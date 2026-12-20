@@ -33,7 +33,7 @@ if (deployed) url = `${deployed.replace(/\/$/, "")}/?quality=low`;
 else {
   mp = await startServer(0);
   const mpUrl = `ws://127.0.0.1:${mp.server.address().port}`;
-  vite = await createServer({ root, server: { port: 5198, strictPort: false }, logLevel: "error" });
+  vite = await createServer({ root, server: { port: 5198, strictPort: false, hmr: false, watch: null }, logLevel: "error" });
   await vite.listen();
   url = `${vite.resolvedUrls.local[0]}?quality=low&server=${encodeURIComponent(mpUrl)}`;
 }
@@ -147,6 +147,14 @@ try {
     await a.page.waitForFunction((name) => [...document.querySelectorAll(".lobby-players li")].some((li) => li.textContent.includes("Bravo") && li.textContent.includes(name) && li.textContent.includes("⚡")), locked.name, { timeout: 5000 });
   });
   console.log("bravo's car:", locked?.name, locked?.id);
+  await step("the host's Start waits until bravo presses Ready", async () => {
+    if (!(await a.page.isDisabled(".lobby .btn.primary:not(.ready-btn)"))) throw new Error("Start works before bravo is ready");
+    if (await a.page.isVisible(".ready-btn")) throw new Error("the host has a Ready button");
+    await b.page.click(".ready-btn");
+    await a.page.waitForFunction(() => !document.querySelector(".lobby .btn.primary:not(.ready-btn)").disabled, null, { timeout: 5000 });
+    if (!(await a.page.isVisible(".lobby-ready.on"))) throw new Error("alpha does not see bravo ready");
+    if (!(await b.page.textContent(".ready-btn")).includes("✓")) throw new Error("bravo's button does not show ready");
+  });
   await a.shot("lobby");
   await b.shot("lobby");
   await step("host starts, both get to the green light", async () => {
@@ -291,6 +299,10 @@ try {
     }
     await a.page.waitForFunction(() => document.querySelectorAll(".lobby-players li").length === 2);
     await a.page.selectOption('[data-k="laps"]', "1");
+    // A new race undoes Ready: bravo presses it once the laps are set.
+    await b.page.waitForFunction(() => /1 lap\b/.test(document.querySelector(".lobby-race")?.textContent ?? ""));
+    await b.page.click(".ready-btn");
+    await a.page.waitForFunction(() => !document.querySelector(".lobby .btn.primary:not(.ready-btn)").disabled, null, { timeout: 5000 });
     await a.page.getByText("Start race", { exact: true }).click();
     await Promise.all([a, b].map((p) => p.page.waitForFunction(() => window.romanRace.session?.phase === "racing", null, { timeout: 120000 })));
     const kinds = await Promise.all([a, b].map((p) => p.page.evaluate(() => [window.romanRace.session.weapons?.kind ?? null, getComputedStyle(document.querySelector(".hud-weapon")).display])));

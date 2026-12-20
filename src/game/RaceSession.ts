@@ -14,6 +14,7 @@ import { BURN_TIME, LavaDrops } from "./LavaDrops";
 import { Popcorn } from "./Popcorn";
 import { OceanLeaks } from "./OceanLeaks";
 import { Asteroids } from "./Asteroids";
+import { FallingRocks, type RockHit } from "./FallingRocks";
 import { ARRIVAL_DIST, BUBBLE_DIST } from "../tracks/Space";
 import { Weapons, hitsAll, type WeaponId } from "./Weapons";
 import { weaponFor } from "./WeaponDefs";
@@ -221,6 +222,14 @@ export class RaceSession {
   readonly popcorn: Popcorn | null = null;
   /** The player was slowed by popcorn (`direct`: hit by it, else drove into the heap) */
   onPopcorn: (direct: boolean) => void = () => undefined;
+  /** Pyramids: rocks falling on the road */
+  readonly rocks: FallingRocks | null = null;
+  /** The player was slowed by a rock (hit by a falling one, or ran into a boulder) */
+  onRock: (how: RockHit) => void = () => undefined;
+  /** Pyramids: the player drove onto a drift of sand */
+  onSand: () => void = () => undefined;
+  private sandTimer = 0;
+  private onSandBefore = false;
   /** Space: the bubble on the Moon carried the player back to the Earth */
   onBubble: () => void = () => undefined;
   readonly replay: ReplayRecorder;
@@ -244,7 +253,20 @@ export class RaceSession {
     this.pickups = new Pickups(world.scene, spline, config.track.key, world.forestLayout?.reserved);
     const env = world.def.environment;
     const undersea = env.waterSurface !== undefined;
-    this.hazards = new Hazards(world.scene, spline, config.track.key, this.pickups.used, world.quality, world.particleTexture, env.lavaLevel === undefined && !undersea && !env.space && !env.sky, !undersea && !env.space && !env.forest && !env.sky);
+    this.hazards = new Hazards(world.scene, spline, config.track.key, this.pickups.used, world.quality, world.particleTexture, env.lavaLevel === undefined && !undersea && !env.space && !env.sky && !env.pyramids, !undersea && !env.space && !env.forest && !env.sky && !env.pyramids);
+    if (env.pyramids) {
+      const rocks = (this.rocks = new FallingRocks(world.scene, spline, world.quality, world.particleTexture));
+      rocks.onHit = (car, how) => {
+        if (!car.isPlayer) return;
+        this.audio.impact(how === "direct" ? 0.9 : 0.75);
+        this.input.rumble(how === "direct" ? 0.85 : 0.7, how === "direct" ? 380 : 300);
+        this.onRock(how);
+      };
+      rocks.onImpact = (p) => {
+        const d = Vector3.Distance(p, world.camera.camera.position);
+        if (d < 100) this.audio.asteroid(0.8 * (1 - d / 100));
+      };
+    }
     if (env.sky) {
       const pop = (this.popcorn = new Popcorn(world.scene, spline, world.quality, world.particleTexture));
       pop.onHit = (car, direct) => {
@@ -1300,12 +1322,23 @@ export class RaceSession {
     let offroad = 0;
     for (const wh of pv.wheels) if (wh.grounded && SURFACES[wh.surface].roughness > 0.03) offroad += 0.25;
     this.audio.updateRaceLayers(pv.absSpeed, pv.slideAmount, offroad);
+    // Pyramids: tell the player once when they first drive onto sand (then not again for a while).
+    if (w.sand) {
+      const onSand = pv.wheels.some((wh) => wh.grounded && wh.surface === "sandRoad");
+      this.sandTimer -= dt;
+      if (onSand && !this.onSandBefore && this.sandTimer <= 0 && pv.absSpeed > 8 && this.phase === "racing") {
+        this.sandTimer = 6;
+        this.onSand();
+      }
+      this.onSandBefore = onSand;
+    }
     this.ghost?.update(this.time - this.ghostLapStart);
     this.pickups.update(dt, this.time);
     this.hazards.update(dt);
     this.lava?.update(dt, this.runningCars, this.player, this.phase === "racing");
     this.popcorn?.update(dt, this.runningCars, this.player, this.phase === "racing");
     this.asteroids?.update(dt, this.runningCars, this.player, this.phase === "racing");
+    this.rocks?.update(dt, this.runningCars, this.player, this.phase === "racing");
     this.leaks?.update(dt, this.runningCars, this.phase === "racing");
     this.weapons?.update(dt);
     for (const w of this.remoteWeapons.values()) w.update(dt);
@@ -1346,6 +1379,7 @@ export class RaceSession {
     this.popcorn?.dispose();
     this.leaks?.dispose();
     this.asteroids?.dispose();
+    this.rocks?.dispose();
     this.audio.stopRaceLayers();
   }
 }

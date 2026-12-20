@@ -22,7 +22,7 @@ const SIZES = {
 };
 const only = process.argv.slice(2);
 
-const server = await createServer({ root, server: { port: 5199, strictPort: false }, logLevel: "error" });
+const server = await createServer({ root, server: { port: 5199, strictPort: false, hmr: false, watch: null }, logLevel: "error" });
 await server.listen();
 const browser = await chromium.launch({ executablePath: exe, headless: true, args: ["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist"] });
 let failed = 0;
@@ -104,7 +104,7 @@ for (const [name, opts] of Object.entries(SIZES).filter(([n]) => !only.length ||
       weapons: true,
       locked: true,
     };
-    g.menus.showLobby({ room, you: "me", carId, preview: (id) => g.previewCar(id), changeSetup: () => {}, changeCar: () => {}, changeMe: () => {}, start: () => {}, leave: () => {} });
+    g.menus.showLobby({ room, you: "me", carId, preview: (id) => g.previewCar(id), changeSetup: () => {}, changeCar: () => {}, changeMe: () => {}, ready: () => {}, start: () => {}, leave: () => {} });
   });
   await look("lobby");
   await click(".lobby-loadout .pick-btn");
@@ -118,7 +118,7 @@ for (const [name, opts] of Object.entries(SIZES).filter(([n]) => !only.length ||
     const carId = g.save.data.garage.selected;
     g.menus.showLobby({
       room: { code: "ABCD", name: "Colosseo", hostId: "b", players: [{ id: "me", name: "Rus", carId, paint: "#c02020" }, { id: "b", name: "Bravo", carId, paint: "#2050c0" }], setup: { trackKey: "volcano_cratere", laps: 3, timeOfDay: "noon", weather: "clear" }, cars: "owned", weapons: false, locked: false },
-      you: "me", carId, preview: (id) => g.previewCar(id), changeSetup: () => {}, changeCar: () => {}, changeMe: () => {}, start: () => {}, leave: () => {},
+      you: "me", carId, preview: (id) => g.previewCar(id), changeSetup: () => {}, changeCar: () => {}, changeMe: () => {}, ready: () => {}, start: () => {}, leave: () => {},
     });
   });
   await look("lobby-guest");

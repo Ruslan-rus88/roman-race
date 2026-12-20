@@ -85,7 +85,7 @@ export interface CarDef {
   price: number;
   unlockLevel: number;
   /** Special bodies with their own extra parts */
-  special?: "monster" | "shark" | "bat" | "sport" | "tractor" | "forklift" | "mixer" | "roller" | "firetruck" | "party";
+  special?: "monster" | "shark" | "bat" | "sport" | "tractor" | "forklift" | "mixer" | "roller" | "firetruck" | "party" | "tank";
   /** Only the player can drive it: never on the AI grid, outside the class balance */
   playerOnly?: boolean;
   /** A mystery car: a black silhouette in the Garage until it is bought */
@@ -966,6 +966,58 @@ export const CARS: CarDef[] = [
     special: "party",
     playerOnly: true,
     raceNumber: 1,
+  },
+  {
+    // A battle tank on treads: heavy, slow to stop and very hard to push
+    // around. Its cannon fires the Rocket (its own weapon).
+    id: "tank",
+    name: "Tank",
+    tagline: "Armoured tank on steel treads with a turret and a long cannon. Medium speed, but nothing pushes it around, and its rocket wrecks the car ahead.",
+    carClass: "C",
+    drive: "AWD",
+    mass: 7000,
+    frontWeight: 0.5,
+    cogHeight: 0.85,
+    wheelbase: 3.7,
+    track: 2.5,
+    wheelRadius: 0.45,
+    wheelWidth: 0.5,
+    maxSteer: 0.55,
+    suspension: { restLength: 0.25, springFront: 190000, springRear: 190000, damperBump: 15000, damperRebound: 20000, antiRollFront: 120000, antiRollRear: 120000 },
+    tires: { mu: 1.12, rearLateral: 1.0 },
+    aero: { cdA: 3.1, clA: 0, frontBalance: 0.5 },
+    brakes: { torque: 14000, frontBias: 0.5, handbrakeTorque: 14000 },
+    engine: {
+      idleRpm: 650,
+      redlineRpm: 2900,
+      torqueCurve: [[650, 2300], [1200, 3700], [1800, 4000], [2400, 3600], [3000, 3000]],
+      engineBrakeNm: 800,
+    },
+    gearbox: { ratios: [4.4, 3.0, 2.15, 1.6, 1.22, 0.98, 0.8], reverse: 4.4, finalDrive: 2.95, shiftTime: 0.25, efficiency: 0.86 },
+    body: {
+      length: 6.3,
+      width: 2.2,
+      rideHeight: 0.45,
+      top: [[0, 1.2], [0.03, 1.38], [0.78, 1.42], [0.96, 1.05], [1, 0.9]],
+      plan: [[0, 0.94], [0.03, 1], [0.96, 1], [1, 0.9]],
+      flare: 0,
+      fenderRise: 0,
+      tumblehome: 0.04,
+      cabin: { start: 0.38, end: 0.68, roofStart: 0.42, roofEnd: 0.64, roofHeight: 1.72, width: 0.55 },
+      wing: "none",
+      hoodVents: false,
+      exhausts: 0,
+      livery: "band",
+      collision: { bottom: 0.4, width: 3.1 },
+    },
+    colors: { paint: "#5b6b2e", accent: "#2f3a1c", rim: "#3a3d42", caliper: "#333333" },
+    stats: { topSpeedKmh: 212, zeroTo100: 5.4 },
+    cylinders: 12,
+    price: 16000,
+    unlockLevel: 4,
+    special: "tank",
+    playerOnly: true,
+    knockback: 0.8,
   },
 ];
 

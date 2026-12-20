@@ -26,7 +26,7 @@ export interface EnvironmentDef {
   /** Sea level (m), or null for no water */
   seaLevel: number | null;
   /** Terrain style */
-  terrain: "coastal" | "alpine" | "desert" | "hills" | "antarctic" | "volcano" | "ocean" | "space" | "forest" | "sky";
+  terrain: "coastal" | "alpine" | "desert" | "hills" | "antarctic" | "volcano" | "ocean" | "space" | "forest" | "sky" | "pyramids";
   description: string;
   grassColor: [number, number, number];
   rockColor: [number, number, number];
@@ -78,6 +78,12 @@ export interface EnvironmentDef {
    * on the road. Its own light (the setting sun).
    */
   sky?: boolean;
+  /**
+   * Pyramids: golden dunes with pyramids, sphinxes and statues of the
+   * pharaohs; eagles in the sky, rocks falling on the road and drifts of
+   * sand across it.
+   */
+  pyramids?: boolean;
 }
 
 /** The map lights itself (volcano, ocean): no time of day or weather to pick. */
@@ -286,6 +292,25 @@ export const UNICORNS: EnvironmentDef = {
   sky: true,
 };
 
+export const PYRAMIDS: EnvironmentDef = {
+  id: "pyramids",
+  name: "Pyramids",
+  description: "Golden dunes under the pyramids: sphinxes, statues of the pharaohs, palms and eagles overhead.",
+  seaLevel: null,
+  terrain: "pyramids",
+  grassColor: [0.86, 0.68, 0.42],
+  rockColor: [0.72, 0.56, 0.36],
+  sandColor: [0.9, 0.76, 0.5],
+  fogDensity: 0.0006,
+  vegetation: 0.7,
+  ruins: false,
+  flora: { palm: 0.8, shrub: 0.25, grass: 0.25, rock: 0.7 },
+  dryness: 1,
+  snowLine: 9999,
+  weathers: ["clear", "cloudy"],
+  pyramids: true,
+};
+
 /** Via Marina: start on the seafront, climb into the hills, sweep back down. ~3.1 km. */
 const VIA_MARINA: TrackControlPoint[] = [
   { x: -200, z: -300, y: 12 },
@@ -489,6 +514,30 @@ const ARCOBALENO: TrackControlPoint[] = [
   { x: -352, z: -254, y: 161, width: 14 },
 ];
 
+/**
+ * Via dei Faraoni: through the gate of the colossi, along the avenue of the
+ * pharaohs, round the great pyramid in the infield and back over the dunes. ~2.7 km.
+ */
+const FARAONI: TrackControlPoint[] = [
+  { x: -250, z: -300, y: 14 },
+  { x: 30, z: -320, y: 14 },
+  { x: 260, z: -296, y: 15 },
+  { x: 376, z: -196, y: 16.5, width: 14 },
+  { x: 392, z: -50, y: 18 },
+  { x: 318, z: 46, y: 19.5 },
+  { x: 360, z: 168, y: 20.5 },
+  { x: 262, z: 290, y: 20, width: 13 },
+  { x: 110, z: 268, y: 19 },
+  { x: 30, z: 168, y: 17.5 },
+  { x: -84, z: 212, y: 17 },
+  { x: -206, z: 312, y: 17.5 },
+  { x: -346, z: 246, y: 17, width: 13 },
+  { x: -392, z: 104, y: 16.5 },
+  { x: -306, z: 6, y: 16 },
+  { x: -384, z: -122, y: 15 },
+  { x: -352, z: -254, y: 14.5, width: 14 },
+];
+
 const reverse = (pts: TrackControlPoint[]) => [pts[0], ...pts.slice(1).reverse()];
 
 /** Every road is this much wider than its layout says (more room to overtake) */
@@ -519,13 +568,15 @@ export const TRACKS: TrackDef[] = [
   track("volcano", "volcano_cratere_rev", "Cratere", "Reverse", "The crater the other way round, against the flow of the lava.", VOLCANO, reverse(CRATERE), "night", 13, 8),
   track("ocean", "ocean_abisso", "Abisso", "Grand Prix", "Race through a glass tube on the sea bed. Sharks overhead, leaks in the roof, fish on the road.", OCEAN, ABISSO, "noon", 13, 8),
   track("ocean", "ocean_abisso_rev", "Abisso", "Reverse", "The tube the other way round: the hairpin comes first.", OCEAN, reverse(ABISSO), "noon", 13, 8),
+  track("pyramids", "pyramids_faraoni", "Via dei Faraoni", "Grand Prix", "Through the gate of the colossi and round the great pyramid. Rocks fall on the road and sand drifts across it.", PYRAMIDS, FARAONI, "noon", 13, 8),
+  track("pyramids", "pyramids_faraoni_rev", "Via dei Faraoni", "Reverse", "The pharaohs' road the other way round, the low sun on the dunes.", PYRAMIDS, reverse(FARAONI), "sunset", 13, 8),
   // One way only: from the Earth to the Moon.
   track("unicorns", "unicorns_arcobaleno", "Arcobaleno", "Grand Prix", "A road in the sunset sky over a sea of clouds, under a rainbow, with flying unicorns. Watch out for the popcorn!", UNICORNS, ARCOBALENO, "sunset", 13, 8),
   track("unicorns", "unicorns_arcobaleno_rev", "Arcobaleno", "Reverse", "The sky road the other way round, the sun in your eyes.", UNICORNS, reverse(ARCOBALENO), "sunset", 13, 8),
   track("space", "space_luna", "Earth to Moon", "Grand Prix", "Launch from the Earth, climb past Mars, Saturn and Jupiter and land on the Moon. Asteroids fall on the road.", SPACE, SPACE_ROAD, "noon", 13, 8),
 ];
 
-export const ENVIRONMENTS: EnvironmentDef[] = [COASTAL, HILLS, DESERT, ALPINE, ANTARCTIC, VOLCANO, OCEAN, FOREST, SPACE, UNICORNS];
+export const ENVIRONMENTS: EnvironmentDef[] = [COASTAL, HILLS, DESERT, ALPINE, ANTARCTIC, VOLCANO, OCEAN, FOREST, PYRAMIDS, SPACE, UNICORNS];
 
 export function getTrack(key: string): TrackDef {
   return TRACKS.find((t) => t.key === key) ?? TRACKS[0];

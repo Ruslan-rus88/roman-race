@@ -133,6 +133,11 @@ export class NetClient {
     this.send({ t: "player", player });
   }
 
+  /** Ready (or not) for the next race */
+  setReady(ready: boolean): void {
+    this.send({ t: "ready", ready });
+  }
+
   setup(setup: RaceSetup): void {
     this.send({ t: "setup", setup });
   }
