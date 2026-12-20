@@ -239,3 +239,37 @@ describe("room codes picked by the host", () => {
     expect((await b.next("error")).message).toMatch(/4 letters/);
   });
 });
+
+describe("weapon shots", () => {
+  it("passes a fire shot to everyone else in the room, at a player of the room only, once per 5 s", async () => {
+    const url = await server();
+    const a = await client(url);
+    const b = await client(url);
+    const c = await client(url);
+    const out = await client(url);
+    a.send({ t: "create", player: player("Ann") });
+    const code = (await a.next("room")).room.code;
+    b.send({ t: "join", code, player: player("Ben") });
+    await b.next("room");
+    c.send({ t: "join", code, player: player("Cat") });
+    await c.next("room");
+
+    a.send({ t: "shot", k: "fire", to: b.id });
+    const atB = await b.next("shot");
+    expect(atB).toEqual({ t: "shot", id: a.id, k: "fire", to: b.id });
+    // The others see it fly too.
+    expect((await c.next("shot")).to).toBe(b.id);
+
+    // Too soon after the last one, at someone outside the room, at yourself, or another weapon: dropped.
+    a.send({ t: "shot", k: "fire", to: c.id });
+    b.send({ t: "shot", k: "fire", to: out.id });
+    b.send({ t: "shot", k: "fire", to: b.id });
+    b.send({ t: "shot", k: "ice", to: a.id } as unknown as ClientMsg);
+    await new Promise((r) => setTimeout(r, 100));
+    expect([a, b, c, out].some((x) => x.inbox.some((m) => m.t === "shot"))).toBe(false);
+
+    // A first shot of another player goes through.
+    c.send({ t: "shot", k: "fire", to: a.id });
+    expect((await a.next("shot")).id).toBe(c.id);
+  });
+});

@@ -1,6 +1,6 @@
-import type { CarSnapshot, ClientMsg, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo, ServerMsg } from "../../server/protocol";
+import type { CarSnapshot, ClientMsg, NetWeapon, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo, ServerMsg } from "../../server/protocol";
 
-export type { CarSnapshot, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo } from "../../server/protocol";
+export type { CarSnapshot, NetWeapon, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo } from "../../server/protocol";
 
 /**
  * Where the multiplayer server is: `?server=wss://…` in the URL, else the
@@ -35,6 +35,8 @@ export class NetClient {
   onRoom: (room: RoomInfo) => void = () => undefined;
   onStart: (setup: RaceSetup, grid: PlayerInfo[]) => void = () => undefined;
   onState: (id: string, s: CarSnapshot) => void = () => undefined;
+  /** Player `from` threw a weapon at player `to` (maybe you) */
+  onShot: (from: string, kind: NetWeapon, to: string) => void = () => undefined;
   onError: (message: string) => void = () => undefined;
   /** The connection dropped (not called after close()) */
   onClose: () => void = () => undefined;
@@ -121,6 +123,11 @@ export class NetClient {
     this.send({ t: "state", s });
   }
 
+  /** Tells the others you threw a weapon at player `to`. */
+  sendShot(kind: NetWeapon, to: string): void {
+    this.send({ t: "shot", k: kind, to });
+  }
+
   /** Leaves the room and disconnects. */
   close(): void {
     if (this.closed) return;
@@ -149,6 +156,9 @@ export class NetClient {
         break;
       case "state":
         this.onState(msg.id, msg.s);
+        break;
+      case "shot":
+        this.onShot(msg.id, msg.k, msg.to);
         break;
       case "pong":
         this.clockSample(msg.c, msg.s);

@@ -49,6 +49,7 @@ const WEAPON_HIT_TEXT: Record<WeaponId, (name: string) => string> = {
   electro: (n) => `⚡ ${n} is shocked!`,
   dabcha: () => "🕺 Dabcha! Everybody dance!",
   snow: (n) => `❄️ ${n} is buried in snow!`,
+  human: (n) => `🏃 ${n} is a human now! Run!`,
 };
 
 export class Game {
@@ -447,6 +448,9 @@ export class Game {
     net.onState = (id, s) => {
       if (this.session?.config.online) this.session.receiveRemote(id, s);
     };
+    net.onShot = (from, _kind, to) => {
+      if (this.session?.config.online) this.session.receiveShot(from, to);
+    };
     net.onClose = () => {
       if (this.net !== net) return;
       this.net = null;
@@ -511,6 +515,9 @@ export class Game {
     const s = this.session;
     if (!s || s.config !== config || this.net !== net) return;
     s.onSnapshot = (snap) => net.sendState(snap);
+    s.onShot = (kind, to) => {
+      if (kind === "fire") net.sendShot(kind, to);
+    };
     net.loaded();
     if (net.raceTime() === null) this.hud?.message("Waiting for the other players…", 2.5);
   }
@@ -744,7 +751,8 @@ export class Game {
     // Weapons are for races against opponents.
     const versus = (config.mode === "race" || config.mode === "elimination") && config.opponents > 0;
     // A car's own weapon (the gRSport cannon) only goes with that car.
-    config.weapon = versus ? weaponFor(this.save.data.settings.weapon, config.carId) : undefined;
+    // Online races: Fire for everyone.
+    config.weapon = config.online ? "fire" : versus ? weaponFor(this.save.data.settings.weapon, config.carId) : undefined;
     this.activity = activity;
     this.lastConfig = config;
     await this.ensureWorld(config.track.key, config.timeOfDay, config.weather);
@@ -816,8 +824,14 @@ export class Game {
       this.hud?.message(WEAPON_HIT_TEXT[kind](name), 1.8);
       this.audio.weaponHit(kind);
     };
+    session.onHitByPlayer = (kind, shooter) => {
+      this.hud?.message(`🔥 ${shooter} set you on fire!`, 1.8);
+      this.audio.weaponHit(kind);
+      this.input.rumble(0.7, 350);
+    };
     session.onWeaponEnd = (kind) => {
       if (kind === "ice") this.audio.iceBreak();
+      else if (kind === "human") this.audio.weaponPoof();
     };
     session.onEliminated = (name, isPlayer) => {
       this.hud?.message(isPlayer ? "You are eliminated!" : `${name} is eliminated`, 2.6);

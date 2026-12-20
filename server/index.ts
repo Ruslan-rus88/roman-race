@@ -92,6 +92,8 @@ export function cleanSnapshot(s: unknown): CarSnapshot | null {
 export const MAX_PLAYERS = 8;
 /** The green light comes this long after everyone has loaded (holds the 3.6 s countdown plus latency) */
 export const GO_DELAY_MS = 4500;
+/** The least time between two weapon shots of one player (ms): the game charges the weapon in 10 s */
+export const SHOT_INTERVAL_MS = 5000;
 /** Players still loading after this long are left behind */
 const LOAD_TIMEOUT_MS = 45_000;
 const HEARTBEAT_MS = 15_000;
@@ -108,6 +110,8 @@ interface Client {
   /** Messages in the current second, and when that second started */
   msgCount: number;
   msgWindow: number;
+  /** When this client last threw a weapon (ms) */
+  lastShot: number;
 }
 
 interface Room {
@@ -316,12 +320,23 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
         for (const x of r.clients) if (x !== c && x.ws.readyState === x.ws.OPEN) x.ws.send(out);
         return;
       }
+      case "shot": {
+        // Fire only, at another player of the room, and not more often than
+        // the weapon can charge (10 s in the game; some slack for lag).
+        const now = Date.now();
+        if (!r || msg.k !== "fire" || typeof msg.to !== "string" || msg.to === c.id || !r.clients.some((x) => x.id === msg.to)) return;
+        if (now - c.lastShot < SHOT_INTERVAL_MS) return;
+        c.lastShot = now;
+        const out = JSON.stringify({ t: "shot", id: c.id, k: "fire", to: msg.to } satisfies ServerMsg);
+        for (const x of r.clients) if (x !== c && x.ws.readyState === x.ws.OPEN) x.ws.send(out);
+        return;
+      }
     }
   };
 
   wss.on("connection", (ws, req) => {
     const ip = clientIp(req);
-    const c: Client = { ws, id: randomUUID().slice(0, 8), player: null, room: null, alive: true, ip, msgCount: 0, msgWindow: Date.now() };
+    const c: Client = { ws, id: randomUUID().slice(0, 8), player: null, room: null, alive: true, ip, msgCount: 0, msgWindow: Date.now(), lastShot: 0 };
     clients.set(ws, c);
     perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
     log(`connect ${maskIp(ip)} (${clients.size} open, ${rooms.size} rooms)`);

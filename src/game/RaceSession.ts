@@ -92,6 +92,8 @@ export interface OnlineRace {
 
 /** Physics steps between two states sent to the other players (120 Hz / 6 = 20 a second) */
 const SNAPSHOT_STEPS = 6;
+/** Online: how long a weapon hit holds a car (s) */
+const ONLINE_EFFECT_TIME = 2;
 
 export interface RaceCar {
   id: string;
@@ -187,6 +189,10 @@ export class RaceSession {
   onBoost: () => void = () => undefined;
   /** The player's weapon hit a car / its effect wore off */
   onWeaponHit: (kind: WeaponId, target: string) => void = () => undefined;
+  /** Online: another player's weapon hit this player's car */
+  onHitByPlayer: (kind: WeaponId, shooter: string) => void = () => undefined;
+  /** Online: the player threw their weapon at another player (send it to them) */
+  onShot: ((kind: WeaponId, targetNetId: string) => void) | null = null;
   onWeaponEnd: (kind: WeaponId) => void = () => undefined;
   /** Null when the player races without one (solo modes, no weapon picked) */
   readonly weapons: Weapons | null = null;
@@ -295,8 +301,14 @@ export class RaceSession {
       };
     }
     if (config.weapon && !solo) {
-      const w = (this.weapons = new Weapons(world.scene, config.weapon, world.quality, world.particleTexture));
-      w.onHit = (car) => this.onWeaponHit(w.kind, car.name);
+      // Online, a hit holds a car for a short moment only.
+      const w = (this.weapons = new Weapons(world.scene, config.weapon, world.quality, world.particleTexture, config.online ? ONLINE_EFFECT_TIME : undefined));
+      w.onHit = (car) => {
+        if (!car.isPlayer) this.onWeaponHit(w.kind, car.name);
+      };
+      w.onHitBy = (car, source) => {
+        if (car.isPlayer) this.onHitByPlayer(w.kind, source.name);
+      };
       w.onEnd = () => this.onWeaponEnd(w.kind);
       w.onDance = (on) => (on ? this.onWeaponHit(w.kind, "") : this.onWeaponEnd(w.kind));
       w.normalSpeed = (car) => Math.min(world.line.speedAt(car.state.trackIndex), car.def.stats.topSpeedKmh / 3.6);
@@ -1118,7 +1130,24 @@ export class RaceSession {
     const target = this.weaponTarget;
     if (!target) return "noTarget";
     w.fire(this.player, target);
+    if (target.remote) this.onShot?.(w.kind, target.remote.netId);
     return "fired";
+  }
+
+  /**
+   * Online: player `from` threw their weapon at player `to` (this player or
+   * another one). It flies here too; when it lands on this player's car, the
+   * car is held.
+   */
+  receiveShot(from: string, to: string): void {
+    const w = this.weapons;
+    const you = this.config.online?.you;
+    if (!w || !you || this.phase !== "racing") return;
+    const car = (id: string) => (id === you ? this.player : this.cars.find((c) => c.remote?.netId === id));
+    const source = car(from);
+    const target = car(to);
+    if (!source || !target || source === target || source.eliminated || target.eliminated || target.finished) return;
+    w.fireFrom(source, target);
   }
 
   /** Fires the booster: a hard push forward for a few seconds. */

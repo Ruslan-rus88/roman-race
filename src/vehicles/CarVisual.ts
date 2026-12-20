@@ -1183,6 +1183,11 @@ export class CarVisual {
     }
   }
 
+  /** The car's paint colour (#rrggbb). */
+  get paint(): string {
+    return this.paintHex;
+  }
+
   private paintSkin(): void {
     this.skinMat.albedoColor = Color3.FromHexString(this.paintHex).toLinearSpace();
   }

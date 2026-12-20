@@ -29,7 +29,7 @@ export const WEAPON_RECHARGE = 10;
 /** How far ahead (m along the track) a target can be */
 export const WEAPON_RANGE = 250;
 /** How long each weapon holds its target (s) */
-const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10, snow: 20 };
+const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10, snow: 20, human: 20 };
 /** Snow: how long the snow keeps falling hard on a buried car, and how long the heap takes to melt away */
 const SNOW_FALL = 3;
 const SNOW_MELT = 0.8;
@@ -39,6 +39,12 @@ const ELECTRO_STRONG = 2.5;
 /** Food: size and slowdown factor */
 const FOOD_SCALE = 3;
 const WIND_TURNS = 3;
+/** Hu-Changer: how fast a human runs (m/s, about 25 km/h), how far one stride takes them (m) and how tall they are */
+const HUMAN_SPEED = 7;
+const HUMAN_STRIDE = 2.2;
+const HUMAN_SCALE = 1.45;
+/** Hu-Changer: how long the change (car into human and back) takes, s */
+const HUMAN_MORPH = 0.3;
 
 interface Shot {
   source: RaceCar;
@@ -46,6 +52,11 @@ interface Shot {
   from: Vector3;
   t: number;
   flight: number;
+  /** The player's own shot (flies the projectile and trail made in advance), else another player's */
+  own: boolean;
+  node: TransformNode;
+  trail: ParticleSystem;
+  trailPos: Vector3;
 }
 
 interface Hit {
@@ -60,8 +71,10 @@ interface Hit {
   smoke: ParticleSystem | null;
   smokePos: Vector3;
   nextArc: number;
-  /** Dabcha: the driver dancing on the roof */
+  /** Dabcha: the driver dancing on the roof; Hu-Changer: the human running in the car's place */
   dancer: Dancer | null;
+  /** Hu-Changer: where the runner is in their stride (radians) */
+  stride: number;
 }
 
 /**
@@ -73,7 +86,7 @@ interface Hit {
 export class Weapons {
   /** 0..1, ready at 1 */
   charge = 0;
-  private shot: Shot | null = null;
+  private readonly shots: Shot[] = [];
   private readonly hits: Hit[] = [];
   private clock = 0;
   private readonly projectile: TransformNode;
@@ -93,11 +106,14 @@ export class Weapons {
   private shotBolt: Bolt | null = null;
   private danceMats: DanceMats | null = null;
   private readonly particleScale: number;
+  private readonly trailLook: { c1: Color4; c2: Color4; dead: Color4; additive: boolean; scale: number };
   /** The target was hit (effect starts) / the effect ended (not called for Dabcha: see onDance) */
   onHit: (car: RaceCar) => void = () => undefined;
   onEnd: (car: RaceCar) => void = () => undefined;
   /** Dabcha: the dance starts / ends */
   onDance: (on: boolean) => void = () => undefined;
+  /** The hit car and the car that threw the weapon */
+  onHitBy: (car: RaceCar, source: RaceCar) => void = () => undefined;
   /** Speed a car would normally drive at its place on the track (m/s): food divides it by 3 */
   normalSpeed: (car: RaceCar) => number = (car) => car.def.stats.topSpeedKmh / 3.6;
 
@@ -106,6 +122,8 @@ export class Weapons {
     readonly kind: WeaponId,
     quality: QualityPreset,
     private readonly particleTexture: Texture,
+    /** How long a hit holds its car (s): the weapon's own time when not given (online races are shorter) */
+    private readonly effectTime?: number,
   ) {
     this.particleScale = Math.max(0.3, quality.particles);
     const own = <T extends { dispose(): void }>(x: T): T => {
@@ -122,19 +140,51 @@ export class Weapons {
       ice: [new Color4(0.85, 0.95, 1, 0.9), new Color4(0.55, 0.8, 1, 0.8), new Color4(0.6, 0.85, 1, 0)],
       electro: [new Color4(1, 0.97, 0.65, 1), new Color4(1, 0.8, 0.12, 0.9), new Color4(0.6, 0.35, 0, 0)],
       dabcha: [new Color4(1, 0.25, 0.6, 1), new Color4(0.25, 0.85, 1, 1), new Color4(1, 0.9, 0.2, 0)],
+      // Magic sparkles: violet and pink, fading to white.
+      human: [new Color4(0.75, 0.45, 1, 1), new Color4(1, 0.5, 0.9, 0.9), new Color4(1, 1, 1, 0)],
       // Powder snow, a little blue in the shade.
       snow: [new Color4(1, 1, 1, 0.95), new Color4(0.82, 0.9, 1, 0.85), new Color4(0.9, 0.95, 1, 0)],
     };
     const [c1, c2, dead] = colors[kind];
-    const additive = kind === "fire" || kind === "ice" || kind === "electro";
+    const additive = kind === "fire" || kind === "ice" || kind === "electro" || kind === "human";
     const burstColors = colors[kind];
     const burstAdditive = additive;
     const scale = Math.max(0.3, quality.particles);
 
     // Trail behind the projectile.
-    const tr = own(new ParticleSystem("weaponTrail", Math.round(260 * scale) + 40, scene));
-    tr.particleTexture = particleTexture;
-    tr.emitter = this.trailPos;
+    this.trailLook = { c1, c2, dead, additive, scale };
+    this.trail = own(this.makeTrail(this.trailPos));
+
+    // Burst on impact (and when the ice breaks).
+    const b = own(new ParticleSystem("weaponBurst", Math.round(500 * scale) + 60, scene));
+    b.particleTexture = particleTexture;
+    b.emitter = this.burstPos;
+    b.minEmitBox = new Vector3(-1, 0, -1.6);
+    b.maxEmitBox = new Vector3(1, 1.2, 1.6);
+    b.minSize = kind === "ice" ? 0.08 : kind === "snow" ? 0.3 : 0.15;
+    b.maxSize = kind === "ice" ? 0.22 : kind === "snow" ? 1.0 : 0.5;
+    b.minLifeTime = 0.4;
+    b.maxLifeTime = 1.1;
+    b.minEmitPower = 3;
+    b.maxEmitPower = 9;
+    b.direction1 = new Vector3(-1, 0.6, -1);
+    b.direction2 = new Vector3(1, 2, 1);
+    b.gravity = new Vector3(0, kind === "fire" ? 2 : kind === "wind" || kind === "human" ? 0 : kind === "snow" ? -5 : -12, 0);
+    [b.color1, b.color2, b.colorDead] = burstColors;
+    b.blendMode = burstAdditive ? ParticleSystem.BLENDMODE_ADD : ParticleSystem.BLENDMODE_STANDARD;
+    b.emitRate = 0;
+    b.manualEmitCount = 0;
+    b.start();
+    this.burst = b;
+  }
+
+  /** A trail of particles behind a projectile, emitted at `emitter` (started, emitting nothing until a shot flies). */
+  private makeTrail(emitter: Vector3): ParticleSystem {
+    const { c1, c2, dead, additive, scale } = this.trailLook;
+    const kind = this.kind;
+    const tr = new ParticleSystem("weaponTrail", Math.round(260 * scale) + 40, this.scene);
+    tr.particleTexture = this.particleTexture;
+    tr.emitter = emitter;
     tr.minEmitBox = new Vector3(-0.2, -0.2, -0.2);
     tr.maxEmitBox = new Vector3(0.2, 0.2, 0.2);
     tr.minSize = kind === "wind" ? 0.5 : 0.25;
@@ -151,37 +201,16 @@ export class Weapons {
     tr.colorDead = dead;
     tr.blendMode = additive ? ParticleSystem.BLENDMODE_ADD : ParticleSystem.BLENDMODE_STANDARD;
     tr.start();
-    this.trail = tr;
-
-    // Burst on impact (and when the ice breaks).
-    const b = own(new ParticleSystem("weaponBurst", Math.round(500 * scale) + 60, scene));
-    b.particleTexture = particleTexture;
-    b.emitter = this.burstPos;
-    b.minEmitBox = new Vector3(-1, 0, -1.6);
-    b.maxEmitBox = new Vector3(1, 1.2, 1.6);
-    b.minSize = kind === "ice" ? 0.08 : kind === "snow" ? 0.3 : 0.15;
-    b.maxSize = kind === "ice" ? 0.22 : kind === "snow" ? 1.0 : 0.5;
-    b.minLifeTime = 0.4;
-    b.maxLifeTime = 1.1;
-    b.minEmitPower = 3;
-    b.maxEmitPower = 9;
-    b.direction1 = new Vector3(-1, 0.6, -1);
-    b.direction2 = new Vector3(1, 2, 1);
-    b.gravity = new Vector3(0, kind === "fire" ? 2 : kind === "wind" ? 0 : kind === "snow" ? -5 : -12, 0);
-    [b.color1, b.color2, b.colorDead] = burstColors;
-    b.blendMode = burstAdditive ? ParticleSystem.BLENDMODE_ADD : ParticleSystem.BLENDMODE_STANDARD;
-    b.emitRate = 0;
-    b.manualEmitCount = 0;
-    b.start();
-    this.burst = b;
+    return tr;
   }
 
   get ready(): boolean {
     return this.charge >= 1;
   }
 
+  /** The player's own shot is still flying */
   get busy(): boolean {
-    return this.shot !== null;
+    return this.shots.some((s) => s.own);
   }
 
   recharge(dt: number): void {
@@ -205,8 +234,18 @@ export class Weapons {
     return best;
   }
 
-  /** Throws the weapon from `from` at `target`. */
+  /** Throws the player's weapon from `from` at `target`. */
   fire(from: RaceCar, target: RaceCar): void {
+    this.launch(from, target, true);
+    this.charge = 0;
+  }
+
+  /** Another player threw their weapon (online): it flies the same, and the player's own charge is untouched. */
+  fireFrom(from: RaceCar, target: RaceCar): void {
+    this.launch(from, target, false);
+  }
+
+  private launch(from: RaceCar, target: RaceCar, own: boolean): void {
     const p = from.pose.position;
     const fwd = from.pose.forward;
     // Out of the sport cannon's muzzle when the car has one, else just ahead of the nose.
@@ -218,13 +257,16 @@ export class Weapons {
     // Lightning is fast; the others are thrown.
     const flight =
       this.kind === "electro" ? Math.min(0.55, Math.max(0.2, dist / 160)) : this.kind === "snow" ? Math.min(1.1, Math.max(0.45, dist / 80)) : Math.min(1.3, Math.max(0.45, dist / 75));
-    this.shot = { source: from, target, from: start, t: 0, flight };
-    this.charge = 0;
-    this.projectile.position.copyFrom(start);
-    if (this.kind === "snow") this.projectile.lookAt(target.pose.position);
-    this.projectile.setEnabled(true);
-    this.trailPos.copyFrom(start);
-    this.trail.emitRate = this.kind === "wind" ? 90 : this.kind === "electro" ? 220 : this.kind === "snow" ? 200 : 160;
+    // The player's shot flies the projectile made in advance; others get a copy of it.
+    const node = own ? this.projectile : this.projectile.clone(`weapon_${this.kind}_${from.id}`, null)!;
+    const trailPos = own ? this.trailPos : new Vector3();
+    const trail = own ? this.trail : this.makeTrail(trailPos);
+    this.shots.push({ source: from, target, from: start, t: 0, flight, own, node, trail, trailPos });
+    node.position.copyFrom(start);
+    if (this.kind === "snow") node.lookAt(target.pose.position);
+    node.setEnabled(true);
+    trailPos.copyFrom(start);
+    trail.emitRate = this.kind === "wind" ? 90 : this.kind === "electro" ? 220 : this.kind === "snow" ? 200 : 160;
   }
 
   /** Every other car at once (Dabcha): no projectile, the party starts now. */
@@ -242,7 +284,7 @@ export class Weapons {
     this.clock += dt;
     this.fireMat?.setFloat("time", this.clock);
     if (this.windMat?.diffuseTexture) (this.windMat.diffuseTexture as Texture).vOffset = (this.clock * 0.7) % 1;
-    this.updateShot(dt);
+    for (let i = this.shots.length - 1; i >= 0; i--) if (this.updateShot(this.shots[i], dt)) this.shots.splice(i, 1);
     for (let i = this.hits.length - 1; i >= 0; i--) {
       const h = this.hits[i];
       h.t += dt;
@@ -254,9 +296,9 @@ export class Weapons {
     }
   }
 
-  private updateShot(dt: number): void {
-    const s = this.shot;
-    if (!s) return;
+  /** Moves a shot on; true when it has landed (and is done). */
+  private updateShot(s: Shot, dt: number): boolean {
+    const proj = s.node;
     s.t += dt;
     const e = Math.min(1, s.t / s.flight);
     const to = s.target.pose.position.add(new Vector3(0, 0.6, 0));
@@ -264,31 +306,38 @@ export class Weapons {
     const pos = Vector3.Lerp(s.from, to, e);
     pos.y += Math.sin(Math.PI * e) * (this.kind === "electro" ? 0.4 : arc);
     // The snowflake faces where it flies (towards the target) and spins in its plane.
-    if (this.kind === "snow" && Vector3.DistanceSquared(pos, this.projectile.position) > 1e-6) this.projectile.lookAt(pos.scale(2).subtractInPlace(this.projectile.position));
-    if (this.flake) this.flake.rotation.z += dt * 9;
-    this.projectile.position.copyFrom(pos);
-    this.trailPos.copyFrom(pos);
-    if (this.shotBolt) {
+    if (this.kind === "snow" && Vector3.DistanceSquared(pos, proj.position) > 1e-6) proj.lookAt(pos.scale(2).subtractInPlace(proj.position));
+    if (this.flake && s.own) this.flake.rotation.z += dt * 9;
+    proj.position.copyFrom(pos);
+    s.trailPos.copyFrom(pos);
+    if (this.shotBolt && s.own) {
       const src = s.source.pose;
       const a = src.position.add(src.forward.scale(s.source.def.body.length / 2)).addInPlaceFromFloats(0, 0.6, 0);
       setBolt(this.shotBolt, a, pos, 0.25 + Vector3.Distance(a, pos) * 0.04, 0.05);
     }
     // Spin / tumble in flight.
-    const r = this.projectile.rotation;
+    const r = proj.rotation;
     if (this.kind === "food") {
       r.x += dt * 7;
       r.z += dt * 4;
     } else if (this.kind !== "snow") r.y += dt * (this.kind === "wind" ? 14 : 6);
-    if (e < 1) return;
-    this.shot = null;
-    this.projectile.setEnabled(false);
-    this.trail.emitRate = 0;
-    if (this.shotBolt) showBolt(this.shotBolt, false);
-    if (!s.target.eliminated) this.hit(s.target);
+    if (e < 1) return false;
+    if (s.own) {
+      proj.setEnabled(false);
+      s.trail.emitRate = 0;
+      if (this.shotBolt) showBolt(this.shotBolt, false);
+    } else {
+      proj.dispose(false, false);
+      // Let the last of the trail fade.
+      s.trail.disposeOnStop = true;
+      s.trail.stop();
+    }
+    if (!s.target.eliminated) this.hit(s.target, s.source);
+    return true;
   }
 
-  private hit(car: RaceCar): void {
-    const length = EFFECT_TIME[this.kind];
+  private hit(car: RaceCar, source?: RaceCar): void {
+    const length = this.effectTime ?? EFFECT_TIME[this.kind];
     // A car hit again while still under the same effect just gets more time.
     const old = this.hits.find((h) => h.car === car);
     if (old) {
@@ -296,29 +345,36 @@ export class Weapons {
       old.length = length;
     }
     const v = car.vehicle;
-    if (this.kind === "wind") v.stun(length, WIND_TURNS);
-    else if (this.kind !== "food") v.stun(length);
+    // Another player's car is held by that player's own game: here it only gets the look.
+    if (car.remote) {
+      /* nothing to hold */
+    } else if (this.kind === "wind") v.stun(length, WIND_TURNS);
+    else if (this.kind === "human") {
+      v.speedCap = HUMAN_SPEED;
+      v.throttleScale = 0.35;
+    } else if (this.kind !== "food") v.stun(length);
     else {
       v.speedCap = this.foodCap(car);
       v.throttleScale = 1 / FOOD_SCALE;
     }
     if (!hitsAll(this.kind)) {
       this.burstPos.copyFrom(car.pose.position);
-      this.burst.manualEmitCount = this.kind === "wind" ? 120 : this.kind === "snow" ? 420 : 180;
+      this.burst.manualEmitCount = this.kind === "wind" ? 120 : this.kind === "snow" ? 420 : this.kind === "human" ? 300 : 180;
       this.onHit(car);
+      if (source) this.onHitBy(car, source);
     }
     if (old) return;
-    const h: Hit = { car, t: 0, length, node: null, layers: [], bolts: [], smoke: null, smokePos: new Vector3(), nextArc: 0, dancer: null };
+    const h: Hit = { car, t: 0, length, node: null, layers: [], bolts: [], smoke: null, smokePos: new Vector3(), nextArc: 0, dancer: null, stride: 0 };
     this.buildHit(h);
     this.hits.push(h);
   }
 
   private endHit(h: Hit): void {
     const car = h.car;
-    if (this.kind === "ice" || this.kind === "snow") {
-      // The ice breaks / the heap falls apart.
+    if (this.kind === "ice" || this.kind === "snow" || this.kind === "human") {
+      // The ice breaks / the heap falls apart / a puff of magic as the human turns back into a car.
       this.burstPos.copyFrom(car.pose.position);
-      this.burst.manualEmitCount = this.kind === "snow" ? 260 : 220;
+      this.burst.manualEmitCount = this.kind === "snow" ? 260 : this.kind === "human" ? 300 : 220;
     }
     this.clearHit(h);
     if (!hitsAll(this.kind)) this.onEnd(car);
@@ -329,7 +385,13 @@ export class Weapons {
   private clearHit(h: Hit): void {
     const root = h.car.visual.root;
     // The hold ends with the effect (physics and frames can drift apart a little).
-    if (this.kind !== "food") h.car.vehicle.stunTime = 0;
+    if (this.kind !== "food" && this.kind !== "human") h.car.vehicle.stunTime = 0;
+    if (this.kind === "human") {
+      h.car.vehicle.speedCap = Infinity;
+      h.car.vehicle.throttleScale = 1;
+      root.scaling.setAll(1);
+      root.setEnabled(true);
+    }
     if (this.kind === "food") {
       h.car.vehicle.speedCap = Infinity;
       h.car.vehicle.throttleScale = 1;
@@ -484,6 +546,19 @@ export class Weapons {
         this.snowMat = own(snowMaterial(scene));
         break;
       }
+      case "human": {
+        add(MeshBuilder.CreateSphere("magicCore", { diameter: 0.4, segments: 10 }, scene), glow("magicCore", new Color3(1, 0.9, 1)));
+        const shell = add(MeshBuilder.CreateSphere("magicShell", { diameter: 1.1, segments: 12 }, scene), glow("magicShell", new Color3(0.7, 0.35, 1)));
+        (shell.material as StandardMaterial).alpha = 0.4;
+        // Four star points, spinning with the projectile.
+        const star = glow("magicStar", new Color3(1, 0.75, 1));
+        for (let i = 0; i < 4; i++) {
+          const p = add(MeshBuilder.CreateBox("magicRay", { width: 0.08, height: 1.5, depth: 0.08 }, scene), star);
+          p.rotation.z = (i * Math.PI) / 4;
+        }
+        this.danceMats = humanMats(flat);
+        break;
+      }
       case "dabcha": {
         this.danceMats = {
           skin: flat("dancerSkin", new Color3(0.95, 0.75, 0.6)),
@@ -535,6 +610,19 @@ export class Weapons {
       const m = this.danceMats!;
       const shirt = m.shirts[(car.id.charCodeAt(car.id.length - 1) + 3) % m.shirts.length];
       h.dancer = buildDancer(scene, m, shirt, car.visual.root, ground + b.cabin.roofHeight - 0.02);
+      return;
+    }
+    if (this.kind === "human") {
+      // On the road where the car was, facing the way the car drives, in a shirt the car's colour.
+      const m = this.danceMats!;
+      const shirt = new PBRMaterial(`humanShirt_${car.id}`, scene);
+      shirt.albedoColor = Color3.FromHexString(car.visual.paint.slice(0, 7)).toLinearSpace();
+      shirt.metallic = 0;
+      shirt.roughness = 0.7;
+      const d = (h.dancer = buildDancer(scene, m, shirt, car.pose, ground));
+      d.root.rotation.y = 0;
+      d.root.scaling.setAll(0.01);
+      d.root.onDisposeObservable.add(() => shirt.dispose());
       return;
     }
     const node = new TransformNode(`weaponHit_${car.id}`, scene);
@@ -609,6 +697,10 @@ export class Weapons {
       if (h.smoke) h.smoke.emitRate = h.t > h.length - 1.5 ? 0 : (h.t < SNOW_FALL ? 110 : 14) * this.particleScale;
       return;
     }
+    if (this.kind === "human") {
+      this.drawHuman(h, dt);
+      return;
+    }
     if (this.kind === "dabcha") {
       const beat = h.t * DANCE_BPS;
       const f = Math.max(0, Math.min(1, h.t / 0.2, (h.length - h.t) / 0.3));
@@ -659,12 +751,46 @@ export class Weapons {
     }
   }
 
+  /**
+   * Hu-Changer: the car shrinks away in a puff as the human pops up, then the
+   * human runs (stride by how fast the car moves) until the change back.
+   */
+  private drawHuman(h: Hit, dt: number): void {
+    const car = h.car;
+    const d = h.dancer!;
+    const k = Math.max(0, Math.min(1, h.t / HUMAN_MORPH, (h.length - h.t) / HUMAN_MORPH));
+    const root = car.visual.root;
+    root.setEnabled(k < 0.98);
+    root.scaling.setAll(Math.max(0.01, 1 - k));
+    d.root.scaling.setAll(Math.max(0.01, k * HUMAN_SCALE));
+    const speed = Math.abs(car.vehicle.speed);
+    const run = Math.min(1, speed / 2);
+    h.stride += (dt * speed * 2 * Math.PI) / HUMAN_STRIDE;
+    const swing = Math.sin(h.stride);
+    d.legL.rotation.x = swing * 0.85 * run;
+    d.legR.rotation.x = -swing * 0.85 * run;
+    // Arms swing against the legs, bent forward a little.
+    d.armL.rotation.set(-swing * 0.8 * run - 0.15 * run, 0, -0.12);
+    d.armR.rotation.set(swing * 0.8 * run - 0.15 * run, 0, 0.12);
+    d.hips.position.y = 0.5 + Math.abs(Math.cos(h.stride)) * 0.06 * run;
+    // Leaning into the run, the head bobbing.
+    d.hips.rotation.x = 0.18 * run;
+    d.head.rotation.x = -0.1 * run;
+    d.hips.rotation.y = swing * 0.12 * run;
+  }
+
   /** Food: a third of the speed the car would do here (but it keeps moving). */
   private foodCap(car: RaceCar): number {
     return Math.max(7, this.normalSpeed(car) / FOOD_SCALE);
   }
 
   dispose(): void {
+    for (const s of this.shots)
+      if (!s.own) {
+        s.node.dispose(false, false);
+        s.trail.dispose();
+      }
+    this.shots.length = 0;
     for (const h of this.hits) this.clearHit(h);
     this.hits.length = 0;
     for (const d of this.disposables.reverse()) d.dispose();
@@ -987,6 +1113,17 @@ interface DanceMats {
   helmet: PBRMaterial;
   visor: PBRMaterial;
   shirts: PBRMaterial[];
+}
+
+/** Skin, trousers, helmet and visor for the Hu-Changer's human (the shirt is the car's colour). */
+function humanMats(flat: (name: string, c: Color3, rough?: number) => PBRMaterial): DanceMats {
+  return {
+    skin: flat("humanSkin", new Color3(0.95, 0.75, 0.6)),
+    pants: flat("humanPants", new Color3(0.15, 0.18, 0.35)),
+    helmet: flat("humanHelmet", new Color3(0.95, 0.95, 0.95), 0.3),
+    visor: flat("humanVisor", new Color3(0.05, 0.05, 0.08), 0.1),
+    shirts: [],
+  };
 }
 
 /** A blocky driver in a helmet standing on the roof (y: the roof, in car space), facing backwards to the cars behind. */

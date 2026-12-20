@@ -146,6 +146,50 @@ try {
   await step("remote cars within 3 m of the truth", async () => {
     if (worst > 3) throw new Error(`worst error ${worst.toFixed(2)} m`);
   });
+  await step("fire: the car behind sets the one ahead on fire, held 2 s on the target's own game", async () => {
+    // Whoever has the other in range shoots (charged at once for the test).
+    let shooter = null;
+    let victim = null;
+    for (let i = 0; i < 40 && !shooter; i++) {
+      for (const [p, q] of [[a, b], [b, a]]) {
+        const inRange = await p.page.evaluate(() => {
+          const s = window.romanRace.session;
+          s.weapons.charge = 1;
+          return !!s.weaponTarget;
+        });
+        if (inRange) {
+          [shooter, victim] = [p, q];
+          break;
+        }
+      }
+      if (!shooter) await a.page.waitForTimeout(500);
+    }
+    if (!shooter) throw new Error("neither car had the other within range");
+    // The victim times how long its own car is held.
+    const held = victim.page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const v = window.romanRace.session.player.vehicle;
+          const t0 = performance.now();
+          let start = null;
+          const timer = setInterval(() => {
+            const now = performance.now();
+            if (start === null && v.stunTime > 0) start = now;
+            if (start !== null && v.stunTime <= 0) resolve((now - start) / 1000);
+            else if (start === null && now - t0 > 8000) resolve(-1);
+            else return;
+            clearInterval(timer);
+          }, 10);
+        }),
+    );
+    await shooter.page.evaluate(() => window.romanRace.useWeapon());
+    await shooter.page.waitForTimeout(1400);
+    await Promise.all([shooter.shot("fire-shooter"), victim.shot("fire-victim")]);
+    const s = await held;
+    if (s < 0) throw new Error("the fireball never held the target");
+    console.log(`${shooter.name} set ${victim.name} on fire: held for ${s.toFixed(2)} s`);
+    if (s < 1.7 || s > 2.4) throw new Error(`held ${s.toFixed(2)} s, not 2 s`);
+  });
   await step("both finish and see both names in the results", async () => {
     for (const p of [a, b]) {
       await p.page.waitForSelector(".results", { timeout: 300000 });

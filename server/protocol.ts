@@ -62,6 +62,9 @@ export interface CarSnapshot {
   ft: number;
 }
 
+/** The weapons of online races (each player's car holds the car it hits) */
+export type NetWeapon = "fire";
+
 /** Player details sent when creating or joining a room (the server adds the id) */
 export type PlayerJoin = Omit<PlayerInfo, "id">;
 
@@ -76,6 +79,8 @@ export type ClientMsg =
   /** The track is built: ready for the countdown */
   | { t: "loaded" }
   | { t: "state"; s: CarSnapshot }
+  /** A weapon thrown at player `to` (the target's own game holds its car when it lands) */
+  | { t: "shot"; k: NetWeapon; to: string }
   /** Clock sync: `c` is the client's clock when sent */
   | { t: "ping"; c: number }
   | { t: "leave" };
@@ -88,6 +93,8 @@ export type ServerMsg =
   /** Everyone is ready: the green light is at server time `at` (ms) */
   | { t: "go"; at: number }
   | { t: "state"; id: string; s: CarSnapshot }
+  /** Player `id` threw a weapon at player `to` */
+  | { t: "shot"; id: string; k: NetWeapon; to: string }
   /** Reply to a ping: `s` is the server's clock (ms) */
   | { t: "pong"; c: number; s: number }
   | { t: "error"; message: string };

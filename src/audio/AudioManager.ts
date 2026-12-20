@@ -571,6 +571,12 @@ export class AudioManager {
       this.sweep("sine", 900, 2400, 0.3, 0.12, 0.05);
       return;
     }
+    if (kind === "human") {
+      // A magic sparkle: a rising twinkle of bells and a soft whoosh.
+      [1568, 2093, 2637, 3136].forEach((f, i) => this.sweep("sine", f, f * 1.02, 0.35, 0.07, i * 0.05));
+      this.noiseBurst("bandpass", 1200, 4000, 0.45, 0.18, 1.5);
+      return;
+    }
     if (kind === "food") this.sweep("sine", 300, 700, 0.25, 0.18);
     else if (kind === "ice") this.sweep("triangle", 1800, 2600, 0.3, 0.1);
     this.noiseBurst("bandpass", kind === "fire" ? 300 : 600, kind === "fire" ? 1400 : 2600, 0.5, 0.35, 1.2);
@@ -602,6 +608,9 @@ export class AudioManager {
       case "dabcha":
         this.danceMusic(10);
         break;
+      case "human":
+        this.weaponPoof();
+        break;
       case "snow":
         // A heavy flump of snow landing, a crunch, and a frosty tinkle.
         this.noiseBurst("lowpass", 1200, 140, 0.9, 0.6, 0.7);
@@ -609,6 +618,14 @@ export class AudioManager {
         [3136, 2637, 2093].forEach((f, i) => this.sweep("sine", f, f * 0.99, 0.5, 0.05, 0.25 + i * 0.08));
         break;
     }
+  }
+
+  /** Hu-Changer: a soft magic poof as a car turns into a human (and back). */
+  weaponPoof(): void {
+    if (!this.ctx) return;
+    this.noiseBurst("lowpass", 2400, 300, 0.5, 0.4, 0.8);
+    this.sweep("sine", 420, 1300, 0.22, 0.16);
+    [2637, 3520].forEach((f, i) => this.sweep("sine", f, f * 0.99, 0.4, 0.05, 0.12 + i * 0.08));
   }
 
   /** A gun or explosion boom: a hard crack, a falling low thump and a rumbling tail. */
