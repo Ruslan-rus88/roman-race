@@ -138,6 +138,7 @@ interface Room {
   clients: Client[];
   setup: RaceSetup | null;
   cars: CarRule;
+  weapons: boolean;
   /** Empty: an open room */
   password: string;
   /** Players of the starting race still building the track (null: not starting) */
@@ -235,11 +236,11 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
   const send = (c: Client, msg: ServerMsg) => {
     if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify(msg));
   };
-  const roomInfo = (r: Room): RoomInfo => ({ code: r.code, hostId: r.hostId, players: r.clients.map((c) => c.player!), setup: r.setup, cars: r.cars, locked: !!r.password });
+  const roomInfo = (r: Room): RoomInfo => ({ code: r.code, hostId: r.hostId, players: r.clients.map((c) => c.player!), setup: r.setup, cars: r.cars, weapons: r.weapons, locked: !!r.password });
   /** The room list: rooms with space first, then the fullest (friends gather there) */
   const roomList = (): RoomSummary[] =>
     [...rooms.values()]
-      .map((r) => ({ code: r.code, host: r.clients.find((c) => c.id === r.hostId)?.player?.name ?? "", players: r.clients.length, max: MAX_PLAYERS, cars: r.cars, locked: !!r.password }))
+      .map((r) => ({ code: r.code, host: r.clients.find((c) => c.id === r.hostId)?.player?.name ?? "", players: r.clients.length, max: MAX_PLAYERS, cars: r.cars, weapons: r.weapons, locked: !!r.password }))
       .sort((a, b) => Number(a.players >= a.max) - Number(b.players >= b.max) || b.players - a.players || a.code.localeCompare(b.code))
       .slice(0, MAX_LISTED_ROOMS);
   const broadcastRoom = (r: Room) => {
@@ -307,7 +308,7 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
         if (wanted && rooms.has(wanted)) return send(c, { t: "error", message: `Room ${wanted} is taken. Join it, or pick another code` });
         const password = typeof msg.password === "string" ? msg.password.trim().slice(0, MAX_PASSWORD) : "";
         const cars: CarRule = msg.cars === "all" ? "all" : "owned";
-        const room: Room = { code: wanted || newCode(), hostId: c.id, clients: [], setup: null, cars, password, loading: null, loadTimer: null };
+        const room: Room = { code: wanted || newCode(), hostId: c.id, clients: [], setup: null, cars, weapons: msg.weapons !== false, password, loading: null, loadTimer: null };
         rooms.set(room.code, room);
         join(c, room, msg.player);
         if (!c.room) rooms.delete(room.code);
@@ -387,7 +388,7 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
         // (10 s in the game; some slack for lag).
         const now = Date.now();
         const k = c.player?.weapon ?? "fire";
-        if (!r || msg.k !== k || typeof msg.to !== "string") return;
+        if (!r || !r.weapons || msg.k !== k || typeof msg.to !== "string") return;
         if (HITS_ALL.has(k) ? msg.to !== "*" : msg.to === c.id || !r.clients.some((x) => x.id === msg.to)) return;
         // Dabcha's dancers: other players of the room, each once.
         let targets: string[] | undefined;

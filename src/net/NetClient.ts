@@ -7,6 +7,14 @@ export type { CarRule, CarSnapshot, NetWeapon, PlayerInfo, PlayerJoin, RaceSetup
  * VITE_MP_SERVER build setting, else port 8080 of the host the game came
  * from (the local server: `npm run server`).
  */
+/** What the host picks for a new room */
+export interface RoomOptions {
+  cars: CarRule;
+  weapons: boolean;
+  /** Empty: open to all */
+  password: string;
+}
+
 export function serverUrl(): string {
   const q = new URLSearchParams(location.search).get("server");
   if (q) return q;
@@ -100,9 +108,12 @@ export class NetClient {
   }
 
   /** Creates a room: with the 4-letter `code` given, else a random one. */
-  /** Creates a room: `code` picked by the host (none: random), the cars it races, and a password (empty: open). */
-  create(player: PlayerJoin, code: string | undefined, cars: CarRule, password: string): void {
-    this.send({ t: "create", player, cars, ...(code ? { code: code.trim().toUpperCase() } : {}), ...(password ? { password } : {}) });
+/**
+   * Creates a room: `code` picked by the host (none: random), the cars it
+   * races, with or without weapons, and a password (empty: open).
+   */
+  create(player: PlayerJoin, code: string | undefined, o: RoomOptions): void {
+    this.send({ t: "create", player, cars: o.cars, weapons: o.weapons, ...(code ? { code: code.trim().toUpperCase() } : {}), ...(o.password ? { password: o.password } : {}) });
   }
 
   join(code: string, player: PlayerJoin, password = ""): void {

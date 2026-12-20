@@ -119,18 +119,27 @@ try {
     await a.page.selectOption('[data-k="laps"]', "1");
     await b.page.waitForFunction(() => /1 lap\b/.test(document.querySelector(".lobby-race")?.textContent ?? ""));
   });
-  // A car Bravo does not own (an All cars room has every car).
-  const locked = await b.page.evaluate(() => {
-    const opts = [...document.querySelectorAll('[data-k="car"] option')].filter((o) => o.textContent.includes("🔓"));
-    const o = opts[opts.length - 1];
-    return o ? { id: o.value, name: o.textContent.replace("🔓", "").trim() } : null;
-  });
-  await step(`bravo picks a car not owned (${locked?.name}) and Electro, alpha sees it`, async () => {
-    if (!locked) throw new Error("no locked cars in the list");
-    await b.page.selectOption('[data-k="car"]', locked.id);
-    await b.page.locator(".lobby-me .weapon-opts .opt", { hasText: "Electro" }).click();
+  // A car Bravo does not own (an All cars room has every car): the arrows go back from the first car to the last ones, the fastest.
+  let locked = null;
+  await step("bravo picks a car not owned with the arrows, sees it on the turntable, picks Electro; alpha sees it", async () => {
+    for (let i = 0; i < 40 && !locked; i++) {
+      await b.page.click(".lobby-stage .gs-arrow.prev");
+      const info = await b.page.evaluate(() => {
+        const n = document.querySelector(".lobby-car-info .gs-name");
+        const cls = n?.querySelector(".cls")?.textContent ?? "";
+        return { name: n?.textContent.slice(cls.length).trim(), open: document.querySelector(".lobby-car-info .gs-state")?.textContent.includes("Open in this room") };
+      });
+      if (info.open) locked = info;
+    }
+    if (!locked) throw new Error("no car that bravo does not own");
+    // The turntable shows it.
+    locked.id = await b.page.evaluate(() => window.romanRace.setup.carId);
+    const turntable = await b.page.evaluate(() => window.romanRace.showcaseCar?.def?.name ?? null);
+    if (turntable && turntable !== locked.name) throw new Error(`turntable shows ${turntable}, not ${locked.name}`);
+    await b.page.locator(".lobby-weapon .weapon-opts .opt", { hasText: "Electro" }).click();
     await a.page.waitForFunction((name) => [...document.querySelectorAll(".lobby-players li")].some((li) => li.textContent.includes("Bravo") && li.textContent.includes(name) && li.textContent.includes("⚡")), locked.name, { timeout: 5000 });
   });
+  console.log("bravo's car:", locked?.name, locked?.id);
   await a.shot("lobby");
   await b.shot("lobby");
   await step("host starts, both get to the green light", async () => {
@@ -233,6 +242,35 @@ try {
   await step("back to the lobby", async () => {
     await a.page.getByText("Back to lobby", { exact: true }).click();
     await a.page.waitForSelector(".lobby");
+  });
+  await step("a room with no weapons: no weapon picker, nobody races with a weapon", async () => {
+    await b.page.getByText("Back to lobby", { exact: true }).click();
+    await b.page.waitForSelector(".lobby");
+    for (const p of [a, b]) {
+      await p.page.getByText("Leave room", { exact: true }).click();
+      await p.page.waitForSelector(".online-form");
+    }
+    await a.page.fill('[data-k="password"]', "");
+    await a.page.locator(".online-weapons .opt", { hasText: "No weapons" }).click();
+    await a.page.getByText("Create room", { exact: true }).click();
+    await a.page.waitForSelector(".lobby .room-code");
+    const code2 = (await a.page.textContent(".lobby .room-code")).trim();
+    const row = b.page.locator(".room-row", { hasText: code2 });
+    await row.waitFor({ timeout: 8000 });
+    if (!(await row.textContent()).includes("No weapons")) throw new Error("the room list does not say No weapons");
+    await b.page.fill('[data-k="password"]', "");
+    await row.getByRole("button", { name: "Join" }).click();
+    await b.page.waitForSelector(".lobby");
+    for (const p of [a, b]) {
+      if (await p.page.$(".lobby-weapon")) throw new Error(`${p.name} has a weapon picker`);
+      if (!(await p.page.textContent(".lobby-rules")).includes("No weapons")) throw new Error(`${p.name}: rules do not say No weapons`);
+    }
+    await a.page.waitForFunction(() => document.querySelectorAll(".lobby-players li").length === 2);
+    await a.page.selectOption('[data-k="laps"]', "1");
+    await a.page.getByText("Start race", { exact: true }).click();
+    await Promise.all([a, b].map((p) => p.page.waitForFunction(() => window.romanRace.session?.phase === "racing", null, { timeout: 120000 })));
+    const kinds = await Promise.all([a, b].map((p) => p.page.evaluate(() => [window.romanRace.session.weapons?.kind ?? null, getComputedStyle(document.querySelector(".hud-weapon")).display])));
+    if (kinds.some(([k, d]) => k !== null || d !== "none")) throw new Error(`weapons in the race: ${JSON.stringify(kinds)}`);
   });
 } catch (e) {
   failed = true;

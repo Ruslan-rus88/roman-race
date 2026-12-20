@@ -89,6 +89,8 @@ export interface OnlineRace {
   grid: PlayerInfo[];
   /** The shared race time (s since the green light); null until everyone has loaded */
   clock: () => number | null;
+  /** The room races with weapons */
+  weapons: boolean;
 }
 
 /** Physics steps between two states sent to the other players (120 Hz / 6 = 20 a second) */
@@ -316,7 +318,7 @@ export class RaceSession {
       w.onDance = (on) => (on ? this.onWeaponHit(w.kind, "") : this.onWeaponEnd(w.kind));
       w.normalSpeed = (car) => Math.min(world.line.speedAt(car.state.trackIndex), car.def.stats.topSpeedKmh / 3.6);
     }
-    if (config.online) {
+    if (config.online?.weapons) {
       for (const p of config.online.grid) {
         const kind = weaponFor(p.weapon ?? "fire", p.carId);
         if (p.id === config.online.you || this.remoteWeapons.has(kind)) continue;

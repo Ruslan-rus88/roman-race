@@ -686,8 +686,6 @@ input[type="range"] { accent-color: var(--gold); }
 .online-status { min-height: 1.3em; color: var(--muted); }
 .online-status.error { color: #ffb3a8; }
 .room-code { color: var(--gold); letter-spacing: 0.25em; margin-left: 6px; }
-.lobby-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; width: min(880px, 100%); }
-.lobby-cols .panel h3 { margin-top: 0; }
 .lobby-players { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .lobby-players li { display: flex; align-items: center; gap: 10px; }
 .lobby-players small { color: var(--muted); }
@@ -696,10 +694,9 @@ input[type="range"] { accent-color: var(--gold); }
 .lobby-swatch { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--line); flex: none; }
 .lobby-form { width: 100%; grid-template-columns: 1fr 1fr; }
 .lobby-race { margin: 0 0 8px; line-height: 1.6; }
-.lobby-me { grid-column: 1 / -1; }
-.online-cars { display: flex; flex-direction: column; gap: 6px; }
-.online-cars > span { font-size: 14px; color: var(--muted); }
-.online-cars .opts { margin: 0; }
+.online-cars, .online-weapons { display: flex; flex-direction: column; gap: 6px; }
+.online-cars > span, .online-weapons > span { font-size: 14px; color: var(--muted); }
+.online-cars .opts, .online-weapons .opts { margin: 0; }
 .online-rooms { width: min(880px, 100%); }
 .online-rooms h3 { margin-top: 0; }
 .room-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
@@ -709,7 +706,31 @@ input[type="range"] { accent-color: var(--gold); }
 .room-row-host { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-row-info { color: var(--muted); font-size: 14px; white-space: nowrap; }
 .room-lock { font-size: 0.7em; }
-.lobby-me .weapon-box h3 { margin: 12px 0 6px; font-size: 15px; }
+/* Lobby: players left, race right, your car on the 3D turntable in the clear middle (as in the Garage). */
+.screen.online.lobby {
+  justify-content: space-between; gap: 10px; backdrop-filter: none;
+  background: linear-gradient(180deg, rgba(10, 6, 4, 0.82) 0%, rgba(10, 6, 4, 0.1) 18%, rgba(10, 6, 4, 0) 60%, rgba(10, 6, 4, 0.9) 100%);
+}
+.lobby-head { text-align: center; }
+.lobby-head h2 { margin: 0; }
+.lobby-rules { color: var(--muted); font-size: 14px; margin-top: 2px; }
+.lobby-main { flex: 1; width: 100%; min-height: 0; display: grid; grid-template-columns: minmax(220px, 300px) 1fr minmax(240px, 320px); gap: 14px; align-items: start; }
+.lobby-side { max-height: 100%; overflow-y: auto; }
+.lobby-side h3 { margin-top: 0; }
+.lobby-side .lobby-form { grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+.lobby-side .lobby-form label:first-child { grid-column: 1 / -1; }
+.lobby-side .lobby-form select { width: 100%; min-width: 0; }
+.lobby-stage { align-self: stretch; position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 200px; }
+.lobby-car-info { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; pointer-events: none; }
+.lobby-car-info .gs-name { font-size: 26px; }
+.lobby-bottom { width: min(980px, 100%); display: flex; flex-direction: column; align-items: center; gap: 6px; }
+/* Weapon: one compact row (label, buttons), the description under it. */
+.lobby-weapon.weapon-box { width: 100%; margin-top: 0; padding: 8px 12px; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 12px; }
+.lobby-weapon h3 { margin: 0; font-size: 14px; }
+.lobby-weapon .weapon-opts { margin: 0; gap: 6px; }
+.lobby-weapon .weapon-opts .opt { padding: 5px 10px; }
+.lobby-weapon .weapon-desc { grid-column: 1 / -1; margin: 0; font-size: 13px; }
 @media (max-width: 820px) {
-  .lobby-cols { grid-template-columns: 1fr; }
+  .lobby-main { grid-template-columns: 1fr 1fr; }
+  .lobby-stage { grid-column: 1 / -1; grid-row: 1; min-height: 150px; }
 }

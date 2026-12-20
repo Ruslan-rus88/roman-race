@@ -343,8 +343,8 @@ describe("room list, passwords and car rules", () => {
     look.send({ t: "list" });
     const list = (await look.next("rooms")).rooms;
     expect(list).toEqual([
-      { code: "LOCK", host: "Ben", players: 1, max: MAX_PLAYERS, cars: "all", locked: true },
-      { code: "OPEN", host: "Ann", players: 1, max: MAX_PLAYERS, cars: "owned", locked: false },
+      { code: "LOCK", host: "Ben", players: 1, max: MAX_PLAYERS, cars: "all", weapons: true, locked: true },
+      { code: "OPEN", host: "Ann", players: 1, max: MAX_PLAYERS, cars: "owned", weapons: true, locked: false },
     ]);
     // The password itself never leaves the server.
     expect(JSON.stringify(list) + JSON.stringify(locked)).not.toContain("secret");
@@ -395,5 +395,23 @@ describe("Dabcha's dancers", () => {
 
     a.send({ t: "shot", k: "dabcha", to: "*", targets: [b.id, out.id, b.id] });
     for (const x of [b, c]) expect(await x.next("shot")).toEqual({ t: "shot", id: a.id, k: "dabcha", to: "*", targets: [b.id] });
+  });
+});
+
+describe("rooms without weapons", () => {
+  it("lists the room as weaponless and passes on no shots in it", async () => {
+    const url = await server();
+    const a = await client(url);
+    const b = await client(url);
+    a.send({ t: "create", player: player("Ann"), weapons: false });
+    const room = (await a.next("room")).room;
+    expect(room.weapons).toBe(false);
+    b.send({ t: "join", code: room.code, player: player("Ben") });
+    await b.next("room");
+    b.send({ t: "list" });
+    expect((await b.next("rooms")).rooms[0]).toMatchObject({ code: room.code, weapons: false });
+    b.send({ t: "shot", k: "fire", to: a.id });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(a.inbox.some((m) => m.t === "shot")).toBe(false);
   });
 });

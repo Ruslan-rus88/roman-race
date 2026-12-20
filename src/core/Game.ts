@@ -26,7 +26,7 @@ import { shapeAxis } from "../input/Filters";
 import { COIN_KINDS } from "../game/Pickups";
 import { weaponFor, type WeaponId } from "../game/WeaponDefs";
 import { keyLabel } from "../input/Bindings";
-import { MAX_UPGRADE_LEVEL, UPGRADES, type UpgradeLevels } from "../vehicles/Upgrades";
+import { FULL_UPGRADES } from "../vehicles/Upgrades";
 import { NetClient, serverUrl, type PlayerInfo, type PlayerJoin, type RaceSetup, type RoomInfo } from "../net/NetClient";
 import type { LobbyScreen, OnlineScreen } from "../ui/Menus";
 
@@ -44,8 +44,6 @@ const STAR_PAY = [0.15, 0.45, 0.7, 1];
 
 /** How often the Multiplayer screen asks for the room list (ms) */
 const ROOM_LIST_REFRESH_MS = 3000;
-/** Every upgrade at its top level: the cars of an All cars room */
-const FULL_UPGRADES: UpgradeLevels = Object.fromEntries(UPGRADES.map((u) => [u.id, MAX_UPGRADE_LEVEL]));
 
 const WEAPON_HIT_TEXT: Record<WeaponId, (name: string) => string> = {
   fire: (n) => `🔥 ${n} is trapped in fire!`,
@@ -416,7 +414,7 @@ export class Game {
     const screen = (this.onlineScreen = this.menus.showOnline({
       name: this.save.data.settings.playerName || "",
       server: serverUrl(),
-      create: (code, name, cars, password) => void this.connectOnline(name, (net, player) => net.create(player, code || undefined, cars, password)),
+      create: (code, name, options) => void this.connectOnline(name, (net, player) => net.create(player, code || undefined, options)),
       join: (code, name, password) => void this.connectOnline(name, (net, player) => net.join(code, player, password)),
       back: () => {
         this.leaveOnline();
@@ -535,6 +533,8 @@ export class Game {
       room: net.room,
       you: net.id,
       carId: this.onlineCarId(),
+      // The car turns on the turntable behind the lobby, as in the Garage.
+      preview: (carId) => this.previewCar(carId),
       changeSetup: (setup) => net.setup(setup),
       changeCar: (carId) => {
         // In an All cars room the pick stays online; in an Own cars room it is the Garage's car.
@@ -598,8 +598,8 @@ export class Game {
       opponents: 0,
       timeOfDay: setup.timeOfDay,
       weather: setup.weather,
-      online: { you: net.id, grid, clock: () => net.raceTime() },
-      weapon: weaponFor(me.weapon ?? "fire", me.carId),
+      online: { you: net.id, grid, clock: () => net.raceTime(), weapons: net.room?.weapons !== false },
+      weapon: net.room?.weapons === false ? undefined : weaponFor(me.weapon ?? "fire", me.carId),
     };
     // All cars room: every car at full power.
     if (net.room?.cars === "all") config.upgrades = FULL_UPGRADES;

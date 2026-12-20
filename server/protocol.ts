@@ -32,6 +32,8 @@ export interface RoomInfo {
   players: PlayerInfo[];
   setup: RaceSetup | null;
   cars: CarRule;
+  /** Races with weapons (false: no weapons, pure racing) */
+  weapons: boolean;
   /** Joining needs the password */
   locked: boolean;
 }
@@ -43,6 +45,7 @@ export interface RoomSummary {
   players: number;
   max: number;
   cars: CarRule;
+  weapons: boolean;
   locked: boolean;
 }
 
@@ -87,8 +90,8 @@ export type NetWeapon = "fire" | "wind" | "food" | "ice" | "electro" | "dabcha" 
 export type PlayerJoin = Omit<PlayerInfo, "id">;
 
 export type ClientMsg =
-  /** `code`: the 4 letters the host picked (none: a random code); `password`: none or empty for an open room */
-  | { t: "create"; player: PlayerJoin; code?: string; cars?: CarRule; password?: string }
+  /** `code`: the 4 letters the host picked (none: a random code); `password`: none or empty for an open room; `weapons`: none means on */
+  | { t: "create"; player: PlayerJoin; code?: string; cars?: CarRule; weapons?: boolean; password?: string }
   | { t: "join"; code: string; player: PlayerJoin; password?: string }
   /** The rooms there are now (answered with "rooms") */
   | { t: "list" }

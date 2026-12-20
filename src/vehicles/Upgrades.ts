@@ -22,6 +22,9 @@ export const UPGRADES: UpgradeDef[] = [
   { id: "aero", name: "Aero", description: "Splitter, diffuser and wing tuning.", effect: "More downforce, slightly more drag" },
 ];
 
+/** Every upgrade at its top level (the cars of an All cars room online) */
+export const FULL_UPGRADES: UpgradeLevels = Object.fromEntries(UPGRADES.map((u) => [u.id, MAX_UPGRADE_LEVEL]));
+
 /** Price of buying `level` (1..3) of an upgrade for a car. */
 export function upgradeCost(def: CarDef, id: UpgradeId, level: number): number {
   const base = Math.max(2500, def.price * 0.07 + 2000);
