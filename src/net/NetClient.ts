@@ -107,6 +107,11 @@ export class NetClient {
     this.send({ t: "join", code: code.trim().toUpperCase(), player });
   }
 
+  /** In a room: a new car or weapon (for the next race). */
+  updatePlayer(player: PlayerJoin): void {
+    this.send({ t: "player", player });
+  }
+
   setup(setup: RaceSetup): void {
     this.send({ t: "setup", setup });
   }
@@ -123,7 +128,7 @@ export class NetClient {
     this.send({ t: "state", s });
   }
 
-  /** Tells the others you threw a weapon at player `to`. */
+  /** Tells the others you threw a weapon at player `to` ("*": everyone, for Dabcha). */
   sendShot(kind: NetWeapon, to: string): void {
     this.send({ t: "shot", k: kind, to });
   }

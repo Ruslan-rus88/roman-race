@@ -16,6 +16,7 @@ import { OceanLeaks } from "./OceanLeaks";
 import { Asteroids } from "./Asteroids";
 import { ARRIVAL_DIST, BUBBLE_DIST } from "../tracks/Space";
 import { Weapons, hitsAll, type WeaponId } from "./Weapons";
+import { weaponFor } from "./WeaponDefs";
 import { BOOSTER_ACCEL, BOOSTER_TIME, Booster } from "./Booster";
 import type { DifficultyDef } from "./Difficulty";
 import { AIDriver, AI_NAMES, type RaceCarState } from "../ai/AIDriver";
@@ -196,6 +197,8 @@ export class RaceSession {
   onWeaponEnd: (kind: WeaponId) => void = () => undefined;
   /** Null when the player races without one (solo modes, no weapon picked) */
   readonly weapons: Weapons | null = null;
+  /** Online: the other players' weapons, one set per kind, flying their shots here */
+  private readonly remoteWeapons = new Map<WeaponId, Weapons>();
   /** The player's booster (every car, every mode) */
   readonly booster = new Booster();
   /** Boost pads and coins on the road */
@@ -312,6 +315,18 @@ export class RaceSession {
       w.onEnd = () => this.onWeaponEnd(w.kind);
       w.onDance = (on) => (on ? this.onWeaponHit(w.kind, "") : this.onWeaponEnd(w.kind));
       w.normalSpeed = (car) => Math.min(world.line.speedAt(car.state.trackIndex), car.def.stats.topSpeedKmh / 3.6);
+    }
+    if (config.online) {
+      for (const p of config.online.grid) {
+        const kind = weaponFor(p.weapon ?? "fire", p.carId);
+        if (p.id === config.online.you || this.remoteWeapons.has(kind)) continue;
+        const w = new Weapons(world.scene, kind, world.quality, world.particleTexture, ONLINE_EFFECT_TIME);
+        w.onHitBy = (car, source) => {
+          if (car.isPlayer) this.onHitByPlayer(kind, source.name);
+        };
+        w.normalSpeed = (car) => Math.min(world.line.speedAt(car.state.trackIndex), car.def.stats.topSpeedKmh / 3.6);
+        this.remoteWeapons.set(kind, w);
+      }
     }
     const opponents = solo ? 0 : Math.min(config.opponents, world.quality.opponentsCap, world.track.grid.length - 1);
     // The player starts at the back of the grid in a race, on pole when alone.
@@ -1125,6 +1140,7 @@ export class RaceSession {
       const all = this.weaponVictims;
       if (!all.length) return "noTarget";
       w.fireAll(this.player, all);
+      if (this.config.online) this.onShot?.(w.kind, "*");
       return "fired";
     }
     const target = this.weaponTarget;
@@ -1139,15 +1155,29 @@ export class RaceSession {
    * another one). It flies here too; when it lands on this player's car, the
    * car is held.
    */
-  receiveShot(from: string, to: string): void {
-    const w = this.weapons;
+  receiveShot(from: string, kind: WeaponId, to: string): void {
+    const w = this.remoteWeapons.get(kind);
     const you = this.config.online?.you;
     if (!w || !you || this.phase !== "racing") return;
     const car = (id: string) => (id === you ? this.player : this.cars.find((c) => c.remote?.netId === id));
     const source = car(from);
+    if (!source || source.eliminated) return;
+    if (hitsAll(kind)) {
+      // Everyone but the one who threw it.
+      const all = this.cars.filter((c) => c !== source && !c.eliminated && !c.finished);
+      if (!all.length) return;
+      w.fireAll(source, all);
+      if (all.includes(this.player)) this.onHitByPlayer(kind, source.name);
+      return;
+    }
     const target = car(to);
-    if (!source || !target || source === target || source.eliminated || target.eliminated || target.finished) return;
+    if (!target || source === target || target.eliminated || target.finished) return;
     w.fireFrom(source, target);
+  }
+
+  /** How long a weapon hit holds a car in this race (s; undefined: each weapon's own time) */
+  get weaponEffectTime(): number | undefined {
+    return this.config.online ? ONLINE_EFFECT_TIME : undefined;
   }
 
   /** Fires the booster: a hard push forward for a few seconds. */
@@ -1266,6 +1296,7 @@ export class RaceSession {
     this.asteroids?.update(dt, this.runningCars, this.player, this.phase === "racing");
     this.leaks?.update(dt, this.runningCars, this.phase === "racing");
     this.weapons?.update(dt);
+    for (const w of this.remoteWeapons.values()) w.update(dt);
     this.guide?.update(this.player.state.trackIndex, pv.absSpeed, this.phase !== "finished" && !this.player.ai);
   }
 
@@ -1284,6 +1315,8 @@ export class RaceSession {
 
   dispose(): void {
     this.weapons?.dispose(); // first: it puts grown or dancing cars back as they were
+    for (const w of this.remoteWeapons.values()) w.dispose();
+    this.remoteWeapons.clear();
     this.audio.stopDance();
     for (const car of this.cars) {
       car.engine?.stop();

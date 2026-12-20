@@ -583,10 +583,10 @@ export class AudioManager {
   }
 
   /** Weapon hit the car ahead. */
-  weaponHit(kind: string): void {
+  weaponHit(kind: string, seconds?: number): void {
     switch (kind) {
       case "fire":
-        this.fireRoar(3);
+        this.fireRoar(seconds ?? 3);
         break;
       case "wind":
         // A howl that rises and falls over the spin.
@@ -603,10 +603,10 @@ export class AudioManager {
         [2093, 2637, 3136].forEach((f, i) => this.sweep("sine", f, f * 0.98, 0.5, 0.08, i * 0.06));
         break;
       case "electro":
-        this.electricBuzz(2.5);
+        this.electricBuzz(Math.min(2.5, seconds ?? 2.5));
         break;
       case "dabcha":
-        this.danceMusic(10);
+        this.danceMusic(seconds ?? 10);
         break;
       case "human":
         this.weaponPoof();

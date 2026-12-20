@@ -8,7 +8,7 @@ import { xpForLevel } from "../save/SaveManager";
 import { button, el, escapeHtml, formatTime } from "./dom";
 import type { RaceSetup, RoomInfo } from "../net/NetClient";
 import { BIND_ACTIONS, clearBinding, defaultBindings, keyLabel, rebind } from "../input/Bindings";
-import { weaponFor, weaponsFor } from "../game/WeaponDefs";
+import { WEAPONS, weaponFor, weaponsFor, type WeaponId } from "../game/WeaponDefs";
 import { CUSTOM_MAPS, getCustomMap, type CustomMapDef, type CustomMapId } from "../game/CustomMaps";
 import { peakPowerKw } from "../physics/Drivetrain";
 import { MAX_UPGRADE_LEVEL, UPGRADES, applyUpgrades, performanceIndex, starRating, upgradeCost } from "../vehicles/Upgrades";
@@ -72,6 +72,12 @@ const TIPS = [
 
 /** Cyrillic capitals that look like Latin ones */
 const CYRILLIC_LATIN: Record<string, string> = { А: "A", В: "B", Е: "E", К: "K", М: "M", Н: "H", О: "O", Р: "P", С: "C", Т: "T", Х: "X", У: "Y" };
+
+/** " · 🔥": the weapon a player of the lobby races with (Fire when none or not for their car) */
+const weaponIcon = (w: string | undefined, carId: string): string => {
+  const def = WEAPONS.find((x) => x.id === weaponFor((w ?? "fire") as WeaponId, carId));
+  return def ? ` · <span title="${escapeHtml(def.name)}">${def.icon}</span>` : "";
+};
 
 const TIME_NAMES: Record<TimeOfDay, string> = { morning: "Morning", noon: "Noon", sunset: "Sunset", night: "Night" };
 
@@ -252,12 +258,21 @@ export class Menus {
   }
 
   /** A room: who is in it, and the race the host picks and starts. */
-  showLobby(o: { room: RoomInfo; you: string; changeSetup: (s: RaceSetup) => void; start: () => void; leave: () => void }): LobbyScreen {
+  /**
+   * The room: players, the race (picked by the host) and this player's own car
+   * and weapon (`changeMe`: they changed, tell the others).
+   */
+  showLobby(o: { room: RoomInfo; you: string; changeSetup: (s: RaceSetup) => void; changeMe: () => void; start: () => void; leave: () => void }): LobbyScreen {
     const s = el("div", "screen online lobby");
     s.innerHTML = `<h2>Room <span class="room-code"></span></h2>
       <div class="lobby-cols">
         <section class="panel"><h3>Players</h3><ul class="lobby-players"></ul></section>
         <section class="panel"><h3>Race</h3><div class="lobby-setup"></div></section>
+        <section class="panel lobby-me"><h3>Your car</h3>
+          <div class="settings-grid lobby-form"><label>Car<select data-k="car"></select></label></div>
+          <div class="weapon-box"></div>
+          <p class="hint">Online, every weapon holds a car for 2 s only.</p>
+        </section>
       </div>
       <div class="online-status" role="status"></div>
       <div class="menu-row"></div>
@@ -267,6 +282,20 @@ export class Menus {
     const row = s.querySelector<HTMLElement>(".menu-row")!;
     const startBtn = button("Start race", o.start, "btn primary");
     row.append(startBtn, button("Leave room", o.leave, "btn ghost"));
+    // Your car (from the cars you own, as in the Garage) and the weapon it takes.
+    const garage = this.save.data.garage;
+    const carSel = s.querySelector<HTMLSelectElement>('[data-k="car"]')!;
+    const weaponBox = s.querySelector<HTMLElement>(".lobby-me .weapon-box")!;
+    const owned = CARS_BY_CLASS().filter((c) => garage.owned.includes(c.id));
+    carSel.innerHTML = owned.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("");
+    carSel.value = garage.selected;
+    this.weaponPicker(weaponBox, garage.selected, o.changeMe);
+    carSel.addEventListener("change", () => {
+      garage.selected = carSel.value;
+      this.save.save();
+      this.weaponPicker(weaponBox, garage.selected, o.changeMe);
+      o.changeMe();
+    });
     let room = o.room;
     /** What the setup panel shows now (rebuilt only when that changes) */
     let shown = "";
@@ -325,7 +354,7 @@ export class Menus {
           const paint = /^#[0-9a-f]{3,8}$/i.test(p.paint) ? p.paint : "#888";
           return `<li><span class="lobby-swatch" style="background:${paint}"></span>
             <span class="lobby-name">${escapeHtml(p.name)}${tags ? ` <small>(${tags})</small>` : ""}</span>
-            <span class="lobby-car">${escapeHtml(getCar(p.carId).name)}</span></li>`;
+            <span class="lobby-car">${escapeHtml(getCar(p.carId).name)}${weaponIcon(p.weapon, p.carId)}</span></li>`;
         })
         .join("");
       renderSetup();
@@ -388,7 +417,7 @@ export class Menus {
    * Weapon for races against opponents; the choice is saved with the settings.
    * Some cars have a weapon of their own, listed only with that car.
    */
-  private weaponPicker(box: HTMLElement, carId: string): void {
+  private weaponPicker(box: HTMLElement, carId: string, onChange?: () => void): void {
     const st = this.save.data.settings;
     const list = weaponsFor(carId);
     const render = () => {
@@ -399,6 +428,7 @@ export class Menus {
       this.renderOpts(box.querySelector(".weapon-opts") as HTMLElement, list.map((x) => ({ id: x.id, label: `${x.icon} ${x.name}`, sub: x.car ? "This car only" : undefined })), () => current, (v) => {
         st.weapon = v;
         this.save.save();
+        onChange?.();
       }, render);
       (box.querySelector(".weapon-desc") as HTMLElement).textContent = `${w.description} Ready every 10 s: press ${key} or tap ${w.icon}.`;
     };

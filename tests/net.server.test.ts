@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { AddressInfo } from "node:net";
 import WebSocket from "ws";
-import { GO_DELAY_MS, MAX_PLAYERS, cleanSnapshot, startServer, type Limits } from "../server/index";
+import { CAR_WEAPONS, GO_DELAY_MS, MAX_PLAYERS, NET_WEAPONS, cleanSnapshot, startServer, type Limits } from "../server/index";
+import { WEAPONS } from "../src/game/WeaponDefs";
 import type { CarSnapshot, ClientMsg, PlayerJoin, ServerMsg } from "../server/protocol";
 
 let stop: (() => Promise<void>) | null = null;
@@ -271,5 +272,59 @@ describe("weapon shots", () => {
     // A first shot of another player goes through.
     c.send({ t: "shot", k: "fire", to: a.id });
     expect((await a.next("shot")).id).toBe(c.id);
+  });
+});
+
+describe("cars and weapons in the lobby", () => {
+  it("knows the game's weapons, and which car each car-only weapon belongs to", () => {
+    expect([...NET_WEAPONS].sort()).toEqual(WEAPONS.map((w) => w.id).sort());
+    expect(CAR_WEAPONS).toEqual(Object.fromEntries(WEAPONS.filter((w) => w.car).map((w) => [w.id, w.car])));
+  });
+
+  it("passes a new car and weapon to the room, and gives Fire for a weapon the car may not take", async () => {
+    const url = await server();
+    const a = await client(url);
+    const b = await client(url);
+    a.send({ t: "create", player: { ...player("Ann"), weapon: "snow" } });
+    const code = (await a.next("room")).room.code;
+    // The Snow Cannon is the gRSport's own: Ann's car gets Fire.
+    b.send({ t: "join", code, player: player("Ben") });
+    const room = (await b.next("room")).room;
+    expect(room.players.map((p) => p.weapon)).toEqual(["fire", "fire"]);
+    await a.next("room");
+
+    a.send({ t: "player", player: { ...player("Ann"), carId: "grsport", weapon: "snow" } });
+    const changed = (await b.next("room")).room.players[0];
+    expect(changed).toMatchObject({ id: a.id, name: "Ann", carId: "grsport", weapon: "snow" });
+
+    // The race grid has the new car.
+    a.send({ t: "setup", setup });
+    await b.next("room");
+    a.send({ t: "start" });
+    expect((await b.next("start")).grid.find((p) => p.id === a.id)?.carId).toBe("grsport");
+  });
+
+  it("passes on only the player's own weapon; Dabcha goes to everyone", async () => {
+    const url = await server();
+    const a = await client(url);
+    const b = await client(url);
+    const c = await client(url);
+    a.send({ t: "create", player: { ...player("Ann"), weapon: "dabcha" } });
+    const code = (await a.next("room")).room.code;
+    b.send({ t: "join", code, player: { ...player("Ben"), weapon: "human" } });
+    await b.next("room");
+    c.send({ t: "join", code, player: player("Cat") });
+    await c.next("room");
+
+    // Not their weapon, or Dabcha at one player: dropped.
+    b.send({ t: "shot", k: "fire", to: a.id });
+    a.send({ t: "shot", k: "dabcha", to: b.id });
+    await new Promise((r) => setTimeout(r, 100));
+    expect([a, b, c].some((x) => x.inbox.some((m) => m.t === "shot"))).toBe(false);
+
+    a.send({ t: "shot", k: "dabcha", to: "*" });
+    for (const x of [b, c]) expect(await x.next("shot")).toEqual({ t: "shot", id: a.id, k: "dabcha", to: "*" });
+    b.send({ t: "shot", k: "human", to: c.id });
+    expect(await c.next("shot")).toEqual({ t: "shot", id: b.id, k: "human", to: c.id });
   });
 });

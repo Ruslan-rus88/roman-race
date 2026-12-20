@@ -105,11 +105,19 @@ try {
     await a.page.selectOption('[data-k="laps"]', "1");
     await b.page.waitForFunction(() => /1 lap\b/.test(document.querySelector(".lobby-race")?.textContent ?? ""));
   });
+  await step("bravo picks the Fiora S and Electro, alpha sees it", async () => {
+    await b.page.selectOption('[data-k="car"]', "fiora");
+    await b.page.locator(".lobby-me .weapon-opts .opt", { hasText: "Electro" }).click();
+    await a.page.waitForFunction(() => [...document.querySelectorAll(".lobby-players li")].some((li) => li.textContent.includes("Bravo") && li.textContent.includes("Fiora S") && li.textContent.includes("⚡")), null, { timeout: 5000 });
+  });
   await a.shot("lobby");
   await b.shot("lobby");
   await step("host starts, both get to the green light", async () => {
     await a.page.getByText("Start race", { exact: true }).click();
     await Promise.all([a, b].map((p) => p.page.waitForFunction(() => window.romanRace.session?.phase === "racing", null, { timeout: 120000 })));
+    const [ka, kb] = await Promise.all([a, b].map((p) => p.page.evaluate(() => window.romanRace.session.weapons?.kind)));
+    const car = await a.page.evaluate(() => window.romanRace.session.cars.find((c) => c.remote)?.def.id);
+    if (ka !== "fire" || kb !== "electro" || car !== "fiora") throw new Error(`weapons ${ka}/${kb}, bravo's car on alpha's screen: ${car}`);
   });
   const times = await Promise.all([a, b].map((p) => p.page.evaluate(() => window.romanRace.session.time)));
   console.log("race clocks at the same moment:", times.map((t) => t.toFixed(2)).join(" / "));
@@ -146,7 +154,7 @@ try {
   await step("remote cars within 3 m of the truth", async () => {
     if (worst > 3) throw new Error(`worst error ${worst.toFixed(2)} m`);
   });
-  await step("fire: the car behind sets the one ahead on fire, held 2 s on the target's own game", async () => {
+  await step("weapons: the car behind hits the one ahead, held 2 s on the target's own game", async () => {
     // Whoever has the other in range shoots (charged at once for the test).
     let shooter = null;
     let victim = null;
@@ -187,7 +195,7 @@ try {
     await Promise.all([shooter.shot("fire-shooter"), victim.shot("fire-victim")]);
     const s = await held;
     if (s < 0) throw new Error("the fireball never held the target");
-    console.log(`${shooter.name} set ${victim.name} on fire: held for ${s.toFixed(2)} s`);
+    console.log(`${shooter.name} hit ${victim.name}: held for ${s.toFixed(2)} s`);
     if (s < 1.7 || s > 2.4) throw new Error(`held ${s.toFixed(2)} s, not 2 s`);
   });
   await step("both finish and see both names in the results", async () => {

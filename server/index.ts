@@ -15,7 +15,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { CarSnapshot, ClientMsg, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo, ServerMsg } from "./protocol.ts";
+import type { CarSnapshot, ClientMsg, NetWeapon, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo, ServerMsg } from "./protocol.ts";
 
 /** Web pages allowed to connect (a browser always says where it comes from; other programs can say anything) */
 export const DEFAULT_ORIGINS: (string | RegExp)[] = [
@@ -94,6 +94,8 @@ export const MAX_PLAYERS = 8;
 export const GO_DELAY_MS = 4500;
 /** The least time between two weapon shots of one player (ms): the game charges the weapon in 10 s */
 export const SHOT_INTERVAL_MS = 5000;
+/** The least time between two car or weapon changes of one player (ms): each one goes to the whole room */
+export const CHANGE_INTERVAL_MS = 250;
 /** Players still loading after this long are left behind */
 const LOAD_TIMEOUT_MS = 45_000;
 const HEARTBEAT_MS = 15_000;
@@ -110,8 +112,9 @@ interface Client {
   /** Messages in the current second, and when that second started */
   msgCount: number;
   msgWindow: number;
-  /** When this client last threw a weapon (ms) */
+  /** When this client last threw a weapon / changed car (ms) */
   lastShot: number;
+  lastChange: number;
 }
 
 interface Room {
@@ -126,6 +129,17 @@ interface Room {
 
 const TIMES = new Set(["morning", "noon", "sunset", "night"]);
 const WEATHERS = new Set(["clear", "cloudy", "rain", "fog", "snow"]);
+
+/** The weapons (the game's WEAPONS), and those only one car may take */
+export const NET_WEAPONS: readonly NetWeapon[] = ["fire", "wind", "food", "ice", "electro", "dabcha", "snow", "human"];
+export const CAR_WEAPONS: Partial<Record<NetWeapon, string>> = { ice: "grsport", snow: "grsport" };
+/** Weapons that hit every other player at once */
+const HITS_ALL = new Set<NetWeapon>(["dabcha"]);
+/** The weapon a player races with: theirs if their car may take it, else Fire (as in the game) */
+const weaponOf = (w: unknown, carId: string): NetWeapon => {
+  const k = NET_WEAPONS.find((x) => x === w);
+  return k && (!CAR_WEAPONS[k] || CAR_WEAPONS[k] === carId) ? k : "fire";
+};
 
 const str = (v: unknown, max: number): string | undefined => (typeof v === "string" ? v.slice(0, max) : undefined);
 
@@ -143,6 +157,7 @@ function cleanPlayer(id: string, p: unknown): PlayerInfo | null {
     glass: str(o.glass, 32),
     underglow: o.underglow === null ? null : str(o.underglow, 32),
     rim: str(o.rim, 32),
+    weapon: weaponOf(o.weapon, carId),
   };
 }
 
@@ -287,6 +302,17 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
       case "leave":
         leave(c);
         return;
+      case "player": {
+        // A new car or weapon: kept for the next race (the grid of a race is fixed at its start).
+        const now = Date.now();
+        if (!r || !c.player || now - c.lastChange < CHANGE_INTERVAL_MS) return;
+        const p = cleanPlayer(c.id, msg.player);
+        if (!p) return send(c, { t: "error", message: "Bad player details" });
+        c.lastChange = now;
+        c.player = p;
+        broadcastRoom(r);
+        return;
+      }
       case "setup": {
         if (!r || r.hostId !== c.id) return;
         const setup = cleanSetup(msg.setup);
@@ -321,13 +347,16 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
         return;
       }
       case "shot": {
-        // Fire only, at another player of the room, and not more often than
-        // the weapon can charge (10 s in the game; some slack for lag).
+        // The player's own weapon, at another player of the room (or all of
+        // them, for Dabcha), and not more often than the weapon can charge
+        // (10 s in the game; some slack for lag).
         const now = Date.now();
-        if (!r || msg.k !== "fire" || typeof msg.to !== "string" || msg.to === c.id || !r.clients.some((x) => x.id === msg.to)) return;
+        const k = c.player?.weapon ?? "fire";
+        if (!r || msg.k !== k || typeof msg.to !== "string") return;
+        if (HITS_ALL.has(k) ? msg.to !== "*" : msg.to === c.id || !r.clients.some((x) => x.id === msg.to)) return;
         if (now - c.lastShot < SHOT_INTERVAL_MS) return;
         c.lastShot = now;
-        const out = JSON.stringify({ t: "shot", id: c.id, k: "fire", to: msg.to } satisfies ServerMsg);
+        const out = JSON.stringify({ t: "shot", id: c.id, k, to: msg.to } satisfies ServerMsg);
         for (const x of r.clients) if (x !== c && x.ws.readyState === x.ws.OPEN) x.ws.send(out);
         return;
       }
@@ -336,7 +365,7 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
 
   wss.on("connection", (ws, req) => {
     const ip = clientIp(req);
-    const c: Client = { ws, id: randomUUID().slice(0, 8), player: null, room: null, alive: true, ip, msgCount: 0, msgWindow: Date.now(), lastShot: 0 };
+    const c: Client = { ws, id: randomUUID().slice(0, 8), player: null, room: null, alive: true, ip, msgCount: 0, msgWindow: Date.now(), lastShot: 0, lastChange: 0 };
     clients.set(ws, c);
     perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
     log(`connect ${maskIp(ip)} (${clients.size} open, ${rooms.size} rooms)`);

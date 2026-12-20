@@ -11,6 +11,8 @@ export interface PlayerInfo {
   glass?: string;
   underglow?: string | null;
   rim?: string;
+  /** The weapon they race with (none: Fire) */
+  weapon?: NetWeapon;
 }
 
 /** What the host has picked for the next race */
@@ -62,8 +64,8 @@ export interface CarSnapshot {
   ft: number;
 }
 
-/** The weapons of online races (each player's car holds the car it hits) */
-export type NetWeapon = "fire";
+/** The weapons (the game's WeaponId): the hit player's own game holds their car */
+export type NetWeapon = "fire" | "wind" | "food" | "ice" | "electro" | "dabcha" | "snow" | "human";
 
 /** Player details sent when creating or joining a room (the server adds the id) */
 export type PlayerJoin = Omit<PlayerInfo, "id">;
@@ -72,6 +74,8 @@ export type ClientMsg =
   /** `code`: the 4 letters the host picked (none: a random code) */
   | { t: "create"; player: PlayerJoin; code?: string }
   | { t: "join"; code: string; player: PlayerJoin }
+  /** In a room: a new car or weapon (from the next race) */
+  | { t: "player"; player: PlayerJoin }
   /** Host: the race the lobby shows */
   | { t: "setup"; setup: RaceSetup }
   /** Host: start the race for everyone in the room */
@@ -79,7 +83,7 @@ export type ClientMsg =
   /** The track is built: ready for the countdown */
   | { t: "loaded" }
   | { t: "state"; s: CarSnapshot }
-  /** A weapon thrown at player `to` (the target's own game holds its car when it lands) */
+  /** A weapon thrown at player `to` ("*": every other player, for Dabcha). The target's own game holds its car when it lands */
   | { t: "shot"; k: NetWeapon; to: string }
   /** Clock sync: `c` is the client's clock when sent */
   | { t: "ping"; c: number }

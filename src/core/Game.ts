@@ -52,6 +52,18 @@ const WEAPON_HIT_TEXT: Record<WeaponId, (name: string) => string> = {
   human: (n) => `🏃 ${n} is a human now! Run!`,
 };
 
+/** Online: another player's weapon hit you */
+const HIT_BY_TEXT: Record<WeaponId, (shooter: string) => string> = {
+  fire: (n) => `🔥 ${n} set you on fire!`,
+  wind: (n) => `🌪️ ${n} spun you round!`,
+  food: (n) => `🍔 ${n} fed you a giant burger!`,
+  ice: (n) => `🧊 ${n} froze you!`,
+  electro: (n) => `⚡ ${n} shocked you!`,
+  dabcha: (n) => `🕺 ${n} made you dance!`,
+  snow: (n) => `❄️ ${n} buried you in snow!`,
+  human: (n) => `🏃 ${n} turned you into a human! Run!`,
+};
+
 export class Game {
   private engine!: Engine;
   private havok: unknown;
@@ -89,6 +101,7 @@ export class Game {
   /** Multiplayer: the server connection, and the screen showing it (if one is open) */
   private net: NetClient | null = null;
   private onlineScreen: OnlineScreen | null = null;
+  private changeMeTimer: ReturnType<typeof setTimeout> | undefined;
   private lobby: LobbyScreen | null = null;
 
   constructor(
@@ -402,11 +415,11 @@ export class Game {
     if (status) this.onlineScreen.status(status, true);
   }
 
-  /** The player as the others see them: the car selected in the Garage, as it is painted. */
+  /** The player as the others see them: the car selected in the Garage, as it is painted, and their weapon. */
   private onlinePlayer(name: string): PlayerJoin {
     const carId = this.save.data.garage.selected;
     const c = this.baseConfig(carId);
-    return { name, carId, paint: c.paint, glass: c.glass, underglow: c.underglow, rim: c.rim };
+    return { name, carId, paint: c.paint, glass: c.glass, underglow: c.underglow, rim: c.rim, weapon: weaponFor(this.save.data.settings.weapon, carId) };
   }
 
   /**
@@ -448,8 +461,8 @@ export class Game {
     net.onState = (id, s) => {
       if (this.session?.config.online) this.session.receiveRemote(id, s);
     };
-    net.onShot = (from, _kind, to) => {
-      if (this.session?.config.online) this.session.receiveShot(from, to);
+    net.onShot = (from, kind, to) => {
+      if (this.session?.config.online) this.session.receiveShot(from, kind, to);
     };
     net.onClose = () => {
       if (this.net !== net) return;
@@ -478,7 +491,23 @@ export class Game {
       room: net.room,
       you: net.id,
       changeSetup: (setup) => net.setup(setup),
-      start: () => net.start(),
+      // A new car or weapon: sent once the clicking stops (each change goes to the whole room).
+      changeMe: () => {
+        clearTimeout(this.changeMeTimer);
+        this.changeMeTimer = setTimeout(() => {
+          this.changeMeTimer = undefined;
+          this.net?.updatePlayer(this.onlinePlayer(this.save.data.settings.playerName || "Racer"));
+        }, 300);
+      },
+      start: () => {
+        // A change not sent yet goes first, so the race has it.
+        if (this.changeMeTimer !== undefined) {
+          clearTimeout(this.changeMeTimer);
+          this.changeMeTimer = undefined;
+          net.updatePlayer(this.onlinePlayer(this.save.data.settings.playerName || "Racer"));
+        }
+        net.start();
+      },
       leave: () => {
         this.leaveOnline();
         this.showMultiplayer();
@@ -510,14 +539,13 @@ export class Game {
       timeOfDay: setup.timeOfDay,
       weather: setup.weather,
       online: { you: net.id, grid, clock: () => net.raceTime() },
+      weapon: weaponFor(me.weapon ?? "fire", me.carId),
     };
     await this.launch(config, { kind: "online" });
     const s = this.session;
     if (!s || s.config !== config || this.net !== net) return;
     s.onSnapshot = (snap) => net.sendState(snap);
-    s.onShot = (kind, to) => {
-      if (kind === "fire") net.sendShot(kind, to);
-    };
+    s.onShot = (kind, to) => net.sendShot(kind, to);
     net.loaded();
     if (net.raceTime() === null) this.hud?.message("Waiting for the other players…", 2.5);
   }
@@ -751,8 +779,8 @@ export class Game {
     // Weapons are for races against opponents.
     const versus = (config.mode === "race" || config.mode === "elimination") && config.opponents > 0;
     // A car's own weapon (the gRSport cannon) only goes with that car.
-    // Online races: Fire for everyone.
-    config.weapon = config.online ? "fire" : versus ? weaponFor(this.save.data.settings.weapon, config.carId) : undefined;
+    // Online, each player picked theirs in the lobby.
+    config.weapon = config.online ? config.weapon : versus ? weaponFor(this.save.data.settings.weapon, config.carId) : undefined;
     this.activity = activity;
     this.lastConfig = config;
     await this.ensureWorld(config.track.key, config.timeOfDay, config.weather);
@@ -822,11 +850,11 @@ export class Game {
     };
     session.onWeaponHit = (kind, name) => {
       this.hud?.message(WEAPON_HIT_TEXT[kind](name), 1.8);
-      this.audio.weaponHit(kind);
+      this.audio.weaponHit(kind, session.weaponEffectTime);
     };
     session.onHitByPlayer = (kind, shooter) => {
-      this.hud?.message(`🔥 ${shooter} set you on fire!`, 1.8);
-      this.audio.weaponHit(kind);
+      this.hud?.message(HIT_BY_TEXT[kind](shooter), 1.8);
+      this.audio.weaponHit(kind, session.weaponEffectTime);
       this.input.rumble(0.7, 350);
     };
     session.onWeaponEnd = (kind) => {
