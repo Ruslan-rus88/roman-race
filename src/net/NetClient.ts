@@ -1,6 +1,6 @@
-import type { CarSnapshot, ClientMsg, NetWeapon, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo, ServerMsg } from "../../server/protocol";
+import type { CarRule, CarSnapshot, ClientMsg, NetWeapon, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo, RoomSummary, ServerMsg } from "../../server/protocol";
 
-export type { CarSnapshot, NetWeapon, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo } from "../../server/protocol";
+export type { CarRule, CarSnapshot, NetWeapon, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo, RoomSummary } from "../../server/protocol";
 
 /**
  * Where the multiplayer server is: `?server=wss://…` in the URL, else the
@@ -33,6 +33,7 @@ export class NetClient {
   private closed = false;
 
   onRoom: (room: RoomInfo) => void = () => undefined;
+  onRooms: (rooms: RoomSummary[]) => void = () => undefined;
   onStart: (setup: RaceSetup, grid: PlayerInfo[]) => void = () => undefined;
   onState: (id: string, s: CarSnapshot) => void = () => undefined;
   /** Player `from` threw a weapon at player `to` (maybe you) */
@@ -99,12 +100,18 @@ export class NetClient {
   }
 
   /** Creates a room: with the 4-letter `code` given, else a random one. */
-  create(player: PlayerJoin, code?: string): void {
-    this.send(code ? { t: "create", player, code: code.trim().toUpperCase() } : { t: "create", player });
+  /** Creates a room: `code` picked by the host (none: random), the cars it races, and a password (empty: open). */
+  create(player: PlayerJoin, code: string | undefined, cars: CarRule, password: string): void {
+    this.send({ t: "create", player, cars, ...(code ? { code: code.trim().toUpperCase() } : {}), ...(password ? { password } : {}) });
   }
 
-  join(code: string, player: PlayerJoin): void {
-    this.send({ t: "join", code: code.trim().toUpperCase(), player });
+  join(code: string, player: PlayerJoin, password = ""): void {
+    this.send({ t: "join", code: code.trim().toUpperCase(), player, ...(password ? { password } : {}) });
+  }
+
+  /** Asks for the room list (answered through onRooms). */
+  listRooms(): void {
+    this.send({ t: "list" });
   }
 
   /** In a room: a new car or weapon (for the next race). */
@@ -151,6 +158,9 @@ export class NetClient {
       case "room":
         this.room = msg.room;
         this.onRoom(msg.room);
+        break;
+      case "rooms":
+        this.onRooms(msg.rooms);
         break;
       case "start":
         this.goAt = null;

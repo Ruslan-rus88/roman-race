@@ -23,11 +23,27 @@ export interface RaceSetup {
   weather: "clear" | "cloudy" | "rain" | "fog" | "snow";
 }
 
+/** Which cars a room races: each player's own (with their upgrades), or every car with full upgrades */
+export type CarRule = "owned" | "all";
+
 export interface RoomInfo {
   code: string;
   hostId: string;
   players: PlayerInfo[];
   setup: RaceSetup | null;
+  cars: CarRule;
+  /** Joining needs the password */
+  locked: boolean;
+}
+
+/** A room as the room list shows it */
+export interface RoomSummary {
+  code: string;
+  host: string;
+  players: number;
+  max: number;
+  cars: CarRule;
+  locked: boolean;
 }
 
 /**
@@ -71,9 +87,11 @@ export type NetWeapon = "fire" | "wind" | "food" | "ice" | "electro" | "dabcha" 
 export type PlayerJoin = Omit<PlayerInfo, "id">;
 
 export type ClientMsg =
-  /** `code`: the 4 letters the host picked (none: a random code) */
-  | { t: "create"; player: PlayerJoin; code?: string }
-  | { t: "join"; code: string; player: PlayerJoin }
+  /** `code`: the 4 letters the host picked (none: a random code); `password`: none or empty for an open room */
+  | { t: "create"; player: PlayerJoin; code?: string; cars?: CarRule; password?: string }
+  | { t: "join"; code: string; player: PlayerJoin; password?: string }
+  /** The rooms there are now (answered with "rooms") */
+  | { t: "list" }
   /** In a room: a new car or weapon (from the next race) */
   | { t: "player"; player: PlayerJoin }
   /** Host: the race the lobby shows */
@@ -92,6 +110,7 @@ export type ClientMsg =
 export type ServerMsg =
   | { t: "welcome"; id: string }
   | { t: "room"; room: RoomInfo }
+  | { t: "rooms"; rooms: RoomSummary[] }
   /** Build the track: `grid` lists the players in grid order */
   | { t: "start"; setup: RaceSetup; grid: PlayerInfo[] }
   /** Everyone is ready: the green light is at server time `at` (ms) */

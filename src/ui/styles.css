@@ -162,7 +162,7 @@ h1, h2, h3, .brand, .loading-title { font-family: Georgia, "Times New Roman", se
 .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 24px; width: min(880px, 100%); }
 .settings-grid label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--muted); }
 .settings-grid label.check { flex-direction: row; align-items: center; color: var(--ink); }
-.settings-grid select, .settings-grid input[type="range"], .settings-grid input[type="text"] { font: inherit; padding: 6px; border-radius: 8px; background: #2a1d12; color: var(--ink); border: 1px solid var(--line); }
+.settings-grid select, .settings-grid input[type="range"], .settings-grid input[type="text"], .settings-grid input[type="password"] { font: inherit; padding: 6px; border-radius: 8px; background: #2a1d12; color: var(--ink); border: 1px solid var(--line); }
 .settings-grid input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--gold); }
 .save-tools { width: min(880px, 100%); }
 .save-tools p { color: var(--muted); font-size: 14px; margin: 4px 0 10px; }
@@ -697,6 +697,18 @@ input[type="range"] { accent-color: var(--gold); }
 .lobby-form { width: 100%; grid-template-columns: 1fr 1fr; }
 .lobby-race { margin: 0 0 8px; line-height: 1.6; }
 .lobby-me { grid-column: 1 / -1; }
+.online-cars { display: flex; flex-direction: column; gap: 6px; }
+.online-cars > span { font-size: 14px; color: var(--muted); }
+.online-cars .opts { margin: 0; }
+.online-rooms { width: min(880px, 100%); }
+.online-rooms h3 { margin-top: 0; }
+.room-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
+.room-row { display: flex; align-items: center; gap: 12px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.room-row:last-child { border-bottom: 0; }
+.room-row-code { letter-spacing: 0.2em; color: var(--gold); min-width: 64px; }
+.room-row-host { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.room-row-info { color: var(--muted); font-size: 14px; white-space: nowrap; }
+.room-lock { font-size: 0.7em; }
 .lobby-me .weapon-box h3 { margin: 12px 0 6px; font-size: 15px; }
 @media (max-width: 820px) {
   .lobby-cols { grid-template-columns: 1fr; }

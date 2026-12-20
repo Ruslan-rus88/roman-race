@@ -12,10 +12,10 @@
 // guessed in bulk, and car states are checked before they are passed on.
 
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { CarSnapshot, ClientMsg, NetWeapon, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo, ServerMsg } from "./protocol.ts";
+import type { CarRule, CarSnapshot, ClientMsg, NetWeapon, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo, RoomSummary, ServerMsg } from "./protocol.ts";
 
 /** Web pages allowed to connect (a browser always says where it comes from; other programs can say anything) */
 export const DEFAULT_ORIGINS: (string | RegExp)[] = [
@@ -94,6 +94,20 @@ export const MAX_PLAYERS = 8;
 export const GO_DELAY_MS = 4500;
 /** The least time between two weapon shots of one player (ms): the game charges the weapon in 10 s */
 export const SHOT_INTERVAL_MS = 5000;
+/** The least time between two room lists sent to one client (ms), the most rooms listed, the longest password */
+export const LIST_INTERVAL_MS = 1000;
+const MAX_LISTED_ROOMS = 60;
+const MAX_PASSWORD = 32;
+
+const now = () => Date.now();
+/** Compares passwords in constant time (a wrong guess tells nothing about the right one) */
+const samePassword = (want: string, got: unknown): boolean => {
+  if (typeof got !== "string") return false;
+  const a = Buffer.from(want);
+  const b = Buffer.from(got.trim().slice(0, MAX_PASSWORD));
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+
 /** The least time between two car or weapon changes of one player (ms): each one goes to the whole room */
 export const CHANGE_INTERVAL_MS = 250;
 /** Players still loading after this long are left behind */
@@ -112,9 +126,10 @@ interface Client {
   /** Messages in the current second, and when that second started */
   msgCount: number;
   msgWindow: number;
-  /** When this client last threw a weapon / changed car (ms) */
+  /** When this client last threw a weapon / changed car / asked for the room list (ms) */
   lastShot: number;
   lastChange: number;
+  lastList: number;
 }
 
 interface Room {
@@ -122,6 +137,9 @@ interface Room {
   hostId: string;
   clients: Client[];
   setup: RaceSetup | null;
+  cars: CarRule;
+  /** Empty: an open room */
+  password: string;
   /** Players of the starting race still building the track (null: not starting) */
   loading: Set<string> | null;
   loadTimer: ReturnType<typeof setTimeout> | null;
@@ -217,7 +235,13 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
   const send = (c: Client, msg: ServerMsg) => {
     if (c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify(msg));
   };
-  const roomInfo = (r: Room): RoomInfo => ({ code: r.code, hostId: r.hostId, players: r.clients.map((c) => c.player!), setup: r.setup });
+  const roomInfo = (r: Room): RoomInfo => ({ code: r.code, hostId: r.hostId, players: r.clients.map((c) => c.player!), setup: r.setup, cars: r.cars, locked: !!r.password });
+  /** The room list: rooms with space first, then the fullest (friends gather there) */
+  const roomList = (): RoomSummary[] =>
+    [...rooms.values()]
+      .map((r) => ({ code: r.code, host: r.clients.find((c) => c.id === r.hostId)?.player?.name ?? "", players: r.clients.length, max: MAX_PLAYERS, cars: r.cars, locked: !!r.password }))
+      .sort((a, b) => Number(a.players >= a.max) - Number(b.players >= b.max) || b.players - a.players || a.code.localeCompare(b.code))
+      .slice(0, MAX_LISTED_ROOMS);
   const broadcastRoom = (r: Room) => {
     const msg: ServerMsg = { t: "room", room: roomInfo(r) };
     for (const c of r.clients) send(c, msg);
@@ -281,7 +305,9 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
         const wanted = typeof msg.code === "string" ? msg.code.toUpperCase().trim() : "";
         if (wanted && !/^[A-Z]{4}$/.test(wanted)) return send(c, { t: "error", message: "A room code is 4 letters" });
         if (wanted && rooms.has(wanted)) return send(c, { t: "error", message: `Room ${wanted} is taken. Join it, or pick another code` });
-        const room: Room = { code: wanted || newCode(), hostId: c.id, clients: [], setup: null, loading: null, loadTimer: null };
+        const password = typeof msg.password === "string" ? msg.password.trim().slice(0, MAX_PASSWORD) : "";
+        const cars: CarRule = msg.cars === "all" ? "all" : "owned";
+        const room: Room = { code: wanted || newCode(), hostId: c.id, clients: [], setup: null, cars, password, loading: null, loadTimer: null };
         rooms.set(room.code, room);
         join(c, room, msg.player);
         if (!c.room) rooms.delete(room.code);
@@ -296,9 +322,18 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
           tooManyFailedJoins(c.ip, true);
           return send(c, { t: "error", message: `No room with code ${code}` });
         }
+        // A wrong password counts like a wrong code.
+        if (room.password && !samePassword(room.password, msg.password)) {
+          tooManyFailedJoins(c.ip, true);
+          return send(c, { t: "error", message: msg.password ? "Wrong password" : `Room ${code} has a password: type it, then join` });
+        }
         join(c, room, msg.player);
         return;
       }
+      case "list":
+        if (now() - c.lastList < LIST_INTERVAL_MS) return;
+        c.lastList = now();
+        return send(c, { t: "rooms", rooms: roomList() });
       case "leave":
         leave(c);
         return;
@@ -365,7 +400,7 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
 
   wss.on("connection", (ws, req) => {
     const ip = clientIp(req);
-    const c: Client = { ws, id: randomUUID().slice(0, 8), player: null, room: null, alive: true, ip, msgCount: 0, msgWindow: Date.now(), lastShot: 0, lastChange: 0 };
+    const c: Client = { ws, id: randomUUID().slice(0, 8), player: null, room: null, alive: true, ip, msgCount: 0, msgWindow: Date.now(), lastShot: 0, lastChange: 0, lastList: 0 };
     clients.set(ws, c);
     perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
     log(`connect ${maskIp(ip)} (${clients.size} open, ${rooms.size} rooms)`);

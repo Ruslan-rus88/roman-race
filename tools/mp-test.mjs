@@ -85,19 +85,33 @@ const step = async (label, fn) => {
 let failed = false;
 const [a, b] = await Promise.all([player("alpha"), player("bravo")]);
 try {
-  const code = await step("alpha creates a room", async () => {
+  const password = "roma " + Math.random().toString(36).slice(2, 6);
+  const code = await step("alpha creates an All cars room with a password", async () => {
     await a.page.getByText("Multiplayer", { exact: true }).click();
     await a.page.fill('[data-k="name"]', "Alpha");
+    await a.page.fill('[data-k="password"]', password);
+    await a.page.locator(".online-cars .opt", { hasText: "All cars" }).click();
     await a.page.getByText("Create room", { exact: true }).click();
     await a.page.waitForSelector(".lobby .room-code");
+    if (!(await a.page.isVisible(".lobby .room-lock"))) throw new Error("no lock on the room");
     return (await a.page.textContent(".lobby .room-code")).trim();
   });
   console.log("room code:", code);
-  await step("bravo joins by code", async () => {
+  await step("bravo sees it in the room list, needs the password, then joins", async () => {
     await b.page.getByText("Multiplayer", { exact: true }).click();
     await b.page.fill('[data-k="name"]', "Bravo");
-    await b.page.fill('[data-k="code"]', code);
-    await b.page.getByText("Join room", { exact: true }).click();
+    const row = b.page.locator(".room-row", { hasText: code });
+    await row.waitFor({ timeout: 8000 });
+    await b.shot("rooms");
+    const info = await row.textContent();
+    if (!info.includes("Alpha") || !info.includes("🔒") || !info.includes("All cars")) throw new Error(`room row: ${info}`);
+    await row.getByRole("button", { name: "Join" }).click();
+    await b.page.waitForFunction(() => /password/.test(document.querySelector(".online-status")?.textContent ?? ""));
+    await b.page.fill('[data-k="password"]', "wrong");
+    await row.getByRole("button", { name: "Join" }).click();
+    await b.page.waitForFunction(() => document.querySelector(".online-status")?.textContent === "Wrong password");
+    await b.page.fill('[data-k="password"]', password);
+    await row.getByRole("button", { name: "Join" }).click();
     await b.page.waitForSelector(".lobby");
     await a.page.waitForFunction(() => document.querySelectorAll(".lobby-players li").length === 2);
   });
@@ -105,10 +119,17 @@ try {
     await a.page.selectOption('[data-k="laps"]', "1");
     await b.page.waitForFunction(() => /1 lap\b/.test(document.querySelector(".lobby-race")?.textContent ?? ""));
   });
-  await step("bravo picks the Fiora S and Electro, alpha sees it", async () => {
-    await b.page.selectOption('[data-k="car"]', "fiora");
+  // A car Bravo does not own (an All cars room has every car).
+  const locked = await b.page.evaluate(() => {
+    const opts = [...document.querySelectorAll('[data-k="car"] option')].filter((o) => o.textContent.includes("🔓"));
+    const o = opts[opts.length - 1];
+    return o ? { id: o.value, name: o.textContent.replace("🔓", "").trim() } : null;
+  });
+  await step(`bravo picks a car not owned (${locked?.name}) and Electro, alpha sees it`, async () => {
+    if (!locked) throw new Error("no locked cars in the list");
+    await b.page.selectOption('[data-k="car"]', locked.id);
     await b.page.locator(".lobby-me .weapon-opts .opt", { hasText: "Electro" }).click();
-    await a.page.waitForFunction(() => [...document.querySelectorAll(".lobby-players li")].some((li) => li.textContent.includes("Bravo") && li.textContent.includes("Fiora S") && li.textContent.includes("⚡")), null, { timeout: 5000 });
+    await a.page.waitForFunction((name) => [...document.querySelectorAll(".lobby-players li")].some((li) => li.textContent.includes("Bravo") && li.textContent.includes(name) && li.textContent.includes("⚡")), locked.name, { timeout: 5000 });
   });
   await a.shot("lobby");
   await b.shot("lobby");
@@ -117,7 +138,10 @@ try {
     await Promise.all([a, b].map((p) => p.page.waitForFunction(() => window.romanRace.session?.phase === "racing", null, { timeout: 120000 })));
     const [ka, kb] = await Promise.all([a, b].map((p) => p.page.evaluate(() => window.romanRace.session.weapons?.kind)));
     const car = await a.page.evaluate(() => window.romanRace.session.cars.find((c) => c.remote)?.def.id);
-    if (ka !== "fire" || kb !== "electro" || car !== "fiora") throw new Error(`weapons ${ka}/${kb}, bravo's car on alpha's screen: ${car}`);
+    if (ka !== "fire" || kb !== "electro" || car !== locked.id) throw new Error(`weapons ${ka}/${kb}, bravo's car on alpha's screen: ${car}`);
+    // Full power in an All cars room.
+    const up = await b.page.evaluate(() => window.romanRace.session.config.upgrades);
+    if (!up || Object.values(up).some((l) => l !== 3) || Object.keys(up).length < 6) throw new Error(`bravo's upgrades: ${JSON.stringify(up)}`);
   });
   const times = await Promise.all([a, b].map((p) => p.page.evaluate(() => window.romanRace.session.time)));
   console.log("race clocks at the same moment:", times.map((t) => t.toFixed(2)).join(" / "));

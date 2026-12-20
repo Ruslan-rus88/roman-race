@@ -26,6 +26,7 @@ import { shapeAxis } from "../input/Filters";
 import { COIN_KINDS } from "../game/Pickups";
 import { weaponFor, type WeaponId } from "../game/WeaponDefs";
 import { keyLabel } from "../input/Bindings";
+import { MAX_UPGRADE_LEVEL, UPGRADES, type UpgradeLevels } from "../vehicles/Upgrades";
 import { NetClient, serverUrl, type PlayerInfo, type PlayerJoin, type RaceSetup, type RoomInfo } from "../net/NetClient";
 import type { LobbyScreen, OnlineScreen } from "../ui/Menus";
 
@@ -40,6 +41,11 @@ type Activity =
   | { kind: "online" };
 
 const STAR_PAY = [0.15, 0.45, 0.7, 1];
+
+/** How often the Multiplayer screen asks for the room list (ms) */
+const ROOM_LIST_REFRESH_MS = 3000;
+/** Every upgrade at its top level: the cars of an All cars room */
+const FULL_UPGRADES: UpgradeLevels = Object.fromEntries(UPGRADES.map((u) => [u.id, MAX_UPGRADE_LEVEL]));
 
 const WEAPON_HIT_TEXT: Record<WeaponId, (name: string) => string> = {
   fire: (n) => `🔥 ${n} is trapped in fire!`,
@@ -102,6 +108,10 @@ export class Game {
   private net: NetClient | null = null;
   private onlineScreen: OnlineScreen | null = null;
   private changeMeTimer: ReturnType<typeof setTimeout> | undefined;
+  private roomsTimer: ReturnType<typeof setInterval> | undefined;
+  private connecting: Promise<NetClient> | null = null;
+  /** The car picked in an All cars room (any car, owned or not) */
+  private onlineCar: string | null = null;
   private lobby: LobbyScreen | null = null;
 
   constructor(
@@ -401,56 +411,88 @@ export class Game {
   // ---------------------------------------------------------------- Multiplayer
   private showMultiplayer(status?: string): void {
     this.lobby = null;
-    this.onlineScreen = this.menus.showOnline({
+    const screen = (this.onlineScreen = this.menus.showOnline({
       name: this.save.data.settings.playerName || "",
-      carName: getCar(this.save.data.garage.selected).name,
       server: serverUrl(),
-      create: (code, name) => void this.connectOnline(name, code, true),
-      join: (code, name) => void this.connectOnline(name, code, false),
+      create: (code, name, cars, password) => void this.connectOnline(name, (net, player) => net.create(player, code || undefined, cars, password)),
+      join: (code, name, password) => void this.connectOnline(name, (net, player) => net.join(code, player, password)),
       back: () => {
         this.leaveOnline();
         this.showMenu();
       },
-    });
-    if (status) this.onlineScreen.status(status, true);
+    }));
+    if (status) screen.status(status, true);
+    void this.watchRooms(screen);
   }
 
-  /** The player as the others see them: the car selected in the Garage, as it is painted, and their weapon. */
+  /** The server connection: the open one, or a new one (one at a time). */
+  private ensureNet(): Promise<NetClient> {
+    if (this.net?.connected) return Promise.resolve(this.net);
+    this.connecting ??= NetClient.connect(serverUrl())
+      .then((net) => {
+        this.attachNet(net);
+        return net;
+      })
+      .finally(() => (this.connecting = null));
+    return this.connecting;
+  }
+
+  /** Keeps the room list of the Multiplayer screen fresh while it is open. */
+  private async watchRooms(screen: OnlineScreen): Promise<void> {
+    clearInterval(this.roomsTimer);
+    let net: NetClient;
+    try {
+      net = await this.ensureNet();
+    } catch {
+      if (this.onlineScreen === screen) screen.rooms(null);
+      return;
+    }
+    if (this.onlineScreen !== screen || !screen.isOpen()) return;
+    net.listRooms();
+    this.roomsTimer = setInterval(() => {
+      if (this.onlineScreen !== screen || !screen.isOpen() || this.net !== net) clearInterval(this.roomsTimer);
+      else net.listRooms();
+    }, ROOM_LIST_REFRESH_MS);
+  }
+
+  /** The car this player races online: their pick in an All cars room, else the Garage's. */
+  private onlineCarId(): string {
+    return this.net?.room?.cars === "all" && this.onlineCar ? this.onlineCar : this.save.data.garage.selected;
+  }
+
+  /** The player as the others see them: their car, as it is painted, and their weapon. */
   private onlinePlayer(name: string): PlayerJoin {
-    const carId = this.save.data.garage.selected;
+    const carId = this.onlineCarId();
     const c = this.baseConfig(carId);
     return { name, carId, paint: c.paint, glass: c.glass, underglow: c.underglow, rim: c.rim, weapon: weaponFor(this.save.data.settings.weapon, carId) };
   }
 
   /**
-   * Creates a room (with `code` if one is given, else a random code) or joins the room `code`.
-   * The server answers with the room (the lobby opens) or an error.
+   * Connects and sends the create or join message (`enter`). The server
+   * answers with the room (the lobby opens) or an error.
    */
-  private async connectOnline(name: string, code: string, create: boolean): Promise<void> {
+  private async connectOnline(name: string, enter: (net: NetClient, player: PlayerJoin) => void): Promise<void> {
     const ui = this.onlineScreen;
     this.save.data.settings.playerName = name;
     this.save.save();
     ui?.busy(true);
     ui?.status("Connecting…");
-    let net = this.net;
-    if (!net?.connected) {
-      try {
-        net = await NetClient.connect(serverUrl());
-      } catch {
-        ui?.busy(false);
-        ui?.status("Could not reach the multiplayer server.", true);
-        return;
-      }
-      this.attachNet(net);
+    let net: NetClient;
+    try {
+      net = await this.ensureNet();
+    } catch {
+      ui?.busy(false);
+      ui?.status("Could not reach the multiplayer server.", true);
+      return;
     }
-    const player = this.onlinePlayer(name);
-    if (create) net.create(player, code || undefined);
-    else net.join(code, player);
+    ui?.status("");
+    enter(net, this.onlinePlayer(name));
   }
 
   private attachNet(net: NetClient): void {
     this.net = net;
     net.onRoom = (room) => this.onRoom(room);
+    net.onRooms = (rooms) => this.onlineScreen?.rooms(rooms);
     net.onError = (message) => {
       this.onlineScreen?.busy(false);
       if (this.lobby?.isOpen()) this.lobby.status(message, true);
@@ -490,15 +532,18 @@ export class Game {
     this.lobby = this.menus.showLobby({
       room: net.room,
       you: net.id,
+      carId: this.onlineCarId(),
       changeSetup: (setup) => net.setup(setup),
-      // A new car or weapon: sent once the clicking stops (each change goes to the whole room).
-      changeMe: () => {
-        clearTimeout(this.changeMeTimer);
-        this.changeMeTimer = setTimeout(() => {
-          this.changeMeTimer = undefined;
-          this.net?.updatePlayer(this.onlinePlayer(this.save.data.settings.playerName || "Racer"));
-        }, 300);
+      changeCar: (carId) => {
+        // In an All cars room the pick stays online; in an Own cars room it is the Garage's car.
+        if (net.room?.cars === "all") this.onlineCar = carId;
+        else {
+          this.save.data.garage.selected = carId;
+          this.save.save();
+        }
+        this.changeMe();
       },
+      changeMe: () => this.changeMe(),
       start: () => {
         // A change not sent yet goes first, so the race has it.
         if (this.changeMeTimer !== undefined) {
@@ -515,7 +560,20 @@ export class Game {
     });
   }
 
+  /** A new car or weapon: sent once the clicking stops (each change goes to the whole room). */
+  private changeMe(): void {
+    clearTimeout(this.changeMeTimer);
+    this.changeMeTimer = setTimeout(() => {
+      this.changeMeTimer = undefined;
+      this.net?.updatePlayer(this.onlinePlayer(this.save.data.settings.playerName || "Racer"));
+    }, 300);
+  }
+
   private leaveOnline(): void {
+    clearInterval(this.roomsTimer);
+    clearTimeout(this.changeMeTimer);
+    this.changeMeTimer = undefined;
+    this.onlineCar = null;
     this.net?.close();
     this.net = null;
     this.lobby = null;
@@ -541,6 +599,8 @@ export class Game {
       online: { you: net.id, grid, clock: () => net.raceTime() },
       weapon: weaponFor(me.weapon ?? "fire", me.carId),
     };
+    // All cars room: every car at full power.
+    if (net.room?.cars === "all") config.upgrades = FULL_UPGRADES;
     await this.launch(config, { kind: "online" });
     const s = this.session;
     if (!s || s.config !== config || this.net !== net) return;

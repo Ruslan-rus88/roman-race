@@ -6,7 +6,7 @@ import type { RaceMode, RaceResult } from "../game/RaceSession";
 import type { ChampionshipState, SaveManager, Settings } from "../save/SaveManager";
 import { xpForLevel } from "../save/SaveManager";
 import { button, el, escapeHtml, formatTime } from "./dom";
-import type { RaceSetup, RoomInfo } from "../net/NetClient";
+import type { CarRule, RaceSetup, RoomInfo, RoomSummary } from "../net/NetClient";
 import { BIND_ACTIONS, clearBinding, defaultBindings, keyLabel, rebind } from "../input/Bindings";
 import { WEAPONS, weaponFor, weaponsFor, type WeaponId } from "../game/WeaponDefs";
 import { CUSTOM_MAPS, getCustomMap, type CustomMapDef, type CustomMapId } from "../game/CustomMaps";
@@ -84,6 +84,8 @@ const TIME_NAMES: Record<TimeOfDay, string> = { morning: "Morning", noon: "Noon"
 export interface OnlineScreen {
   status: (text: string, error?: boolean) => void;
   busy: (on: boolean) => void;
+  /** The rooms there are (null: the server can't be reached) */
+  rooms: (rooms: RoomSummary[] | null) => void;
   isOpen: () => boolean;
 }
 
@@ -205,21 +207,36 @@ export class Menus {
   }
 
   // ------------------------------------------------------------------ Multiplayer
-  /** Create a room or join one by its code. */
-  /** `create` gets the code typed (empty: a random code); `join` always gets 4 letters. */
-  showOnline(o: { name: string; carName: string; server: string; create: (code: string, name: string) => void; join: (code: string, name: string) => void; back: () => void }): OnlineScreen {
+  /**
+   * Create a room or join one: by its code, or from the list of rooms there
+   * are (`rooms` fills it). `create` gets the code typed (empty: a random
+   * code), which cars the room races and a password (empty: open to all);
+   * `join` always gets 4 letters, and the password typed.
+   */
+  showOnline(o: {
+    name: string;
+    server: string;
+    create: (code: string, name: string, cars: CarRule, password: string) => void;
+    join: (code: string, name: string, password: string) => void;
+    back: () => void;
+  }): OnlineScreen {
     const s = el("div", "screen online");
     s.innerHTML = `<h2>Multiplayer</h2>
       <div class="panel settings-grid online-form">
         <label>Your name<input type="text" data-k="name" maxlength="16" autocomplete="nickname"></label>
         <label>Room code<input type="text" data-k="code" maxlength="4" placeholder="ABCD" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false"></label>
+        <label>Password<input type="password" data-k="password" maxlength="32" placeholder="none: open room" autocomplete="off"></label>
+        <div class="online-cars"><span>Cars in a new room</span><div class="opts"></div></div>
       </div>
-      <p class="hint">Create room: type a code to pick it (like AAAA), or leave it empty for a random one.<br>Join room: type the code of your friend's room.</p>
+      <p class="hint">Create room: type a code to pick it (like AAAA), or leave it empty for a random one. With a password, only friends who type it can join.<br>Join room: pick a room below, or type its code (and its password if it has one).</p>
       <div class="online-status" role="status"></div>
       <div class="menu-row"></div>
-      <p class="hint">You race the car selected in the Garage: <b>${escapeHtml(o.carName)}</b><br>Server: ${escapeHtml(o.server)}</p>`;
+      <section class="panel online-rooms"><h3>Rooms</h3><ul class="room-list"><li class="hint">Looking for rooms…</li></ul></section>
+      <p class="hint">Own cars: you race a car you own, as you upgraded it. All cars: every car is open, all fully upgraded.<br>Server: ${escapeHtml(o.server)}</p>`;
     const name = s.querySelector<HTMLInputElement>('[data-k="name"]')!;
     const code = s.querySelector<HTMLInputElement>('[data-k="code"]')!;
+    const password = s.querySelector<HTMLInputElement>('[data-k="password"]')!;
+    const list = s.querySelector<HTMLElement>(".room-list")!;
     const statusEl = s.querySelector<HTMLElement>(".online-status")!;
     name.value = o.name;
     const playerName = () => name.value.trim() || "Racer";
@@ -227,6 +244,11 @@ export class Menus {
       statusEl.textContent = text;
       statusEl.classList.toggle("error", error);
     };
+    let cars: CarRule = "owned";
+    const carsBox = s.querySelector<HTMLElement>(".online-cars .opts")!;
+    const renderCars = () =>
+      this.renderOpts<CarRule>(carsBox, [{ id: "owned", label: "Own cars" }, { id: "all", label: "All cars", sub: "full power" }], () => cars, (v) => (cars = v), renderCars);
+    renderCars();
     // Latin letters only; Cyrillic look-alikes (a Russian keyboard) become their Latin twins.
     code.addEventListener("input", () => (code.value = [...code.value.toUpperCase()].map((ch) => CYRILLIC_LATIN[ch] ?? ch).join("").replace(/[^A-Z]/g, "")));
     const create = button("Create room", () => {
@@ -235,23 +257,62 @@ export class Menus {
         code.focus();
         return;
       }
-      o.create(code.value, playerName());
+      o.create(code.value, playerName(), cars, password.value.trim());
     }, "btn primary");
+    /** Joins room `c`; `locked`: it is known to have a password */
+    const joinRoom = (c: string, locked = false) => {
+      code.value = c;
+      if (locked && !password.value.trim()) {
+        status(`Room ${c} has a password: type it, then press Join`, true);
+        password.focus();
+        return;
+      }
+      o.join(c, playerName(), password.value.trim());
+    };
     const join = button("Join room", () => {
       if (code.value.length !== 4) {
-        status("Enter the 4-letter room code", true);
+        status("Enter the 4-letter room code, or pick a room below", true);
         code.focus();
         return;
       }
-      o.join(code.value, playerName());
+      joinRoom(code.value);
     });
     code.addEventListener("keydown", (e) => e.key === "Enter" && join.click());
+    password.addEventListener("keydown", (e) => e.key === "Enter" && join.click());
     s.querySelector(".menu-row")!.append(create, join, button("Back", o.back, "btn ghost"));
+    let joinButtons: HTMLButtonElement[] = [];
+    let busy = false;
     this.show(s);
     return {
       status,
       busy: (on) => {
+        busy = on;
         create.disabled = join.disabled = on;
+        for (const b of joinButtons) b.disabled = on;
+      },
+      rooms: (rooms) => {
+        joinButtons = [];
+        if (!rooms) {
+          list.innerHTML = `<li class="hint">Could not reach the multiplayer server.</li>`;
+          return;
+        }
+        if (!rooms.length) {
+          list.innerHTML = `<li class="hint">No rooms yet: create one!</li>`;
+          return;
+        }
+        list.innerHTML = "";
+        for (const r of rooms) {
+          const li = el("li", "room-row");
+          const full = r.players >= r.max;
+          li.innerHTML = `<b class="room-row-code">${escapeHtml(r.code)}</b>
+            <span class="room-row-host">${escapeHtml(r.host || "—")}</span>
+            <span class="room-row-info">${r.players}/${r.max}${r.locked ? " · 🔒" : ""} · ${r.cars === "all" ? "All cars" : "Own cars"}</span>`;
+          const b = button(full ? "Full" : "Join", () => joinRoom(r.code, r.locked), "btn small");
+          b.disabled = full || busy;
+          if (!full) joinButtons.push(b);
+          li.appendChild(b);
+          list.appendChild(li);
+        }
       },
       isOpen: () => s.isConnected,
     };
@@ -260,18 +321,28 @@ export class Menus {
   /** A room: who is in it, and the race the host picks and starts. */
   /**
    * The room: players, the race (picked by the host) and this player's own car
-   * and weapon (`changeMe`: they changed, tell the others).
+   * (`carId`; from the cars they own, or any car in an All cars room) and
+   * weapon. `changeCar` / `changeMe`: they changed, tell the others.
    */
-  showLobby(o: { room: RoomInfo; you: string; changeSetup: (s: RaceSetup) => void; changeMe: () => void; start: () => void; leave: () => void }): LobbyScreen {
+  showLobby(o: {
+    room: RoomInfo;
+    you: string;
+    carId: string;
+    changeSetup: (s: RaceSetup) => void;
+    changeCar: (carId: string) => void;
+    changeMe: () => void;
+    start: () => void;
+    leave: () => void;
+  }): LobbyScreen {
     const s = el("div", "screen online lobby");
-    s.innerHTML = `<h2>Room <span class="room-code"></span></h2>
+    s.innerHTML = `<h2>Room <span class="room-code"></span>${o.room.locked ? ` <span class="room-lock" title="Joining needs the password">🔒</span>` : ""}</h2>
       <div class="lobby-cols">
         <section class="panel"><h3>Players</h3><ul class="lobby-players"></ul></section>
         <section class="panel"><h3>Race</h3><div class="lobby-setup"></div></section>
         <section class="panel lobby-me"><h3>Your car</h3>
           <div class="settings-grid lobby-form"><label>Car<select data-k="car"></select></label></div>
           <div class="weapon-box"></div>
-          <p class="hint">Online, every weapon holds a car for 2 s only.</p>
+          <p class="hint">${o.room.cars === "all" ? "All cars room: every car is open, all fully upgraded." : "Own cars room: you race a car you own, as you upgraded it."} Online, every weapon holds a car for 2 s only.</p>
         </section>
       </div>
       <div class="online-status" role="status"></div>
@@ -282,19 +353,17 @@ export class Menus {
     const row = s.querySelector<HTMLElement>(".menu-row")!;
     const startBtn = button("Start race", o.start, "btn primary");
     row.append(startBtn, button("Leave room", o.leave, "btn ghost"));
-    // Your car (from the cars you own, as in the Garage) and the weapon it takes.
+    // Your car (from the cars you own, or any car in an All cars room) and the weapon it takes.
     const garage = this.save.data.garage;
     const carSel = s.querySelector<HTMLSelectElement>('[data-k="car"]')!;
     const weaponBox = s.querySelector<HTMLElement>(".lobby-me .weapon-box")!;
-    const owned = CARS_BY_CLASS().filter((c) => garage.owned.includes(c.id));
-    carSel.innerHTML = owned.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("");
-    carSel.value = garage.selected;
-    this.weaponPicker(weaponBox, garage.selected, o.changeMe);
+    const cars = CARS_BY_CLASS().filter((c) => o.room.cars === "all" || garage.owned.includes(c.id));
+    carSel.innerHTML = cars.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}${garage.owned.includes(c.id) ? "" : " 🔓"}</option>`).join("");
+    carSel.value = o.carId;
+    this.weaponPicker(weaponBox, o.carId, o.changeMe);
     carSel.addEventListener("change", () => {
-      garage.selected = carSel.value;
-      this.save.save();
-      this.weaponPicker(weaponBox, garage.selected, o.changeMe);
-      o.changeMe();
+      this.weaponPicker(weaponBox, carSel.value, o.changeMe);
+      o.changeCar(carSel.value);
     });
     let room = o.room;
     /** What the setup panel shows now (rebuilt only when that changes) */

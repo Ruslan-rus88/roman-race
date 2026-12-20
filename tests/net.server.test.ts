@@ -328,3 +328,49 @@ describe("cars and weapons in the lobby", () => {
     expect(await c.next("shot")).toEqual({ t: "shot", id: b.id, k: "human", to: c.id });
   });
 });
+
+describe("room list, passwords and car rules", () => {
+  it("lists the rooms for everyone, with their host, players, password lock and cars", async () => {
+    const url = await server();
+    const a = await client(url);
+    const b = await client(url);
+    const look = await client(url);
+    a.send({ t: "create", player: player("Ann"), code: "OPEN" });
+    await a.next("room");
+    b.send({ t: "create", player: player("Ben"), code: "LOCK", cars: "all", password: "secret" });
+    const locked = (await b.next("room")).room;
+    expect(locked).toMatchObject({ code: "LOCK", cars: "all", locked: true });
+    look.send({ t: "list" });
+    const list = (await look.next("rooms")).rooms;
+    expect(list).toEqual([
+      { code: "LOCK", host: "Ben", players: 1, max: MAX_PLAYERS, cars: "all", locked: true },
+      { code: "OPEN", host: "Ann", players: 1, max: MAX_PLAYERS, cars: "owned", locked: false },
+    ]);
+    // The password itself never leaves the server.
+    expect(JSON.stringify(list) + JSON.stringify(locked)).not.toContain("secret");
+  });
+
+  it("lets a player into a locked room only with its password, and counts wrong ones like wrong codes", async () => {
+    const url = await server({ maxFailedJoinsPerMinute: 3 });
+    const a = await client(url);
+    const b = await client(url);
+    a.send({ t: "create", player: player("Ann"), code: "LOCK", password: "pass 1" });
+    await a.next("room");
+
+    b.send({ t: "join", code: "LOCK", player: player("Ben") });
+    expect((await b.next("error")).message).toMatch(/has a password/);
+    b.send({ t: "join", code: "LOCK", player: player("Ben"), password: "pass 2" });
+    expect((await b.next("error")).message).toBe("Wrong password");
+    b.send({ t: "join", code: "LOCK", player: player("Ben"), password: " pass 1 " });
+    expect((await b.next("room")).room.players.map((p) => p.name)).toEqual(["Ann", "Ben"]);
+
+    // Three wrong tries this minute: no more tries, even with the right password.
+    const c = await client(url);
+    for (let i = 0; i < 2; i++) {
+      c.send({ t: "join", code: "LOCK", player: player("Cat"), password: `guess${i}` });
+      await c.next("error");
+    }
+    c.send({ t: "join", code: "LOCK", player: player("Cat"), password: "pass 1" });
+    expect((await c.next("error")).message).toMatch(/Too many/);
+  });
+});
