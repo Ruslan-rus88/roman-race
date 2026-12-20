@@ -39,6 +39,7 @@ export const CAR_LIGHTS: Record<string, LightStyle> = {
   rullo: { head: "twinRound", tail: "round" },
   pompiere: { head: "quad", tail: "bar" },
   erbro: { head: "twinRound", tail: "bar" },
+  tank: { head: "square", tail: "slats" },
 };
 
 export function carLights(id: string): LightStyle {

@@ -9,6 +9,7 @@ import { factoryGlass } from "./Glass";
 import { rimFor } from "./Rims";
 import { findGlow, glowColorAt, type GlowDef } from "./Underglow";
 import { buildPartyParts } from "./PartyParts";
+import { buildTankParts } from "./TankParts";
 import { ROLLER_DRUM, TRACTOR_REAR, WORK_KINDS, buildWorkParts, type WorkContext, type WorkKind } from "./WorkParts";
 
 /** Textures shared by every car in a scene. */
@@ -165,6 +166,7 @@ const RIM_STYLES: Record<string, RimStyle> = {
   rullo: "five",
   pompiere: "blade",
   erbro: "cross",
+  tank: "five",
 };
 
 /**
@@ -386,6 +388,8 @@ export class CarVisual {
   /** Trucks' extra rear axles: they copy a rear wheel's height and spin */
   private readonly extraWheels: { node: TransformNode; spin: TransformNode; src: number }[] = [];
   private drum: { steer: TransformNode; spin: TransformNode } | null = null;
+  /** Tank: the treads (drawn instead of the wheels) and how far they have run (m) */
+  private tank: { belt: Texture; link: number; rollers: { node: TransformNode; radius: number }[]; dist: number; lastSpin: number } | null = null;
   private readonly animators: ((t: number) => void)[] = [];
   /** Booster flames: where they come out (car coordinates), which way, how wide and long */
   private readonly flameMounts: { pos: Vector3; dir: Vector3; size: number; len: number }[] = [];
@@ -482,10 +486,10 @@ export class CarVisual {
     this.applyFinish();
     const special = def.special;
     const sporty = !special;
-    /** Smooth show-car bodies: no handles, mirrors, plates or antenna */
-    const sleek = special === "shark" || special === "bat";
-    /** Working machines: tractor, forklift, mixer, roller, fire engine */
-    const work = !!special && WORK_KINDS.has(special);
+    /** Smooth show-car bodies (and the tank): no handles, mirrors, plates or antenna */
+    const sleek = special === "shark" || special === "bat" || special === "tank";
+    /** Working machines: tractor, forklift, mixer, roller, fire engine (and the tank) */
+    const work = !!special && (WORK_KINDS.has(special) || special === "tank");
 
     // ---- Body and glass house
     this.body = add(buildBodyMesh(scene, f, `body_${id}`), this.paintMat);
@@ -731,7 +735,12 @@ export class CarVisual {
         own: (t) => this.ownTextures.push(t),
       };
       if (special === "party") buildPartyParts(ctx);
-      else this.drum = buildWorkParts(special as WorkKind, ctx).drum ?? null;
+      else if (special === "tank") {
+        const t = buildTankParts(ctx);
+        this.tank = { belt: t.belt, link: t.linkLength, rollers: t.rollers, dist: 0, lastSpin: 0 };
+        this.muzzlePos = t.muzzle;
+        this.flameMounts.push(...t.flames);
+      } else this.drum = buildWorkParts(special as WorkKind, ctx).drum ?? null;
     }
 
     const detailLevel = new Map<PBRMaterial, 1 | 2>([
@@ -882,6 +891,8 @@ export class CarVisual {
       this.wheelSpin.push(spin);
     }
     if (this.drum) for (const k of [0, 1]) this.wheels[k].setEnabled(false);
+    // The tank runs on its treads: no wheels to be seen.
+    if (this.tank) for (const w of this.wheels) w.setEnabled(false);
     // Extra truck axles: the same wheel, copying the rear wheel on its side.
     for (const z of b.extraAxles ?? []) {
       for (const out of [-1, 1]) {
@@ -1395,6 +1406,18 @@ export class CarVisual {
       d.steer.position.set(0, (a.position.y + b.position.y) / 2, (a.position.z + b.position.z) / 2);
       d.steer.rotation.y = (a.rotation.y + b.rotation.y) / 2;
       d.spin.rotation.x = this.wheelSpin[0].rotation.x;
+    }
+    const tk = this.tank;
+    if (tk) {
+      // How far the rear wheels turned since last time (their angle wraps round).
+      const a = this.spinAngle[2];
+      let da = a - tk.lastSpin;
+      if (da > Math.PI) da -= Math.PI * 2;
+      else if (da < -Math.PI) da += Math.PI * 2;
+      tk.lastSpin = a;
+      tk.dist += da * this.def.wheelRadius;
+      for (const r of tk.rollers) r.node.rotation.x = (tk.dist / r.radius) % (Math.PI * 2);
+      tk.belt.uOffset = (tk.dist / tk.link) % 1;
     }
   }
 

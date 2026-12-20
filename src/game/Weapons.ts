@@ -29,7 +29,7 @@ export const WEAPON_RECHARGE = 10;
 /** How far ahead (m along the track) a target can be */
 export const WEAPON_RANGE = 250;
 /** How long each weapon holds its target (s) */
-const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10, snow: 20, human: 20, backwards: 90 };
+const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10, snow: 20, human: 20, backwards: 90, rocket: 15 };
 /** Snow: how long the snow keeps falling hard on a buried car, and how long the heap takes to melt away */
 const SNOW_FALL = 3;
 const SNOW_MELT = 0.8;
@@ -47,6 +47,9 @@ const HUMAN_SCALE = 1.45;
 const HUMAN_MORPH = 0.3;
 /** Backwards: how fast the hit car rolls back along the road (m/s: 8 km/h) */
 const BACKWARDS_SPEED = 8 / 3.6;
+/** Rocket: how long the blast throws the car (s) and how high (m) */
+const ROCKET_FLIP = 0.9;
+const ROCKET_JUMP = 2.2;
 
 interface Shot {
   source: RaceCar;
@@ -77,6 +80,9 @@ interface Hit {
   dancer: Dancer | null;
   /** Hu-Changer: where the runner is in their stride (radians) */
   stride: number;
+  /** Rocket: the blast ring on the road, and which way the car is flipped (1 or -1) */
+  ring: Mesh | null;
+  side: number;
 }
 
 /**
@@ -109,6 +115,11 @@ export class Weapons {
   private danceMats: DanceMats | null = null;
   /** Backwards: the glow of the rewind signs */
   private rewindMat: StandardMaterial | null = null;
+  /** Rocket: it rolls round its own axis while the projectile faces where it flies; its exhaust flame flickers */
+  private rocketSpin: TransformNode | null = null;
+  private rocketFlame: TransformNode | null = null;
+  /** Rocket: the glow of the blast ring */
+  private blastMat: StandardMaterial | null = null;
   private readonly particleScale: number;
   private readonly trailLook: { c1: Color4; c2: Color4; dead: Color4; additive: boolean; scale: number };
   /** The target was hit (effect starts) / the effect ended (not called for Dabcha: see onDance) */
@@ -150,9 +161,11 @@ export class Weapons {
       backwards: [new Color4(0.45, 1, 1, 1), new Color4(0.2, 0.6, 1, 0.9), new Color4(0.3, 0.6, 1, 0)],
       // Powder snow, a little blue in the shade.
       snow: [new Color4(1, 1, 1, 0.95), new Color4(0.82, 0.9, 1, 0.85), new Color4(0.9, 0.95, 1, 0)],
+      // Flame and fire: yellow-white, orange, dark red.
+      rocket: [new Color4(1, 0.85, 0.45, 1), new Color4(1, 0.4, 0.05, 0.95), new Color4(0.25, 0.06, 0, 0)],
     };
     const [c1, c2, dead] = colors[kind];
-    const additive = kind === "fire" || kind === "ice" || kind === "electro" || kind === "human" || kind === "backwards";
+    const additive = kind === "fire" || kind === "ice" || kind === "electro" || kind === "human" || kind === "backwards" || kind === "rocket";
     const burstColors = colors[kind];
     const burstAdditive = additive;
     const scale = Math.max(0.3, quality.particles);
@@ -167,15 +180,22 @@ export class Weapons {
     b.emitter = this.burstPos;
     b.minEmitBox = new Vector3(-1, 0, -1.6);
     b.maxEmitBox = new Vector3(1, 1.2, 1.6);
-    b.minSize = kind === "ice" ? 0.08 : kind === "snow" ? 0.3 : 0.15;
-    b.maxSize = kind === "ice" ? 0.22 : kind === "snow" ? 1.0 : 0.5;
+    b.minSize = kind === "ice" ? 0.08 : kind === "snow" ? 0.3 : kind === "rocket" ? 0.4 : 0.15;
+    b.maxSize = kind === "ice" ? 0.22 : kind === "snow" ? 1.0 : kind === "rocket" ? 1.5 : 0.5;
     b.minLifeTime = 0.4;
     b.maxLifeTime = 1.1;
     b.minEmitPower = 3;
     b.maxEmitPower = 9;
     b.direction1 = new Vector3(-1, 0.6, -1);
     b.direction2 = new Vector3(1, 2, 1);
-    b.gravity = new Vector3(0, kind === "fire" ? 2 : kind === "wind" || kind === "human" || kind === "backwards" ? 0 : kind === "snow" ? -5 : -12, 0);
+    if (kind === "rocket") {
+      // A big fireball: fast and far.
+      b.minEmitPower = 5;
+      b.maxEmitPower = 15;
+      b.direction1 = new Vector3(-1, 0.3, -1);
+      b.direction2 = new Vector3(1, 2.4, 1);
+    }
+    b.gravity = new Vector3(0, kind === "fire" || kind === "rocket" ? 2 : kind === "wind" || kind === "human" || kind === "backwards" ? 0 : kind === "snow" ? -5 : -12, 0);
     [b.color1, b.color2, b.colorDead] = burstColors;
     b.blendMode = burstAdditive ? ParticleSystem.BLENDMODE_ADD : ParticleSystem.BLENDMODE_STANDARD;
     b.emitRate = 0;
@@ -274,17 +294,17 @@ export class Weapons {
     const dist = Vector3.Distance(start, target.pose.position);
     // Lightning is fast; the others are thrown.
     const flight =
-      this.kind === "electro" ? Math.min(0.55, Math.max(0.2, dist / 160)) : this.kind === "snow" ? Math.min(1.1, Math.max(0.45, dist / 80)) : Math.min(1.3, Math.max(0.45, dist / 75));
+      this.kind === "rocket" ? Math.min(0.9, Math.max(0.3, dist / 120)) : this.kind === "electro" ? Math.min(0.55, Math.max(0.2, dist / 160)) : this.kind === "snow" ? Math.min(1.1, Math.max(0.45, dist / 80)) : Math.min(1.3, Math.max(0.45, dist / 75));
     // The player's shot flies the projectile made in advance; others get a copy of it.
     const node = own ? this.projectile : this.projectile.clone(`weapon_${this.kind}_${from.id}`, null)!;
     const trailPos = own ? this.trailPos : new Vector3();
     const trail = own ? this.trail : this.makeTrail(trailPos);
     this.shots.push({ source: from, target, from: start, t: 0, flight, own, node, trail, trailPos });
     node.position.copyFrom(start);
-    if (this.kind === "snow") node.lookAt(target.pose.position);
+    if (this.kind === "snow" || this.kind === "rocket") node.lookAt(target.pose.position);
     node.setEnabled(true);
     trailPos.copyFrom(start);
-    trail.emitRate = this.kind === "wind" ? 90 : this.kind === "electro" ? 220 : this.kind === "snow" ? 200 : 160;
+    trail.emitRate = this.kind === "wind" ? 90 : this.kind === "electro" ? 220 : this.kind === "snow" ? 200 : this.kind === "rocket" ? 300 : 160;
   }
 
   /** Every other car at once (Dabcha): no projectile, the party starts now. */
@@ -320,12 +340,15 @@ export class Weapons {
     s.t += dt;
     const e = Math.min(1, s.t / s.flight);
     const to = s.target.pose.position.add(new Vector3(0, 0.6, 0));
-    const arc = this.kind === "food" ? 4 : this.kind === "snow" ? 0.8 : 1.4;
+    const arc = this.kind === "food" ? 4 : this.kind === "snow" ? 0.8 : this.kind === "rocket" ? 0.6 : 1.4;
     const pos = Vector3.Lerp(s.from, to, e);
     pos.y += Math.sin(Math.PI * e) * (this.kind === "electro" ? 0.4 : arc);
-    // The snowflake faces where it flies (towards the target) and spins in its plane.
-    if (this.kind === "snow" && Vector3.DistanceSquared(pos, proj.position) > 1e-6) proj.lookAt(pos.scale(2).subtractInPlace(proj.position));
+    // The snowflake (and the rocket) faces where it flies (towards the target) and spins in its plane.
+    const aimed = this.kind === "snow" || this.kind === "rocket";
+    if (aimed && Vector3.DistanceSquared(pos, proj.position) > 1e-6) proj.lookAt(pos.scale(2).subtractInPlace(proj.position));
     if (this.flake && s.own) this.flake.rotation.z += dt * 9;
+    if (this.rocketSpin && s.own) this.rocketSpin.rotation.z += dt * 10;
+    if (this.rocketFlame && s.own) this.rocketFlame.scaling.set(0.85 + Math.random() * 0.3, 0.85 + Math.random() * 0.3, 0.7 + Math.random() * 0.6);
     proj.position.copyFrom(pos);
     s.trailPos.copyFrom(pos);
     if (this.shotBolt && s.own) {
@@ -338,7 +361,7 @@ export class Weapons {
     if (this.kind === "food") {
       r.x += dt * 7;
       r.z += dt * 4;
-    } else if (this.kind !== "snow") r.y += dt * (this.kind === "wind" ? 14 : 6);
+    } else if (!aimed) r.y += dt * (this.kind === "wind" ? 14 : 6);
     if (e < 1) return false;
     if (s.own) {
       proj.setEnabled(false);
@@ -378,12 +401,12 @@ export class Weapons {
     }
     if (!hitsAll(this.kind)) {
       this.burstPos.copyFrom(car.pose.position);
-      this.burst.manualEmitCount = this.kind === "wind" ? 120 : this.kind === "snow" ? 420 : this.kind === "human" ? 300 : 180;
+      this.burst.manualEmitCount = this.kind === "wind" ? 120 : this.kind === "snow" ? 420 : this.kind === "human" ? 300 : this.kind === "rocket" ? 520 : 180;
       this.onHit(car);
       if (source) this.onHitBy(car, source);
     }
     if (old) return;
-    const h: Hit = { car, t: 0, length, node: null, layers: [], bolts: [], smoke: null, smokePos: new Vector3(), nextArc: 0, dancer: null, stride: 0 };
+    const h: Hit = { car, t: 0, length, node: null, layers: [], bolts: [], smoke: null, smokePos: new Vector3(), nextArc: 0, dancer: null, stride: 0, ring: null, side: car.id.charCodeAt(car.id.length - 1) % 2 ? 1 : -1 };
     this.buildHit(h);
     this.hits.push(h);
   }
@@ -420,6 +443,8 @@ export class Weapons {
     root.position.set(0, 0, 0);
     root.rotation.set(0, 0, 0);
     h.node?.dispose(false, false);
+    h.ring?.dispose();
+    h.ring = null;
     h.bolts.forEach(disposeBolt);
     if (h.smoke) {
       // Let the last puffs drift away.
@@ -566,6 +591,55 @@ export class Weapons {
         this.snowMat = own(snowMaterial(scene));
         break;
       }
+      case "rocket": {
+        // A white rocket with a red nose and fins, facing +z (lookAt points it
+        // at the target); the child rolls it round its axis.
+        const spin = own(new TransformNode("rocketSpin", scene));
+        spin.parent = root;
+        this.rocketSpin = spin;
+        const white = flat("rocketBody", new Color3(0.93, 0.93, 0.9), 0.35);
+        const red = flat("rocketRed", new Color3(0.88, 0.1, 0.07), 0.4);
+        const dark = flat("rocketNozzle", new Color3(0.15, 0.15, 0.16), 0.5);
+        const put = (m: Mesh, mat: StandardMaterial | PBRMaterial, z: number, parent: TransformNode = spin) => {
+          add(m, mat).parent = parent;
+          m.rotation.x = Math.PI / 2;
+          m.position.z = z;
+          return m;
+        };
+        put(MeshBuilder.CreateCylinder("rocketTube", { diameter: 0.3, height: 1.2, tessellation: 16 }, scene), white, 0);
+        put(MeshBuilder.CreateCylinder("rocketNose", { diameterTop: 0, diameterBottom: 0.3, height: 0.45, tessellation: 16 }, scene), red, 0.825);
+        put(MeshBuilder.CreateCylinder("rocketBand", { diameter: 0.32, height: 0.12, tessellation: 16 }, scene), red, 0.3);
+        put(MeshBuilder.CreateCylinder("rocketNozzle", { diameterTop: 0.22, diameterBottom: 0.27, height: 0.16, tessellation: 14 }, scene), dark, -0.68);
+        for (let i = 0; i < 4; i++) {
+          const a = (i * Math.PI) / 2 + Math.PI / 4;
+          const fin = add(MeshBuilder.CreateBox("rocketFin", { width: 0.03, height: 0.34, depth: 0.38 }, scene), red);
+          fin.parent = spin;
+          fin.position.set(Math.cos(a) * 0.27, Math.sin(a) * 0.27, -0.42);
+          fin.rotation.z = a - Math.PI / 2;
+        }
+        // The exhaust flame, pointing back (it flickers in flight).
+        const flame = own(new TransformNode("rocketFlame", scene));
+        flame.parent = spin;
+        flame.position.z = -0.76;
+        this.rocketFlame = flame;
+        const outer = glow("rocketFlameOuter", new Color3(1, 0.45, 0.08));
+        const inner = glow("rocketFlameInner", new Color3(1, 0.9, 0.55));
+        for (const m of [outer, inner]) {
+          m.alphaMode = Constants.ALPHA_ADD;
+          m.disableDepthWrite = true;
+          m.alpha = 0.9;
+        }
+        put(MeshBuilder.CreateCylinder("rocketFlameOuter", { diameterTop: 0.26, diameterBottom: 0, height: 1.1, tessellation: 12 }, scene), outer, -0.55, flame);
+        put(MeshBuilder.CreateCylinder("rocketFlameInner", { diameterTop: 0.15, diameterBottom: 0, height: 0.6, tessellation: 12 }, scene), inner, -0.3, flame);
+        root.scaling.setAll(1.3);
+        // The wreck burns, and the blast ring on the road.
+        this.fireMat = own(createFireMaterial(scene, quality.tier, "weaponFire"));
+        const blast = (this.blastMat = glow("rocketBlast", new Color3(1, 0.55, 0.15)));
+        blast.alphaMode = Constants.ALPHA_ADD;
+        blast.disableDepthWrite = true;
+        blast.alpha = 0.9;
+        break;
+      }
       case "backwards": {
         // A glowing rewind sign ⏪, always facing the camera, round a bright core.
         this.rewindMat = own(rewindMaterial(scene));
@@ -637,6 +711,40 @@ export class Weapons {
       const m = this.danceMats!;
       const shirt = m.shirts[(car.id.charCodeAt(car.id.length - 1) + 3) % m.shirts.length];
       h.dancer = buildDancer(scene, m, shirt, car.visual.root, ground + b.cabin.roofHeight - 0.02);
+      return;
+    }
+    if (this.kind === "rocket") {
+      // Flames burning on the wreck (on the car itself, so they go up and over with it).
+      const node = new TransformNode(`weaponHit_${car.id}`, scene);
+      h.node = node;
+      node.parent = car.visual.root;
+      node.position.y = ground;
+      const top = (t: number) => {
+        const p = b.top;
+        for (let i = 1; i < p.length; i++) if (t <= p[i][0]) return p[i - 1][1] + ((p[i][1] - p[i - 1][1]) * (t - p[i - 1][0])) / (p[i][0] - p[i - 1][0]);
+        return p[p.length - 1][1];
+      };
+      const spots: [number, number, number, number][] = [
+        [0, b.cabin.roofHeight - 0.08, b.length * ((b.cabin.roofStart + b.cabin.roofEnd) / 2 - 0.5), 0.3],
+        [b.width * 0.12, top(0.88) - 0.05, b.length * 0.38, 0.26],
+        [-b.width * 0.2, top(0.1) - 0.05, -b.length * 0.4, 0.22],
+      ];
+      spots.forEach(([x, y, z, r], i) => {
+        const m = fireRing(scene, this.fireMat!, r, r * 0.85, 0.8 + r * 2, 0, i * 2.3);
+        m.position.set(x, y, z);
+        m.parent = node;
+        m.isPickable = false;
+        m.scaling.y = 0.01;
+        h.layers.push(m);
+      });
+      // A ring of fire racing out over the road from the blast.
+      const ring = MeshBuilder.CreateTorus(`rocketBlast_${car.id}`, { diameter: 2, thickness: 0.3, tessellation: 32 }, scene);
+      ring.material = this.blastMat;
+      ring.parent = car.pose;
+      ring.position.y = ground + 0.15;
+      ring.isPickable = false;
+      h.ring = ring;
+      h.smoke = smokeSystem(scene, this.particleTexture, h.smokePos, this.particleScale * 1.6);
       return;
     }
     if (this.kind === "backwards") {
@@ -738,6 +846,10 @@ export class Weapons {
       this.drawHuman(h, dt);
       return;
     }
+    if (this.kind === "rocket") {
+      this.drawWreck(h);
+      return;
+    }
     if (this.kind === "backwards") {
       // The sign bobs and pulses over the car.
       const node = h.node!;
@@ -768,6 +880,37 @@ export class Weapons {
     } else {
       node.scaling.set(1, k, 1);
     }
+  }
+
+  /**
+   * Rocket: the blast throws the car up and rolls it right over, then it lies
+   * there tilted, burning and smoking, until it is put right at the end.
+   */
+  private drawWreck(h: Hit): void {
+    const car = h.car;
+    const root = car.visual.root;
+    const u = Math.min(1, h.t / ROCKET_FLIP);
+    const end = Math.max(0, Math.min(1, (h.length - h.t) / 0.4));
+    root.position.y = 4 * ROCKET_JUMP * u * (1 - u);
+    // One whole roll (and the tilt it lands with), the nose kicked up in the air.
+    root.rotation.z = u < 1 ? h.side * (Math.PI * 2 * easeInOut(u) + 0.14 * u) : h.side * 0.14 * end;
+    root.rotation.x = u < 1 ? -0.35 * Math.sin(Math.PI * u) : -0.04 * end;
+    // The flames catch after the blast and die down at the end.
+    const k = Math.max(0.01, Math.min(1, (h.t - 0.15) / 0.4, (h.length - h.t) / 0.5));
+    for (const m of h.layers) m.scaling.y = k;
+    if (h.ring) {
+      const rt = h.t / 0.55;
+      if (rt >= 1) {
+        h.ring.dispose();
+        h.ring = null;
+      } else {
+        h.ring.scaling.set(1 + rt * 8, 1 + rt * 2, 1 + rt * 8);
+        h.ring.visibility = 1 - rt;
+      }
+    }
+    h.smokePos.copyFrom(car.pose.position);
+    h.smokePos.y += car.def.body.cabin.roofHeight - car.def.cogHeight;
+    if (h.smoke) h.smoke.emitRate = h.t > h.length - 1.2 ? 0 : 30 * this.particleScale;
   }
 
   /** Electro: arcs jump over the car (hard at first, then now and then), smoke rises, the car shivers. */
@@ -842,6 +985,7 @@ export class Weapons {
 }
 
 const easeOut = (x: number) => 1 - (1 - x) * (1 - x);
+const easeInOut = (x: number) => (x < 0.5 ? 2 * x * x : 1 - 2 * (1 - x) * (1 - x));
 
 /** An elliptic band of flames standing on the road around a car. */
 export function fireRing(scene: Scene, mat: ShaderMaterial, a: number, c: number, height: number, y0: number, u0: number): Mesh {

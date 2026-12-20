@@ -559,6 +559,13 @@ export class AudioManager {
       [2637, 3136, 3951].forEach((f, i) => this.sweep("sine", f, f * 1.01, 0.4, 0.05, 0.1 + i * 0.07));
       return;
     }
+    if (kind === "rocket") {
+      // The cannon fires, and the rocket motor roars off.
+      this.boom(0.75, 0.8);
+      this.noiseBurst("bandpass", 500, 2800, 0.9, 0.32, 1.4, 0.03);
+      this.sweep("sawtooth", 160, 420, 0.7, 0.06, 0.03);
+      return;
+    }
     if (kind === "electro") {
       // A crackling zap.
       this.sweep("sawtooth", 2400, 180, 0.35, 0.16);
@@ -622,6 +629,13 @@ export class AudioManager {
         // A reversed whoosh (rising into the hit) and a falling "wah".
         this.noiseBurst("bandpass", 300, 3200, 0.5, 0.3, 1.5);
         this.sweep("triangle", 520, 140, 0.6, 0.2, 0.45);
+        break;
+      case "rocket":
+        // A big explosion, debris crackling down, then the wreck burning.
+        this.boom(1, 1.8);
+        this.noiseBurst("lowpass", 1800, 120, 1.6, 0.45, 0.8);
+        this.noiseBurst("highpass", 3000, 1500, 0.9, 0.12, 1, 0.25);
+        this.fireRoar(Math.min(3, seconds ?? 3));
         break;
       case "snow":
         // A heavy flump of snow landing, a crunch, and a frosty tinkle.

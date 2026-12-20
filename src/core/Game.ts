@@ -55,6 +55,7 @@ const WEAPON_HIT_TEXT: Record<WeaponId, (name: string) => string> = {
   snow: (n) => `❄️ ${n} is buried in snow!`,
   human: (n) => `🏃 ${n} is a human now! Run!`,
   backwards: (n) => `⏪ ${n} is going backwards!`,
+  rocket: (n) => `🚀 ${n} was hit by a rocket!`,
 };
 
 /** Online: another player's weapon hit you */
@@ -68,6 +69,7 @@ const HIT_BY_TEXT: Record<WeaponId, (shooter: string) => string> = {
   snow: (n) => `❄️ ${n} buried you in snow!`,
   human: (n) => `🏃 ${n} turned you into a human! Run!`,
   backwards: (n) => `⏪ ${n} sent you backwards!`,
+  rocket: (n) => `🚀 ${n} hit you with a rocket!`,
 };
 
 export class Game {
