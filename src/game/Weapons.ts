@@ -7,6 +7,7 @@ import {
   MeshBuilder,
   ParticleSystem,
   PBRMaterial,
+  Quaternion,
   Scene,
   ShaderMaterial,
   StandardMaterial,
@@ -19,6 +20,8 @@ import type { QualityPreset } from "../graphics/Quality";
 import type { RaceCar } from "./RaceSession";
 import { createFireMaterial } from "./Hazards";
 import { DANCE_BPS, animateDancer, type Dancer } from "../vehicles/Dancers";
+import { lookRotation } from "../core/MathUtil";
+import type { TrackSpline } from "../tracks/TrackSpline";
 
 import { hitsAll, type WeaponId } from "./WeaponDefs";
 
@@ -29,7 +32,7 @@ export const WEAPON_RECHARGE = 10;
 /** How far ahead (m along the track) a target can be */
 export const WEAPON_RANGE = 250;
 /** How long each weapon holds its target (s) */
-const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10, snow: 20, human: 20, backwards: 90, rocket: 15 };
+const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10, snow: 20, human: 20, backwards: 90, tornado: 12, rocket: 15 };
 /** Snow: how long the snow keeps falling hard on a buried car, and how long the heap takes to melt away */
 const SNOW_FALL = 3;
 const SNOW_MELT = 0.8;
@@ -50,6 +53,12 @@ const BACKWARDS_SPEED = 8 / 3.6;
 /** Rocket: how long the blast throws the car (s) and how high (m) */
 const ROCKET_FLIP = 0.9;
 const ROCKET_JUMP = 2.2;
+/** Tornado: how high it lifts the car (m) and how many turns it spins it; the river runs from RIVER_IN to RIVER_OUT m past the road's edge */
+const TORNADO_LIFT = 6;
+const TORNADO_TURNS = 3;
+const RIVER_IN = 0.5;
+const RIVER_OUT = 10.5;
+const RIVER_MID = (RIVER_IN + RIVER_OUT) / 2;
 
 interface Shot {
   source: RaceCar;
@@ -62,6 +71,18 @@ interface Shot {
   node: TransformNode;
   trail: ParticleSystem;
   trailPos: Vector3;
+}
+
+/** Tornado: where the car is carried (up, into the river, along it and back onto the road) and the river drawn beside the road */
+interface Toss {
+  path: (t: number, pos: Vector3, rot: Quaternion) => void;
+  /** Seconds of the lift and of the fall into the water */
+  lift: number;
+  drop: number;
+  river: Mesh;
+  /** Where the car hits the water, and whether the splash was drawn */
+  splash: Vector3;
+  splashed: boolean;
 }
 
 interface Hit {
@@ -83,6 +104,7 @@ interface Hit {
   /** Rocket: the blast ring on the road, and which way the car is flipped (1 or -1) */
   ring: Mesh | null;
   side: number;
+  toss: Toss | null;
 }
 
 /**
@@ -120,6 +142,8 @@ export class Weapons {
   private rocketFlame: TransformNode | null = null;
   /** Rocket: the glow of the blast ring */
   private blastMat: StandardMaterial | null = null;
+  /** Tornado: the river water */
+  private waterMat: StandardMaterial | null = null;
   private readonly particleScale: number;
   private readonly trailLook: { c1: Color4; c2: Color4; dead: Color4; additive: boolean; scale: number };
   /** The target was hit (effect starts) / the effect ended (not called for Dabcha: see onDance) */
@@ -131,6 +155,8 @@ export class Weapons {
   onHitBy: (car: RaceCar, source: RaceCar) => void = () => undefined;
   /** Speed a car would normally drive at its place on the track (m/s): food divides it by 3 */
   normalSpeed: (car: RaceCar) => number = (car) => car.def.stats.topSpeedKmh / 3.6;
+  /** Tornado: the road, to find the river beside it (set by the race) */
+  road: { spline: TrackSpline; runoff: number; heightAt: (x: number, z: number) => number; floor: number; overRoad: number } | null = null;
 
   constructor(
     readonly scene: Scene,
@@ -163,10 +189,14 @@ export class Weapons {
       snow: [new Color4(1, 1, 1, 0.95), new Color4(0.82, 0.9, 1, 0.85), new Color4(0.9, 0.95, 1, 0)],
       // Flame and fire: yellow-white, orange, dark red.
       rocket: [new Color4(1, 0.85, 0.45, 1), new Color4(1, 0.4, 0.05, 0.95), new Color4(0.25, 0.06, 0, 0)],
+      // Storm cloud grey.
+      tornado: [new Color4(0.5, 0.53, 0.58, 0.75), new Color4(0.3, 0.32, 0.36, 0.6), new Color4(0.45, 0.5, 0.55, 0)],
     };
     const [c1, c2, dead] = colors[kind];
     const additive = kind === "fire" || kind === "ice" || kind === "electro" || kind === "human" || kind === "backwards" || kind === "rocket";
-    const burstColors = colors[kind];
+    // (Tornado: the burst is the splash in the river.)
+    const burstColors: [Color4, Color4, Color4] =
+      kind === "tornado" ? [new Color4(0.85, 0.95, 1, 0.9), new Color4(0.45, 0.7, 0.95, 0.8), new Color4(0.7, 0.85, 1, 0)] : colors[kind];
     const burstAdditive = additive;
     const scale = Math.max(0.3, quality.particles);
 
@@ -180,8 +210,8 @@ export class Weapons {
     b.emitter = this.burstPos;
     b.minEmitBox = new Vector3(-1, 0, -1.6);
     b.maxEmitBox = new Vector3(1, 1.2, 1.6);
-    b.minSize = kind === "ice" ? 0.08 : kind === "snow" ? 0.3 : kind === "rocket" ? 0.4 : 0.15;
-    b.maxSize = kind === "ice" ? 0.22 : kind === "snow" ? 1.0 : kind === "rocket" ? 1.5 : 0.5;
+    b.minSize = kind === "ice" ? 0.08 : kind === "snow" ? 0.3 : kind === "rocket" ? 0.4 : kind === "tornado" ? 0.25 : 0.15;
+    b.maxSize = kind === "ice" ? 0.22 : kind === "snow" ? 1.0 : kind === "rocket" ? 1.5 : kind === "tornado" ? 0.8 : 0.5;
     b.minLifeTime = 0.4;
     b.maxLifeTime = 1.1;
     b.minEmitPower = 3;
@@ -213,8 +243,8 @@ export class Weapons {
     tr.emitter = emitter;
     tr.minEmitBox = new Vector3(-0.2, -0.2, -0.2);
     tr.maxEmitBox = new Vector3(0.2, 0.2, 0.2);
-    tr.minSize = kind === "wind" ? 0.5 : 0.25;
-    tr.maxSize = kind === "wind" ? 1.1 : 0.7;
+    tr.minSize = kind === "wind" || kind === "tornado" ? 0.5 : 0.25;
+    tr.maxSize = kind === "wind" || kind === "tornado" ? 1.1 : 0.7;
     tr.minLifeTime = 0.25;
     tr.maxLifeTime = 0.55;
     tr.emitRate = 0;
@@ -304,7 +334,7 @@ export class Weapons {
     if (this.kind === "snow" || this.kind === "rocket") node.lookAt(target.pose.position);
     node.setEnabled(true);
     trailPos.copyFrom(start);
-    trail.emitRate = this.kind === "wind" ? 90 : this.kind === "electro" ? 220 : this.kind === "snow" ? 200 : this.kind === "rocket" ? 300 : 160;
+    trail.emitRate = this.kind === "wind" || this.kind === "tornado" ? 90 : this.kind === "electro" ? 220 : this.kind === "snow" ? 200 : this.kind === "rocket" ? 300 : 160;
   }
 
   /** Every other car at once (Dabcha): no projectile, the party starts now. */
@@ -322,6 +352,8 @@ export class Weapons {
     this.clock += dt;
     this.fireMat?.setFloat("time", this.clock);
     if (this.windMat?.diffuseTexture) (this.windMat.diffuseTexture as Texture).vOffset = (this.clock * 0.7) % 1;
+    // The river flows the way the race goes.
+    if (this.waterMat?.diffuseTexture) (this.waterMat.diffuseTexture as Texture).vOffset = -(this.clock * 0.3) % 1;
     for (let i = this.shots.length - 1; i >= 0; i--) if (this.updateShot(this.shots[i], dt)) this.shots.splice(i, 1);
     for (let i = this.hits.length - 1; i >= 0; i--) {
       const h = this.hits[i];
@@ -361,7 +393,7 @@ export class Weapons {
     if (this.kind === "food") {
       r.x += dt * 7;
       r.z += dt * 4;
-    } else if (!aimed) r.y += dt * (this.kind === "wind" ? 14 : 6);
+    } else if (!aimed) r.y += dt * (this.kind === "wind" || this.kind === "tornado" ? 14 : 6);
     if (e < 1) return false;
     if (s.own) {
       proj.setEnabled(false);
@@ -381,7 +413,8 @@ export class Weapons {
     const length = this.effectTime ?? EFFECT_TIME[this.kind];
     // A car hit again while still under the same effect just gets more time.
     const old = this.hits.find((h) => h.car === car);
-    if (old) {
+    // (Not a tornado: the car is already on its way to the river.)
+    if (old && this.kind !== "tornado") {
       old.t = Math.min(old.t, 0.3);
       old.length = length;
     }
@@ -390,6 +423,10 @@ export class Weapons {
     if (car.remote) {
       /* nothing to hold */
     } else if (this.kind === "wind") v.stun(length, WIND_TURNS);
+    else if (this.kind === "tornado") {
+      // Carried (see buildHit); with no road known it just spins in place.
+      if (!this.road) v.stun(length, WIND_TURNS);
+    }
     else if (this.kind === "backwards") v.roll(length, BACKWARDS_SPEED);
     else if (this.kind === "human") {
       v.speedCap = HUMAN_SPEED;
@@ -401,12 +438,12 @@ export class Weapons {
     }
     if (!hitsAll(this.kind)) {
       this.burstPos.copyFrom(car.pose.position);
-      this.burst.manualEmitCount = this.kind === "wind" ? 120 : this.kind === "snow" ? 420 : this.kind === "human" ? 300 : this.kind === "rocket" ? 520 : 180;
+      this.burst.manualEmitCount = this.kind === "wind" ? 120 : this.kind === "snow" ? 420 : this.kind === "human" ? 300 : this.kind === "rocket" ? 520 : this.kind === "tornado" ? 40 : 180;
       this.onHit(car);
       if (source) this.onHitBy(car, source);
     }
     if (old) return;
-    const h: Hit = { car, t: 0, length, node: null, layers: [], bolts: [], smoke: null, smokePos: new Vector3(), nextArc: 0, dancer: null, stride: 0, ring: null, side: car.id.charCodeAt(car.id.length - 1) % 2 ? 1 : -1 };
+    const h: Hit = { car, t: 0, length, node: null, layers: [], bolts: [], smoke: null, smokePos: new Vector3(), nextArc: 0, dancer: null, stride: 0, ring: null, side: car.id.charCodeAt(car.id.length - 1) % 2 ? 1 : -1, toss: null };
     this.buildHit(h);
     this.hits.push(h);
   }
@@ -423,9 +460,14 @@ export class Weapons {
     else if (this.hits.every((x) => x === h)) this.onDance(false);
   }
 
-  /** Removes what a hit drew and puts the car back as it was. */
-  private clearHit(h: Hit): void {
+  /** Removes what a hit drew and puts the car back as it was (when not `disposing`: the race is over). */
+  private clearHit(h: Hit, disposing = false): void {
     const root = h.car.visual.root;
+    if (h.toss) {
+      h.toss.river.dispose();
+      // Put down where the path ends (the physics may not have got there yet).
+      if (!disposing && !h.car.remote) h.car.vehicle.endCarry();
+    }
     // The hold ends with the effect (physics and frames can drift apart a little).
     if (this.kind !== "food" && this.kind !== "human" && this.kind !== "backwards") h.car.vehicle.stunTime = 0;
     if (this.kind === "backwards") h.car.vehicle.rollTime = 0;
@@ -640,6 +682,16 @@ export class Weapons {
         blast.alpha = 0.9;
         break;
       }
+      case "tornado": {
+        // A small dark storm funnel, spinning fast.
+        this.windMat = own(windMaterial(scene, new Color3(0.4, 0.43, 0.48)));
+        add(tornadoMesh(scene, 0.2, 1.1, 2.2), this.windMat).position.y = -1;
+        const inner = add(tornadoMesh(scene, 0.1, 0.6, 1.8), this.windMat);
+        inner.position.y = -0.9;
+        inner.rotation.y = 1.7;
+        this.waterMat = own(waterMaterial(scene));
+        break;
+      }
       case "backwards": {
         // A glowing rewind sign ⏪, always facing the camera, round a bright core.
         this.rewindMat = own(rewindMaterial(scene));
@@ -747,6 +799,28 @@ export class Weapons {
       h.smoke = smokeSystem(scene, this.particleTexture, h.smokePos, this.particleScale * 1.6);
       return;
     }
+    if (this.kind === "tornado") {
+      // A big storm funnel round the car (not parented: it keeps its own spin
+      // and stays upright while the car tumbles inside).
+      const node = new TransformNode(`weaponHit_${car.id}`, scene);
+      h.node = node;
+      for (let i = 0; i < 3; i++) {
+        const m = tornadoMesh(scene, 1.2 + i * 0.4, 4.2 + i * 0.8, 11 - i * 1.5);
+        m.material = this.windMat;
+        m.rotation.y = i * 2.1;
+        m.parent = node;
+        h.layers.push(m);
+      }
+      node.position.copyFrom(car.pose.position);
+      node.position.y += ground;
+      node.scaling.setAll(0.01);
+      if (this.road) {
+        h.toss = this.planToss(car, h.length);
+        // Another player's car is carried by their own game: here it only gets the look.
+        if (!car.remote) car.vehicle.carry(h.length, h.toss.path);
+      }
+      return;
+    }
     if (this.kind === "backwards") {
       // A rewind sign floating over the roof, its arrows pointing back.
       const node = new TransformNode(`weaponHit_${car.id}`, scene);
@@ -850,6 +924,10 @@ export class Weapons {
       this.drawWreck(h);
       return;
     }
+    if (this.kind === "tornado") {
+      this.drawTornado(h, dt, k);
+      return;
+    }
     if (this.kind === "backwards") {
       // The sign bobs and pulses over the car.
       const node = h.node!;
@@ -911,6 +989,200 @@ export class Weapons {
     h.smokePos.copyFrom(car.pose.position);
     h.smokePos.y += car.def.body.cabin.roofHeight - car.def.cogHeight;
     if (h.smoke) h.smoke.emitRate = h.t > h.length - 1.2 ? 0 : 30 * this.particleScale;
+  }
+
+  /**
+   * Tornado: plans the toss. The river is on the side of the road whose ground
+   * is nearest the road's height (worked out from the track alone, so every
+   * game in an online race puts it on the same side). The car goes up in the
+   * funnel, spinning, falls into the river, floats along it to the near bank
+   * and hops back onto the road.
+   */
+  private planToss(car: RaceCar, length: number): Toss {
+    const { spline, runoff, floor, overRoad } = this.road!;
+    /** The ground (or the sea or lava over it) */
+    const heightAt = (x: number, z: number) => Math.max(this.road!.heightAt(x, z), floor);
+    const p = car.pose.position;
+    const near = spline.nearest(p.x, p.y, p.z, car.state.trackIndex);
+    const step = spline.length / spline.count;
+    const ahead = (m: number) => near.index + Math.round(m / step);
+    const edge = (j: number) => spline.sample(j).width / 2 + runoff;
+    /** A point lat m right of the centre line at sample j (level, at the road's height) */
+    const at = (j: number, lat: number) => {
+      const s = spline.sample(j);
+      const r = Math.hypot(s.right.x, s.right.z) || 1;
+      return new Vector3(s.pos.x + (s.right.x / r) * lat, s.pos.y, s.pos.z + (s.right.z / r) * lat);
+    };
+    let side = 1;
+    let bestErr = Infinity;
+    for (const sd of [1, -1]) {
+      let err = 0;
+      for (let m = -15; m <= 35; m += 5) {
+        const j = ahead(m);
+        const q = at(j, sd * (edge(j) + RIVER_MID));
+        err += Math.abs(heightAt(q.x, q.z) - q.y);
+      }
+      if (err < bestErr - 0.5) {
+        side = sd;
+        bestErr = err;
+      }
+    }
+    // The water: just over the ground there (the highest of three points across,
+    // so the ground never pokes through), or a little under the road where the
+    // ground is far above or below it.
+    const j0 = ahead(-15);
+    const n = ahead(35) - j0 + 1;
+    const raw: number[] = [];
+    for (let k = 0; k < n; k++) {
+      const j = j0 + k;
+      const roadY = spline.sample(j).pos.y;
+      let g = -Infinity;
+      for (const l of [RIVER_IN, RIVER_MID, RIVER_OUT]) {
+        const q = at(j, side * (edge(j) + l));
+        g = Math.max(g, heightAt(q.x, q.z));
+      }
+      raw.push(Math.max(Math.abs(g - roadY) < 3 ? g + 0.15 : roadY - 0.4, roadY + overRoad));
+    }
+    const near2 = (arr: number[], k: number, f: (a: number, b: number) => number, init: number) => {
+      let v = init;
+      for (let d = -2; d <= 2; d++) if (k + d >= 0 && k + d < n) v = f(v, arr[k + d]);
+      return v;
+    };
+    const high = raw.map((_, k) => near2(raw, k, Math.max, -Infinity));
+    const water = high.map((_, k) => near2(high, k, (a, b) => a + b, 0) / near2(high, k, (a) => a + 1, 0));
+
+    // The river: a ribbon of water along the road, narrowing at both ends.
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+    for (let k = 0; k < n; k++) {
+      const j = j0 + k;
+      const taper = Math.max(0, Math.min(1, k / (n * 0.15), (n - 1 - k) / (n * 0.15)));
+      const hw = (RIVER_MID - RIVER_IN) * (0.1 + 0.9 * Math.sqrt(taper));
+      for (const l of [RIVER_MID - hw, RIVER_MID + hw]) {
+        const q = at(j, side * (edge(j) + l));
+        pos.push(q.x, water[k], q.z);
+      }
+      uv.push(0, (k * step) / 6, 1, (k * step) / 6);
+      if (k < n - 1) idx.push(k * 2, k * 2 + 2, k * 2 + 1, k * 2 + 1, k * 2 + 2, k * 2 + 3);
+    }
+    const vd = new VertexData();
+    vd.positions = pos;
+    vd.uvs = uv;
+    vd.indices = idx;
+    const normals: number[] = [];
+    VertexData.ComputeNormals(pos, idx, normals);
+    vd.normals = normals;
+    const river = new Mesh(`tornadoRiver_${car.id}`, this.scene);
+    vd.applyToMesh(river);
+    river.material = this.waterMat;
+    river.isPickable = false;
+    river.visibility = 0;
+
+    // The path.
+    const cog = car.def.cogHeight;
+    const kOf = (m: number) => Math.max(0, Math.min(n - 1, ahead(m) - j0));
+    const kR = kOf(4);
+    const kB = kOf(16);
+    const jR = j0 + kR;
+    const jB = j0 + kB;
+    const start = p.clone();
+    const rot0 = (car.pose.rotationQuaternion ?? Quaternion.Identity()).clone();
+    // In the river (sitting low in the water), and where it climbs out at the near bank.
+    const inRiver = at(jR, side * (edge(jR) + RIVER_MID));
+    inRiver.y = water[kR] + cog - 0.35;
+    const splash = inRiver.clone();
+    splash.y = water[kR];
+    const top = inRiver.clone();
+    top.y = Math.max(start.y, inRiver.y) + TORNADO_LIFT;
+    const bank = at(jB, side * (edge(jB) + RIVER_IN + 1.7));
+    bank.y = water[kB] + cog - 0.35;
+    // Back on the road, near its edge, facing the way the race goes.
+    const sB = spline.sample(jB);
+    const lat = side * Math.max(0, sB.width / 2 - 1.6);
+    const end = new Vector3(sB.pos.x + sB.right.x * lat, sB.pos.y + sB.right.y * lat + cog + 0.15, sB.pos.z + sB.right.z * lat);
+    const tR = spline.sample(jR).tangent;
+    const rotWater = lookRotation(new Vector3(tR.x, 0, tR.z).normalize(), Vector3.Up());
+    const rotEnd = lookRotation(new Vector3(sB.tangent.x, sB.tangent.y, sB.tangent.z), new Vector3(sB.up.x, sB.up.y, sB.up.z));
+    const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
+    const lift = clamp(length * 0.3, 0.6, 1.8);
+    const drop = clamp(length * 0.1, 0.25, 0.5);
+    const back = clamp(length * 0.2, 0.5, 1.4);
+    const floatEnd = length - back;
+    const turn = new Quaternion();
+    const tmp = new Quaternion();
+    const path = (t: number, out: Vector3, rot: Quaternion) => {
+      let spin = 0;
+      let rx = 0;
+      let rz = 0;
+      if (t < lift + drop) {
+        // Up in the funnel, spinning (fast at first) and tumbling, then the fall.
+        const u = t / (lift + drop);
+        spin = TORNADO_TURNS * 2 * Math.PI * (1 - (1 - u) * (1 - u));
+        if (t < lift) {
+          const a = t / lift;
+          Vector3.LerpToRef(start, top, easeInOut(a), out);
+          out.y = start.y + (top.y - start.y) * easeOut(a);
+        } else {
+          const b = (t - lift) / drop;
+          out.copyFrom(top);
+          out.y = top.y + (inRiver.y - top.y) * b * b;
+        }
+        Quaternion.SlerpToRef(rot0, rotWater, Math.min(1, u * 1.2), rot);
+        rx = 0.35 * Math.sin(Math.PI * u) * Math.sin(t * 7);
+        rz = 0.3 * Math.sin(Math.PI * u) * Math.cos(t * 5);
+      } else if (t < floatEnd) {
+        // Floating slowly along the river to the bank, bobbing and rocking (hard just after the splash).
+        const s = t - lift - drop;
+        Vector3.LerpToRef(inRiver, bank, easeInOut(Math.min(1, s / Math.max(0.01, floatEnd - lift - drop))), out);
+        const settle = Math.exp(-s * 2);
+        out.y += Math.sin(s * 2.6) * (0.08 + 0.3 * settle) - 0.25 * settle;
+        rot.copyFrom(rotWater);
+        rx = Math.sin(s * 2.3) * (0.04 + 0.1 * settle);
+        rz = Math.sin(s * 1.9) * (0.06 + 0.12 * settle);
+      } else {
+        // A hop up the bank onto the road.
+        const c = Math.min(1, (t - floatEnd) / back);
+        Vector3.LerpToRef(bank, end, easeInOut(c), out);
+        out.y += Math.sin(Math.PI * c) * 1.2;
+        Quaternion.SlerpToRef(rotWater, rotEnd, easeInOut(c), rot);
+      }
+      if (spin || rx || rz) {
+        Quaternion.RotationYawPitchRollToRef(spin, rx, rz, turn);
+        rot.multiplyToRef(turn, tmp);
+        rot.copyFrom(tmp);
+      }
+    };
+    return { path, lift, drop, river, splash, splashed: false };
+  }
+
+  /** Tornado: the funnel follows the car up, then breaks up; the river fades in and out; the splash. */
+  private drawTornado(h: Hit, dt: number, k: number): void {
+    const car = h.car;
+    const node = h.node!;
+    const toss = h.toss;
+    h.layers.forEach((m, i) => (m.rotation.y += dt * (8 + i * 2.5)));
+    if (!toss) {
+      node.position.copyFrom(car.pose.position);
+      node.position.y -= car.def.cogHeight;
+      node.scaling.setAll(k);
+      return;
+    }
+    const after = h.t - toss.lift;
+    if (after < 0) {
+      node.position.x = car.pose.position.x;
+      node.position.z = car.pose.position.z;
+    }
+    const s = Math.min(1, h.t / 0.25, Math.max(0, 1 - after / 0.7));
+    node.setEnabled(s > 0);
+    // Breaking up: it thins out and stretches up into the sky.
+    node.scaling.set(Math.max(0.01, s), Math.max(0.01, s) * (1 + Math.max(0, after) * 0.8), Math.max(0.01, s));
+    toss.river.visibility = Math.max(0, Math.min(1, h.t / 0.4, (h.length - h.t) / 0.6));
+    if (!toss.splashed && h.t >= toss.lift + toss.drop) {
+      toss.splashed = true;
+      this.burstPos.copyFrom(toss.splash);
+      this.burst.manualEmitCount = 450;
+    }
   }
 
   /** Electro: arcs jump over the car (hard at first, then now and then), smoke rises, the car shivers. */
@@ -978,7 +1250,7 @@ export class Weapons {
         s.trail.dispose();
       }
     this.shots.length = 0;
-    for (const h of this.hits) this.clearHit(h);
+    for (const h of this.hits) this.clearHit(h, true);
     this.hits.length = 0;
     for (const d of this.disposables.reverse()) d.dispose();
   }
@@ -1032,8 +1304,8 @@ function tornadoMesh(scene: Scene, r0: number, r1: number, height: number): Mesh
   return m;
 }
 
-/** Pale wind streaks that wrap around the funnel. */
-function windMaterial(scene: Scene): StandardMaterial {
+/** Pale wind streaks that wrap around the funnel (tinted: Tornado's are storm grey). */
+function windMaterial(scene: Scene, tint = new Color3(0.85, 0.85, 0.8)): StandardMaterial {
   const tex = new DynamicTexture("windStreaks", { width: 256, height: 256 }, scene, true);
   const g = tex.getContext() as unknown as CanvasRenderingContext2D;
   g.clearRect(0, 0, 256, 256);
@@ -1054,11 +1326,47 @@ function windMaterial(scene: Scene): StandardMaterial {
   const m = new StandardMaterial("windMat", scene);
   m.diffuseTexture = tex;
   m.useAlphaFromDiffuseTexture = true;
-  m.emissiveColor = new Color3(0.85, 0.85, 0.8);
+  m.emissiveColor = tint;
   m.disableLighting = true;
   m.backFaceCulling = false;
   m.alpha = 0.85;
   m.disableDepthWrite = true;
+  m.onDisposeObservable.add(() => tex.dispose());
+  return m;
+}
+
+/** River water: blue-green with pale ripples drawn long along the flow (v). */
+function waterMaterial(scene: Scene): StandardMaterial {
+  const size = 256;
+  const tex = new DynamicTexture("riverWater", { width: size, height: size }, scene, true);
+  const g = tex.getContext() as unknown as CanvasRenderingContext2D;
+  g.fillStyle = "#2c6a86";
+  g.fillRect(0, 0, size, size);
+  for (let i = 0; i < 70; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const rx = 3 + Math.random() * 5;
+    const ry = 12 + Math.random() * 26;
+    g.strokeStyle = `rgba(205,235,255,${0.15 + Math.random() * 0.35})`;
+    g.lineWidth = 1 + Math.random() * 2;
+    // Drawn again across the edges, so it tiles.
+    for (const ox of [-size, 0, size])
+      for (const oy of [-size, 0, size]) {
+        g.beginPath();
+        g.ellipse(x + ox, y + oy, rx, ry, 0, -Math.PI / 2, Math.PI / 2);
+        g.stroke();
+      }
+  }
+  tex.update(true);
+  tex.wrapU = tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  const m = new StandardMaterial("riverWater", scene);
+  m.diffuseTexture = tex;
+  m.specularColor = new Color3(0.6, 0.7, 0.8);
+  m.specularPower = 48;
+  m.emissiveColor = new Color3(0.08, 0.17, 0.24);
+  m.alpha = 0.9;
+  m.backFaceCulling = false;
+  m.twoSidedLighting = true;
   m.onDisposeObservable.add(() => tex.dispose());
   return m;
 }

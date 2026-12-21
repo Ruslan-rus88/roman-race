@@ -339,6 +339,7 @@ export class RaceSession {
       w.onEnd = () => this.onWeaponEnd(w.kind);
       w.onDance = (on) => (on ? this.onWeaponHit(w.kind, "") : this.onWeaponEnd(w.kind));
       w.normalSpeed = (car) => Math.min(world.line.speedAt(car.state.trackIndex), car.def.stats.topSpeedKmh / 3.6);
+      w.road = tornadoRoad(world);
     }
     if (config.online?.weapons) {
       for (const p of config.online.grid) {
@@ -349,6 +350,7 @@ export class RaceSession {
           if (car.isPlayer) this.onHitByPlayer(kind, source.name);
         };
         w.normalSpeed = (car) => Math.min(world.line.speedAt(car.state.trackIndex), car.def.stats.topSpeedKmh / 3.6);
+        w.road = tornadoRoad(world);
         this.remoteWeapons.set(kind, w);
       }
     }
@@ -582,7 +584,7 @@ export class RaceSession {
       if (this.phase === "countdown") input = hold;
       else if (car.ai) {
         // A car held by a weapon isn't stuck: no reset to the track for it.
-        if (car.vehicle.stunTime > 0 || car.vehicle.rollTime > 0) car.ai.clearStuck();
+        if (car.vehicle.stunTime > 0 || car.vehicle.rollTime > 0 || car.vehicle.carried) car.ai.clearStuck();
         if (car.ai.update(dt, states)) this.resetCar(car);
         input = car.ai.input;
       } else input = this.playerAids(car, playerInput);
@@ -943,14 +945,19 @@ export class RaceSession {
     // (Forest: thrown over the fence by a fallen tree, the car is among the trees.)
     const lostLat = this.world.forest ? 1.5 : 6;
     const lost = Math.abs(near.lateral) > spline.sample(near.index).width / 2 + this.world.def.runoff + lostLat || p.y < near.roadY - 12;
-    if (car.upsideDown > 2 || lost) this.resetCar(car);
+    // (Tornado: carried off the road on purpose; it is put back by itself.)
+    if (car.vehicle.carried) car.upsideDown = 0;
+    else if (car.upsideDown > 2 || lost) this.resetCar(car);
 
     // Wrong way (player only)
-    if (car.isPlayer && !car.finished) {
+    if (car.isPlayer && !car.finished && !car.vehicle.carried) {
       const s = spline.sample(near.index);
       const vel = car.vehicle.body.getLinearVelocity();
       const along = vel.x * s.tangent.x + vel.z * s.tangent.z;
-      this.wrongWayTimer = along < -3 ? this.wrongWayTimer + dt : Math.max(0, this.wrongWayTimer - dt * 2);
+      // Sent backwards (Backwards): the wrong way all the time it lasts, online too
+      // (there it lasts 3 s, too short and slow for the usual check).
+      if (car.vehicle.rollTime > 0) this.wrongWayTimer = 2;
+      else this.wrongWayTimer = along < -3 ? this.wrongWayTimer + dt : Math.max(0, this.wrongWayTimer - dt * 2);
       this.wrongWay = this.wrongWayTimer > 1.5;
     }
   }
@@ -1382,6 +1389,19 @@ export class RaceSession {
     this.rocks?.dispose();
     this.audio.stopRaceLayers();
   }
+}
+
+/** Tornado: the road and the ground beside it (with the sea or lava over it, where there is one), to find the river. */
+function tornadoRoad(world: World): NonNullable<Weapons["road"]> {
+  const env = world.def.environment;
+  return {
+    spline: world.spline,
+    runoff: world.def.runoff,
+    heightAt: world.terrain.heightAt,
+    floor: Math.max(env.seaLevel ?? -Infinity, env.lavaLevel ?? -Infinity),
+    // (Volcano: rivers of lava run beside the road, 0.55 m under it: the water goes over them.)
+    overRoad: env.lavaLevel !== undefined ? -0.4 : -Infinity,
+  };
 }
 
 const AI_PAINTS = ["#2e7d32", "#f5f5f5", "#6a1b9a", "#ef6c00", "#263238", "#00838f", "#ad1457", "#9e9d24"];

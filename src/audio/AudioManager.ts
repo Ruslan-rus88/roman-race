@@ -578,6 +578,12 @@ export class AudioManager {
       this.sweep("sine", 900, 2400, 0.3, 0.12, 0.05);
       return;
     }
+    if (kind === "tornado") {
+      // A storm wind winding up into a roar.
+      this.noiseBurst("lowpass", 250, 900, 1.1, 0.4, 1);
+      this.noiseBurst("bandpass", 500, 1800, 1, 0.22, 3, 0.1);
+      return;
+    }
     if (kind === "backwards") {
       // A tape rewinding: a fast falling warble and a hiss.
       this.sweep("sawtooth", 2200, 260, 0.45, 0.08);
@@ -625,6 +631,16 @@ export class AudioManager {
       case "human":
         this.weaponPoof();
         break;
+      case "tornado": {
+        // The tornado howls as it lifts the car, then the splash into the river.
+        const len = seconds ?? 12;
+        this.noiseBurst("bandpass", 300, 1400, Math.min(1.8, len * 0.3), 0.35, 4);
+        this.noiseBurst("lowpass", 700, 220, Math.min(1.8, len * 0.3), 0.3, 1, 0.3);
+        const splash = Math.min(1.8, len * 0.3) + Math.min(0.5, len * 0.1);
+        this.noiseBurst("lowpass", 3000, 250, 0.7, 0.5, 0.7, splash);
+        this.noiseBurst("highpass", 2500, 6000, 0.5, 0.18, 1, splash + 0.05);
+        break;
+      }
       case "backwards":
         // A reversed whoosh (rising into the hit) and a falling "wah".
         this.noiseBurst("bandpass", 300, 3200, 0.5, 0.3, 1.5);

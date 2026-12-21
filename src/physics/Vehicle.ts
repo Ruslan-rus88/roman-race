@@ -137,6 +137,16 @@ export class Vehicle {
   rollTime = 0;
   rollSpeed = 0;
   readonly rollDir = new Vector3(0, 0, -1);
+  /**
+   * Tornado: the car is carried along a path (up into the air, into a river
+   * and back onto the road), not driven. The body is animated meanwhile, so
+   * nothing holds it up or pushes it off; `carryPath(t)` says where it is t s in.
+   */
+  private carryPath: ((t: number, pos: Vector3, rot: Quaternion) => void) | null = null;
+  private carryTime = 0;
+  private carryLength = 0;
+  private readonly carryPos = new Vector3();
+  private readonly carryRot = new Quaternion();
   /** Highest speed allowed (m/s) and share of the throttle that gets through: the food weapon */
   speedCap = Infinity;
   throttleScale = 1;
@@ -338,6 +348,29 @@ export class Vehicle {
     this.stunSpin = turns ? (4 * Math.PI * turns) / seconds : 0;
   }
 
+  /** Carried by a tornado now (see carry) */
+  get carried(): boolean {
+    return this.carryPath !== null;
+  }
+
+  /** Hit by Tornado: carried along `path` for `seconds`, then put down where it ends, stopped. */
+  carry(seconds: number, path: (t: number, pos: Vector3, rot: Quaternion) => void): void {
+    if (!this.carryPath) this.body.setMotionType(PhysicsMotionType.ANIMATED);
+    this.carryPath = path;
+    this.carryTime = 0;
+    this.carryLength = seconds;
+  }
+
+  /** Ends a carry (at once if it is still going): the car is put down where its path ends. */
+  endCarry(): void {
+    const path = this.carryPath;
+    if (!path) return;
+    this.carryPath = null;
+    path(this.carryLength, this.carryPos, this.carryRot);
+    this.body.setMotionType(PhysicsMotionType.DYNAMIC);
+    this.teleport(this.carryPos, this.carryRot);
+  }
+
   /** Hit by Backwards: rolls back along the road at `speed` (m/s) for `seconds`. */
   roll(seconds: number, speed: number): void {
     this.rollTime = seconds;
@@ -452,6 +485,21 @@ export class Vehicle {
 
   /** One fixed physics step. Call before the physics engine steps. */
   step(dt: number, input: VehicleInput): void {
+    // Carried by a tornado: the path moves the body; wheels and engine idle.
+    if (this.carryPath) {
+      this.carryTime += dt;
+      if (this.carryTime >= this.carryLength) this.endCarry();
+      else {
+        this.carryPath(this.carryTime, this.carryPos, this.carryRot);
+        this.body.setTargetTransform(this.carryPos, this.carryRot);
+        this.speed = 0;
+        this.absSpeed = 0;
+        this.bodySlip = 0;
+        const dtv = this.drivetrain;
+        dtv.rpm += (this.def.engine.idleRpm - dtv.rpm) * Math.min(1, dt * 3);
+        return;
+      }
+    }
     if (this.teleportSteps > 0 && --this.teleportSteps === 0) {
       this.body.setPrestepType(PhysicsPrestepType.DISABLED);
       if (this.pendingVelocity) {

@@ -151,7 +151,7 @@ const TIMES = new Set(["morning", "noon", "sunset", "night"]);
 const WEATHERS = new Set(["clear", "cloudy", "rain", "fog", "snow"]);
 
 /** The weapons (the game's WEAPONS), and those only one car may take */
-export const NET_WEAPONS: readonly NetWeapon[] = ["fire", "wind", "food", "ice", "electro", "dabcha", "snow", "human", "backwards", "rocket"];
+export const NET_WEAPONS: readonly NetWeapon[] = ["fire", "wind", "food", "ice", "electro", "dabcha", "snow", "human", "backwards", "tornado", "rocket"];
 export const CAR_WEAPONS: Partial<Record<NetWeapon, string>> = { ice: "grsport", snow: "grsport", rocket: "tank" };
 /** Weapons that hit every other player at once */
 const HITS_ALL = new Set<NetWeapon>(["dabcha"]);
