@@ -1,4 +1,4 @@
-import type { CarDef } from "./CarDefinitions";
+import { getCar, type CarDef } from "./CarDefinitions";
 
 export type UpgradeId = "engine" | "tires" | "brakes" | "suspension" | "weight" | "aero";
 export type UpgradeLevels = Partial<Record<UpgradeId, number>>;
@@ -70,7 +70,16 @@ export function performanceIndex(def: CarDef): number {
 }
 
 /** Star rating (1–5 in half stars) from the performance index: upgrades raise it. */
-export function starRating(def: CarDef): number {
+function piStars(def: CarDef): number {
   const pi = performanceIndex(def);
   return Math.max(1, Math.min(5, Math.round(((pi - 350) / 150 + 1) * 2) / 2));
+}
+
+/**
+ * Star rating (1–5) shown in the Garage: from the performance index in half
+ * stars, or a car's own fixed rating (e.g. 2⅓) plus what its upgrades add.
+ */
+export function starRating(def: CarDef): number {
+  if (def.stars === undefined) return piStars(def);
+  return Math.max(1, Math.min(5, def.stars + Math.max(0, piStars(def) - piStars(getCar(def.id)))));
 }

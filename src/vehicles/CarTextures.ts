@@ -253,7 +253,15 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
       ctx.strokeStyle = o.accent;
       ctx.stroke();
       sideText(ctx, String(o.number), cx, cy + 1, left, `bold ${Math.round(rr * 1.25)}px Arial, sans-serif`, "#111", sy);
-      sideText(ctx, s1, cx, Y(left ? 1 - lowV : lowV), left, `italic bold ${Math.round(sidePx * 0.2)}px Arial, sans-serif`, ink, sy);
+      if (def.slogan) {
+        // Small lettering under the number, shrunk to fit inside the door.
+        const doorPx = (doorFront - doorRear) * W * 0.9;
+        let px = Math.min(15, Math.round(sidePx * 0.16));
+        ctx.font = `italic bold ${px}px Arial, sans-serif`;
+        const w = ctx.measureText(def.slogan).width;
+        if (w > doorPx) px = Math.max(7, Math.floor((px * doorPx) / w));
+        sideText(ctx, def.slogan, cx, Y(left ? 1 - lowV : lowV), left, `italic bold ${px}px Arial, sans-serif`, ink, sy);
+      } else sideText(ctx, s1, cx, Y(left ? 1 - lowV : lowV), left, `italic bold ${Math.round(sidePx * 0.2)}px Arial, sans-serif`, ink, sy);
       sideText(ctx, s2, X(frame.tRear + archHalf * 0.2), Y(left ? 1 - (vSideTop - 0.02) : vSideTop - 0.02), left, "bold 13px Arial, sans-serif", ink, sy);
     }
     // Small number on the nose (reads from the front).

@@ -194,8 +194,20 @@ describe("star rating", () => {
       const r = starRating(car);
       expect(r).toBeGreaterThanOrEqual(1);
       expect(r).toBeLessThanOrEqual(5);
-      expect(r * 2).toBe(Math.round(r * 2));
+      // Cars with their own fixed rating (Ocean: 2⅓) keep it.
+      if (car.stars !== undefined) expect(r).toBe(car.stars);
+      else expect(r * 2).toBe(Math.round(r * 2));
     }
+  });
+
+  it("gives Ocean 2⅓ stars, a 150 ¢ price and its door lettering; upgrades add to its stars", () => {
+    const ocean = getCar("ocean");
+    expect(ocean.id).toBe("ocean");
+    expect(starRating(ocean)).toBeCloseTo(7 / 3);
+    expect(ocean.price).toBe(150);
+    expect(ocean.slogan).toBe("You are in the ocean");
+    const maxed = applyUpgrades(ocean, { engine: 3, tires: 3, brakes: 3, suspension: 3, weight: 3, aero: 3 });
+    expect(starRating(maxed)).toBeGreaterThan(7 / 3);
   });
 
   it("rates the S class above the starter cars, and upgrades never lower it", () => {

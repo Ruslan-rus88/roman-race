@@ -1816,7 +1816,7 @@ function statBar(label: string, value: number, text: string): string {
 
 /** Five stars in half steps (the gold part is clipped to the rating). */
 function rating(r: number): string {
-  return `<span class="rating" role="img" aria-label="${r} of 5 stars"><span>★★★★★</span><span class="rating-on" style="width:${(r / 5) * 100}%">★★★★★</span></span>`;
+  return `<span class="rating" role="img" aria-label="${Math.round(r * 10) / 10} of 5 stars"><span>★★★★★</span><span class="rating-on" style="width:${(r / 5) * 100}%">★★★★★</span></span>`;
 }
 
 /** Garage "Details": the full specification sheet. */

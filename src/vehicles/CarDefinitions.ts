@@ -94,6 +94,10 @@ export interface CarDef {
   raceNumber?: number;
   /** Monster truck: cars it hits are thrown away (extra impulse, m/s per m/s of closing speed) */
   knockback?: number;
+  /** A fixed factory star rating (may be a fraction, e.g. 2⅓) instead of the one from the PI */
+  stars?: number;
+  /** Small lettering on both doors, in place of the sponsor under the number */
+  slogan?: string;
 }
 
 export const CARS: CarDef[] = [
@@ -1018,6 +1022,60 @@ export const CARS: CarDef[] = [
     special: "tank",
     playerOnly: true,
     knockback: 0.8,
+  },
+  {
+    // Ocean: a deep-blue car with "You are in the ocean" on its doors.
+    // Its look and its Ocean mode come later (the user will show them).
+    // Later, on the user's word: level 20 and hidden as "coming soon".
+    id: "ocean",
+    name: "Ocean",
+    tagline: "Deep-blue car from the sea. It says it on its doors: you are in the ocean.",
+    carClass: "C",
+    drive: "FWD",
+    mass: 1150,
+    frontWeight: 0.6,
+    cogHeight: 0.5,
+    wheelbase: 2.55,
+    track: 1.52,
+    wheelRadius: 0.31,
+    wheelWidth: 0.21,
+    maxSteer: 0.64,
+    suspension: { restLength: 0.32, springFront: 36000, springRear: 30000, damperBump: 2600, damperRebound: 3600, antiRollFront: 9000, antiRollRear: 14000 },
+    tires: { mu: 1.15, rearLateral: 1.0 },
+    aero: { cdA: 0.68, clA: 0.12, frontBalance: 0.5 },
+    brakes: { torque: 1700, frontBias: 0.66, handbrakeTorque: 2400 },
+    engine: {
+      idleRpm: 900,
+      redlineRpm: 7000,
+      torqueCurve: [[900, 215], [2000, 370], [3000, 460], [4500, 470], [6000, 415], [7200, 335]],
+      engineBrakeNm: 70,
+    },
+    gearbox: { ratios: [3.3, 2.1, 1.5, 1.15, 0.92, 0.78], reverse: 3.2, finalDrive: 4.0, shiftTime: 0.12, efficiency: 0.88 },
+    body: {
+      length: 4.2,
+      width: 1.78,
+      rideHeight: 0.12,
+      top: [[0, 0.6], [0.025, 0.8], [0.07, 0.88], [0.2, 0.9], [0.4, 0.88], [0.62, 0.84], [0.76, 0.78], [0.88, 0.71], [0.96, 0.61], [1, 0.5]],
+      plan: [[0, 0.84], [0.04, 0.95], [0.18, 1], [0.5, 0.96], [0.75, 0.98], [0.9, 0.95], [0.97, 0.88], [1, 0.74]],
+      flare: 0.04,
+      fenderRise: 0.04,
+      tumblehome: 0.12,
+      cabin: { start: 0.07, end: 0.65, roofStart: 0.24, roofEnd: 0.47, roofHeight: 1.25, width: 0.82 },
+      wing: "roof",
+      hoodVents: false,
+      exhausts: 2,
+      livery: "band",
+    },
+    // Blue, just a touch (2 %) darker
+    colors: { paint: "#2073dc", accent: "#0e3566", rim: "#2b2d30", caliper: "#3fa9f5" },
+    stats: { topSpeedKmh: 255, zeroTo100: 5.0 },
+    cylinders: 4,
+    // 150 ¢. Not locked by level yet: level 20 comes later, when the user says so.
+    price: 150,
+    unlockLevel: 1,
+    playerOnly: true,
+    stars: 7 / 3,
+    slogan: "You are in the ocean",
   },
 ];
 
