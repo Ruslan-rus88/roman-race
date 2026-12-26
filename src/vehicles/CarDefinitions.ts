@@ -81,7 +81,7 @@ export interface CarDef {
   stats: { topSpeedKmh: number; zeroTo100: number };
   /** Engine cylinders for the sound (0 = electric motor) */
   cylinders: number;
-  /** Garage price in credits (0 = owned from the start) and the level that unlocks it */
+  /** Garage price in credits (0 = owned from the start) and the level that gives it (free) */
   price: number;
   unlockLevel: number;
   /** Special bodies with their own extra parts */
@@ -98,6 +98,8 @@ export interface CarDef {
   stars?: number;
   /** Small lettering on both doors, in place of the sponsor under the number */
   slogan?: string;
+  /** Not given by a level: it must be bought with credits (Ocean) */
+  buyOnly?: boolean;
 }
 
 interface HypercarSpec {
@@ -270,7 +272,7 @@ export const CARS: CarDef[] = [
     stats: { topSpeedKmh: 304, zeroTo100: 4.9 },
     cylinders: 6,
     price: 18000,
-    unlockLevel: 2,
+    unlockLevel: 5,
   },
   {
     id: "praetor",
@@ -316,7 +318,7 @@ export const CARS: CarDef[] = [
     stats: { topSpeedKmh: 279, zeroTo100: 3.3 },
     cylinders: 5,
     price: 36000,
-    unlockLevel: 4,
+    unlockLevel: 11,
   },
   {
     id: "fiora",
@@ -408,7 +410,7 @@ export const CARS: CarDef[] = [
     stats: { topSpeedKmh: 292, zeroTo100: 5.2 },
     cylinders: 8,
     price: 24000,
-    unlockLevel: 3,
+    unlockLevel: 7,
   },
   {
     id: "vesta",
@@ -455,7 +457,7 @@ export const CARS: CarDef[] = [
     stats: { topSpeedKmh: 225, zeroTo100: 3.4 },
     cylinders: 0,
     price: 42000,
-    unlockLevel: 5,
+    unlockLevel: 13,
   },
   {
     id: "lupa",
@@ -501,7 +503,7 @@ export const CARS: CarDef[] = [
     stats: { topSpeedKmh: 325, zeroTo100: 3.7 },
     cylinders: 8,
     price: 85000,
-    unlockLevel: 7,
+    unlockLevel: 14,
   },
   {
     id: "vulcano",
@@ -547,7 +549,7 @@ export const CARS: CarDef[] = [
     stats: { topSpeedKmh: 345, zeroTo100: 2.3 },
     cylinders: 12,
     price: 130000,
-    unlockLevel: 9,
+    unlockLevel: 15,
   },
   {
     id: "titan",
@@ -743,7 +745,7 @@ export const CARS: CarDef[] = [
     stats: { topSpeedKmh: 441, zeroTo100: 1.9 },
     cylinders: 8,
     price: 3559,
-    unlockLevel: 4,
+    unlockLevel: 8,
     special: "sport",
     playerOnly: true,
     secret: true,
@@ -794,7 +796,7 @@ export const CARS: CarDef[] = [
     stats: { topSpeedKmh: 136, zeroTo100: 7.8 },
     cylinders: 6,
     price: 6000,
-    unlockLevel: 2,
+    unlockLevel: 4,
     special: "tractor",
     playerOnly: true,
     knockback: 0.35,
@@ -844,7 +846,7 @@ export const CARS: CarDef[] = [
     stats: { topSpeedKmh: 125, zeroTo100: 8.7 },
     cylinders: 0,
     price: 5000,
-    unlockLevel: 1,
+    unlockLevel: 2,
     special: "forklift",
     playerOnly: true,
     knockback: 0.3,
@@ -895,7 +897,7 @@ export const CARS: CarDef[] = [
     stats: { topSpeedKmh: 177, zeroTo100: 7.5 },
     cylinders: 6,
     price: 14000,
-    unlockLevel: 4,
+    unlockLevel: 9,
     special: "mixer",
     playerOnly: true,
     knockback: 0.5,
@@ -945,7 +947,7 @@ export const CARS: CarDef[] = [
     stats: { topSpeedKmh: 131, zeroTo100: 8.2 },
     cylinders: 4,
     price: 9000,
-    unlockLevel: 3,
+    unlockLevel: 6,
     special: "roller",
     playerOnly: true,
     knockback: 0.6,
@@ -995,7 +997,7 @@ export const CARS: CarDef[] = [
     stats: { topSpeedKmh: 208, zeroTo100: 6.3 },
     cylinders: 6,
     price: 20000,
-    unlockLevel: 5,
+    unlockLevel: 12,
     special: "firetruck",
     playerOnly: true,
     knockback: 0.45,
@@ -1045,7 +1047,7 @@ export const CARS: CarDef[] = [
     stats: { topSpeedKmh: 233, zeroTo100: 5.2 },
     cylinders: 8,
     price: 7500,
-    unlockLevel: 2,
+    unlockLevel: 3,
     special: "party",
     playerOnly: true,
     raceNumber: 1,
@@ -1097,7 +1099,7 @@ export const CARS: CarDef[] = [
     stats: { topSpeedKmh: 212, zeroTo100: 5.4 },
     cylinders: 12,
     price: 16000,
-    unlockLevel: 4,
+    unlockLevel: 10,
     special: "tank",
     playerOnly: true,
     knockback: 0.8,
@@ -1149,9 +1151,10 @@ export const CARS: CarDef[] = [
     colors: { paint: "#2073dc", accent: "#0e3566", rim: "#2b2d30", caliper: "#3fa9f5" },
     stats: { topSpeedKmh: 255, zeroTo100: 5.0 },
     cylinders: 4,
-    // 150 ¢. Not locked by level yet: level 20 comes later, when the user says so.
+    // 150 ¢, bought (not given by a level). Not locked by level yet: level 20 comes later, when the user says so.
     price: 150,
     unlockLevel: 1,
+    buyOnly: true,
     playerOnly: true,
     stars: 7 / 3,
     slogan: "You are in the ocean",

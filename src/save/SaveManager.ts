@@ -5,7 +5,7 @@ const BINDINGS_REVISION = 3;
 import type { SteerResponseId } from "../input/Filters";
 import type { UpgradeLevels } from "../vehicles/Upgrades";
 import { isWeaponId, type WeaponId } from "../game/WeaponDefs";
-import { getCar } from "../vehicles/CarDefinitions";
+import { CARS, getCar } from "../vehicles/CarDefinitions";
 import { isPaintUnlocked, paintPrice } from "../vehicles/Paints";
 import { findGlow, glowPrice, isGlowUnlocked } from "../vehicles/Underglow";
 import { GLASS_PRICE, factoryGlass, findGlass, isGlassUnlocked } from "../vehicles/Glass";
@@ -163,6 +163,20 @@ export function defaultSettings(isMobile: boolean): Settings {
   };
 }
 
+/**
+ * Gives the player, free, every car their level has reached that they don't
+ * own yet (not the cars that must be bought). Returns the ids it gave.
+ */
+export function giveLevelCars(data: SaveData): string[] {
+  const given: string[] = [];
+  for (const car of CARS) {
+    if (car.buyOnly || car.unlockLevel > data.profile.level || data.garage.owned.includes(car.id)) continue;
+    data.garage.owned.push(car.id);
+    given.push(car.id);
+  }
+  return given;
+}
+
 /** Fun cars every player gets from the start (player-only). */
 const FREE_SPECIALS = ["titan", "squalo", "pipistrello"];
 
@@ -228,6 +242,8 @@ export function migrate(raw: Record<string, unknown>, isMobile: boolean): SaveDa
   if ((data.settings?.bindingsRevision ?? 1) < BINDINGS_REVISION) merged.settings.keyBindings = addNewDefaults(merged.settings.keyBindings);
   merged.settings.bindingsRevision = BINDINGS_REVISION;
   for (const id of ["fiora", ...FREE_SPECIALS]) if (!merged.garage.owned.includes(id)) merged.garage.owned.push(id);
+  // Levels give cars now: a player already past a car's level gets it.
+  giveLevelCars(merged);
   // Paints became something to unlock: a color already on a car stays unlocked for it.
   for (const [carId, hex] of Object.entries(merged.garage.paint)) {
     if (typeof hex !== "string" || isPaintUnlocked(getCar(carId), merged.garage.colors[carId], hex)) continue;
@@ -473,7 +489,8 @@ export class SaveManager {
     return Object.values(this.data.progress.career).reduce((a, r) => a + r.stars, 0);
   }
 
-  addRewards(credits: number, xp: number): { levelUp: boolean } {
+  /** Pays a race. A new level gives its car (newCars: their ids, for the "New car" window). */
+  addRewards(credits: number, xp: number): { levelUp: boolean; newCars: string[] } {
     const p = this.data.profile;
     p.credits += Math.round(credits);
     p.xp += Math.round(xp);
@@ -482,7 +499,7 @@ export class SaveManager {
       p.level++;
       levelUp = true;
     }
-    return { levelUp };
+    return { levelUp, newCars: levelUp ? giveLevelCars(this.data) : [] };
   }
 }
 

@@ -100,3 +100,47 @@ describe("save manager", () => {
     expect(a.data.profile.level).toBe(3);
   });
 });
+
+describe("a new level gives its car", () => {
+  it("opens one car per level from 2 to 15, and the star cars at 20, 30, 40, 60, 80, 90", async () => {
+    const { CARS } = await import("../src/vehicles/CarDefinitions");
+    const given = CARS.filter((c) => !c.buyOnly && c.unlockLevel > 1);
+    const levels = given.map((c) => c.unlockLevel).sort((a, b) => a - b);
+    expect(levels).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 20, 30, 40, 60, 80, 90]);
+  });
+
+  it("puts the car in the garage, free, when a race reaches its level", () => {
+    const save = new SaveManager(new MemoryStore());
+    const credits = save.data.profile.credits;
+    expect(save.data.garage.owned).not.toContain("muletto");
+    const r = save.addRewards(0, xpForLevel(2));
+    expect(r.levelUp).toBe(true);
+    expect(save.data.profile.level).toBe(2);
+    expect(r.newCars).toEqual(["muletto"]);
+    expect(save.data.garage.owned).toContain("muletto");
+    expect(save.data.profile.credits).toBe(credits);
+    // No new level: no car
+    expect(save.addRewards(100, 10).newCars).toEqual([]);
+    // Two levels at once: both cars
+    expect(save.addRewards(0, xpForLevel(4) - save.data.profile.xp).newCars.sort()).toEqual(["erbro", "trattore"]);
+  });
+
+  it("never gives Ocean: it must be bought", () => {
+    const save = new SaveManager(new MemoryStore());
+    save.addRewards(0, xpForLevel(91));
+    expect(save.data.profile.level).toBeGreaterThanOrEqual(90);
+    expect(save.data.garage.owned).toContain("giove");
+    expect(save.data.garage.owned).not.toContain("ocean");
+  });
+
+  it("gives an old save the cars its level has already passed", () => {
+    const store = new MemoryStore();
+    const a = new SaveManager(store);
+    a.data.profile.level = 6;
+    a.data.garage.owned = ["gladius"];
+    a.save();
+    const b = new SaveManager(store);
+    for (const id of ["muletto", "erbro", "trattore", "aurelia", "rullo"]) expect(b.data.garage.owned).toContain(id);
+    expect(b.data.garage.owned).not.toContain("centurion");
+  });
+});

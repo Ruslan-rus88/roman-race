@@ -39,6 +39,8 @@ export interface RewardInfo {
   xp: number;
   levelUp: boolean;
   newRecord: boolean;
+  /** Cars the new level gave (ids) */
+  newCars: string[];
 }
 
 export interface ResultsInfo {
@@ -958,7 +960,7 @@ export class Menus {
       // Name, class, star rating, state
       const state = owned
         ? g.selected === car.id ? `<span class="gs-state ok">✓ Your car</span>` : `<span class="gs-state ok">Owned</span>`
-        : isLocked ? `<span class="gs-state">🔒 Reach level ${car.unlockLevel} to unlock it</span>` : `<span class="gs-state price">${car.price.toLocaleString()} ¢</span>`;
+        : isLocked ? `<span class="gs-state">🔒 ${car.buyOnly ? `Reach level ${car.unlockLevel} to unlock it` : `Yours free at level ${car.unlockLevel}`}</span>` : `<span class="gs-state price">${car.price.toLocaleString()} ¢</span>`;
       q(".gs-title").innerHTML = isHidden
         ? `<div class="gs-name"><span class="cls locked-cls">?</span>${car.secret ? "Secret car" : "Locked car"}</div>${car.secret && !isLocked ? `<div class="gs-tag">Buy it to see what it is.</div>` : ""}${state}`
         : `<div class="gs-name"><span class="cls cls-${car.carClass}">${car.carClass}</span>${escapeHtml(car.name)}</div>
@@ -1483,12 +1485,33 @@ export class Menus {
       ${field ? `<table class="results-table"><thead><tr><th>#</th><th>Driver</th><th>Car</th><th>Time</th><th>Best lap</th></tr></thead><tbody>${rows}</tbody></table>` : ""}
       <div class="lap-list">${laps}</div>
       <div class="rewards">+${info.reward.credits.toLocaleString()} ¢ &nbsp; +${info.reward.xp} XP ${info.reward.levelUp ? `<span class="badge">LEVEL UP!</span>` : ""}</div>
+      ${info.reward.newCars.map((id) => `<div class="result-line new-car">🚗 New car in your garage: <b>${escapeHtml(getCar(id).name)}</b></div>`).join("")}
       <div class="menu-row"></div>`;
     const row = s.querySelector(".menu-row")!;
     if (actions.next) row.append(button(actions.next.label, actions.next.run, "btn primary"));
     if (actions.again) row.append(button("Race again", actions.again, actions.next ? "btn" : "btn primary"));
     row.append(button("Watch replay", actions.replay, "btn"), button("Menu", actions.menu, "btn"));
     this.show(s);
+  }
+
+  /**
+   * The window after a race that reached a new level: the car(s) it gave,
+   * already in the Garage. Picking one opens the Garage on it (when
+   * `toGarage` is given; online there is no way there from the results).
+   */
+  showNewCars(ids: string[], toGarage?: (carId: string) => void): void {
+    const level = this.save.data.profile.level;
+    const items: Choice[] = ids.map((id) => {
+      const car = getCar(id);
+      return {
+        id,
+        label: car.name,
+        badge: `<span class="cls cls-${car.carClass}">${car.carClass}</span>`,
+        sub: `${"★".repeat(Math.floor(starRating(car)))} · PI ${performanceIndex(car)}${toGarage ? " · tap to see it" : ""}`,
+        desc: car.tagline,
+      };
+    });
+    this.dialog(`Level ${level}: new car!`, () => [{ title: ids.length > 1 ? "These cars are in your garage now, free." : "It is in your garage now, free.", items, current: "", pick: (id) => toGarage?.(id) }]);
   }
 
   // ------------------------------------------------------------------ Replay controls

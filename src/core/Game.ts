@@ -642,11 +642,12 @@ export class Game {
     this.menus.showCustomMaps((m) => this.showSetup(m.id), () => this.showMenu());
   }
 
-  private showGarage(): void {
+  /** The Garage, opened on `carId` (default: the car of the race setup). */
+  private showGarage(carId = this.setup.carId): void {
     // The car turns on the turntable; the camera holds still.
     this.inGarage = true;
     if (this.showcase) this.showcase.speed = 0;
-    this.menus.showGarage(this.setup.carId, (id, look, locked) => this.previewCar(id, look.paint, locked, look.glass, look.glow, look.rim), () => {
+    this.menus.showGarage(carId, (id, look, locked) => this.previewCar(id, look.paint, locked, look.glass, look.glow, look.rim), () => {
       this.inGarage = false;
       if (this.showcase) this.showcase.speed = 0.12;
       const g = this.save.data.garage;
@@ -1056,7 +1057,7 @@ export class Game {
 
     if ((cfg.mode === "race" || cfg.mode === "elimination") && me.position === 1) p.wins++;
     const newRecord = this.save.recordRace(cfg.track.key, cfg.carId, s.player.bestLap, cfg.mode === "race" && me.finished ? me.time : 0);
-    const { levelUp } = this.save.addRewards(credits, xp);
+    const { levelUp, newCars } = this.save.addRewards(credits, xp);
     if (s.bestGhostCandidate) {
       const old = this.save.loadGhost<GhostData>(cfg.track.key);
       if (!old || s.bestGhostCandidate.lapTime < old.lapTime) this.save.saveGhost(cfg.track.key, s.bestGhostCandidate);
@@ -1072,13 +1073,19 @@ export class Game {
       mode: cfg.mode,
       results,
       lapTimes: s.player.lapTimes,
-      reward: { credits: Math.round(credits), xp: Math.round(xp), levelUp, newRecord },
+      reward: { credits: Math.round(credits), xp: Math.round(xp), levelUp, newRecord, newCars },
       stars,
       lines,
     };
     const actions = { again, next, replay: () => this.startReplay(), menu: () => this.quitToMenu() };
     this.lastResults = { info, actions };
     this.menus.showResults(info, actions);
+    // A new level gave a car: say so (once, not again after a replay). Online
+    // the room stays open, so there is no way to the Garage from here.
+    if (newCars.length) this.menus.showNewCars(newCars, act.kind === "online" ? undefined : (id) => {
+      this.quitToMenu();
+      this.showGarage(id);
+    });
   }
 
   private goToBriefing(e: CareerEvent): void {
