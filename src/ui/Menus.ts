@@ -1,4 +1,4 @@
-import { CARS_BY_CLASS, classIndex, getCar, type CarClass, type CarDef } from "../vehicles/CarDefinitions";
+import { CARS_BY_LEVEL, classIndex, getCar, type CarClass, type CarDef } from "../vehicles/CarDefinitions";
 import { TRACKS, getTrack, ownLight, type TimeOfDay, type Weather } from "../tracks/TrackDefinitions";
 import { WEATHER_NAMES } from "../graphics/Weather";
 import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from "../game/Difficulty";
@@ -455,7 +455,7 @@ export class Menus {
     const garage = this.save.data.garage;
     const loadout = s.querySelector<HTMLElement>(".lobby-loadout")!;
     const info = s.querySelector<HTMLElement>(".lobby-car-info")!;
-    const cars = CARS_BY_CLASS().filter((c) => all || garage.owned.includes(c.id));
+    const cars = CARS_BY_LEVEL().filter((c) => all || garage.owned.includes(c.id));
     let index = Math.max(0, cars.findIndex((c) => c.id === o.carId));
     const showCar = () => {
       const car = cars[index];
@@ -892,7 +892,7 @@ export class Menus {
       }
       this.stepper(q(".laps"), () => c.laps, (v) => (c.laps = v), 1, 10, refresh);
       const owned = this.save.data.garage.owned;
-      const cars = CARS_BY_CLASS().filter((car) => owned.includes(car.id));
+      const cars = CARS_BY_LEVEL().filter((car) => owned.includes(car.id));
       this.carButton(q(".car-pick"), c.carId, () =>
         this.dialog("Car", () => [this.carSection(cars, c.carId, false, (v) => {
           c.carId = v;
@@ -944,7 +944,7 @@ export class Menus {
     onBack: () => void,
   ): void {
     const g = this.save.data.garage;
-    const cars = CARS_BY_CLASS();
+    const cars = CARS_BY_LEVEL();
     let index = Math.max(0, cars.findIndex((c) => c.id === initialCarId));
     let drawer: "details" | "upgrades" | "paint" | "glass" | "rim" | "glow" | null = null;
     /** Paint, window tint and underglow tried on before they are bought (null: none) */
@@ -1005,7 +1005,7 @@ export class Menus {
 
       // Name, class, star rating, state
       const state = owned
-        ? g.selected === car.id ? `<span class="gs-state ok">✓ Your car</span>` : `<span class="gs-state ok">Owned</span>`
+        ? `<span class="gs-state ok">${g.selected === car.id ? "✓ Your car" : "Owned"}${car.unlockLevel > 1 ? ` · Level ${car.unlockLevel}` : ""}</span>`
         : isLocked ? `<span class="gs-state">🔒 ${car.buyOnly ? `Reach level ${car.unlockLevel} to unlock it` : `Yours free at level ${car.unlockLevel}`}</span>` : `<span class="gs-state price">${car.price.toLocaleString()} ¢</span>`;
       q(".gs-title").innerHTML = isHidden
         ? `<div class="gs-name"><span class="cls locked-cls">?</span>${car.secret ? "Secret car" : "Locked car"}</div>${car.secret && !isLocked ? `<div class="gs-tag">Buy it to see what it is.</div>` : ""}${state}`
@@ -1333,7 +1333,7 @@ export class Menus {
 
   /** List of owned cars allowed in an event (class ≤ maxClass). */
   private carPicker(container: HTMLElement, maxClass: CarClass, current: () => string, set: (id: string) => void): boolean {
-    const eligible = CARS_BY_CLASS().filter((c) => this.save.data.garage.owned.includes(c.id) && classIndex(c.carClass) <= classIndex(maxClass));
+    const eligible = CARS_BY_LEVEL().filter((c) => this.save.data.garage.owned.includes(c.id) && classIndex(c.carClass) <= classIndex(maxClass));
     container.innerHTML = "";
     if (!eligible.length) {
       container.innerHTML = `<p class="hint">You own no car of class ${maxClass} or below. Visit the Garage.</p>`;

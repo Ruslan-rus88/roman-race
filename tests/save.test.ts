@@ -106,7 +106,7 @@ describe("a new level gives its car", () => {
     const { CARS } = await import("../src/vehicles/CarDefinitions");
     const given = CARS.filter((c) => !c.buyOnly && c.unlockLevel > 1);
     const levels = given.map((c) => c.unlockLevel).sort((a, b) => a - b);
-    expect(levels).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 20, 30, 40, 60, 80, 90]);
+    expect(levels).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 30, 40, 60, 80, 90]);
   });
 
   it("puts the car in the garage, free, when a race reaches its level", () => {

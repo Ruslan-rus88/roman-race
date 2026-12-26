@@ -34,3 +34,26 @@ describe("online weapon targets", () => {
     expect(Weapons.carsAhead(pl4, cars)).toEqual([pl3, pl1, pl2]);
   });
 });
+
+describe("Turn Ice Cream", () => {
+  it("is the Ice Cream car's own weapon", async () => {
+    const { weaponsFor, weaponFor } = await import("../src/game/WeaponDefs");
+    expect(weaponsFor("icecream").some((w) => w.id === "icecream")).toBe(true);
+    expect(weaponsFor("gladius").some((w) => w.id === "icecream")).toBe(false);
+    expect(weaponFor("icecream", "gladius")).toBe("fire");
+  });
+
+  it("lasts 10 s a place of the thrower, and 60 s when the thrower is last", async () => {
+    const { iceCreamTime } = await import("../src/game/WeaponDefs");
+    expect(iceCreamTime(1, 6)).toBe(10);
+    expect(iceCreamTime(2, 6)).toBe(20);
+    expect(iceCreamTime(3, 6)).toBe(30);
+    expect(iceCreamTime(5, 6)).toBe(50);
+    expect(iceCreamTime(6, 6)).toBe(60);
+    // Two cars: second is last
+    expect(iceCreamTime(2, 2)).toBe(60);
+    // A field of 8: the places before the last stop at 50 s, the last gets the most.
+    expect(iceCreamTime(7, 8)).toBe(50);
+    expect(iceCreamTime(8, 8)).toBe(60);
+  });
+});

@@ -17,29 +17,50 @@ export type TailStyle = "cShape" | "round" | "hex" | "lines" | "slats" | "pixel"
 export interface LightStyle {
   head: HeadStyle;
   tail: TailStyle;
+  /** Colour of the tail lights when they glow (red when not set) */
+  tailColor?: string;
 }
+
+/** Tail-light colours */
+export const LAMP_RED = "#ff2a14";
+const BLUE = "#2f7dff";
+const ICE = "#62d6ff";
+const GOLD = "#ffb21a";
+const ORANGE = "#ff7a12";
+const PURPLE = "#b45cff";
+const GREEN = "#36f07a";
+const PINK = "#ff5fae";
 
 /** The lights of each car (a car not listed gets the first design). */
 export const CAR_LIGHTS: Record<string, LightStyle> = {
   gladius: { head: "blade", tail: "cShape" },
-  aurelia: { head: "oval", tail: "round" },
-  praetor: { head: "hex", tail: "hex" },
-  fiora: { head: "almond", tail: "lines" },
+  aurelia: { head: "oval", tail: "round", tailColor: GOLD },
+  praetor: { head: "hex", tail: "hex", tailColor: GOLD },
+  fiora: { head: "almond", tail: "lines", tailColor: BLUE },
   centurion: { head: "twinRound", tail: "slats" },
-  vesta: { head: "pixel", tail: "pixel" },
+  vesta: { head: "pixel", tail: "pixel", tailColor: ICE },
   lupa: { head: "chevron", tail: "wing" },
-  vulcano: { head: "quad", tail: "bar" },
+  vulcano: { head: "quad", tail: "bar", tailColor: ORANGE },
   titan: { head: "twinRound", tail: "round" },
-  squalo: { head: "arrow", tail: "lines" },
-  pipistrello: { head: "fang", tail: "wing" },
-  grsport: { head: "square", tail: "slats" },
+  squalo: { head: "arrow", tail: "lines", tailColor: BLUE },
+  pipistrello: { head: "fang", tail: "wing", tailColor: PURPLE },
+  grsport: { head: "square", tail: "slats", tailColor: GOLD },
   trattore: { head: "twinRound", tail: "round" },
-  muletto: { head: "square", tail: "round" },
+  muletto: { head: "square", tail: "round", tailColor: ORANGE },
   betoniera: { head: "quad", tail: "slats" },
-  rullo: { head: "twinRound", tail: "round" },
+  rullo: { head: "twinRound", tail: "round", tailColor: GOLD },
   pompiere: { head: "quad", tail: "bar" },
-  erbro: { head: "twinRound", tail: "bar" },
+  erbro: { head: "twinRound", tail: "bar", tailColor: GREEN },
   tank: { head: "square", tail: "slats" },
+  ocean: { head: "almond", tail: "round", tailColor: BLUE },
+  freccia: { head: "blade", tail: "wing", tailColor: GREEN },
+  icecream: { head: "oval", tail: "round", tailColor: PINK },
+  fulmen: { head: "chevron", tail: "bar", tailColor: GOLD },
+  tempesta: { head: "arrow", tail: "lines", tailColor: ICE },
+  cometa: { head: "pixel", tail: "pixel", tailColor: BLUE },
+  fenice: { head: "fang", tail: "wing", tailColor: ORANGE },
+  mercurio: { head: "blade", tail: "cShape", tailColor: BLUE },
+  giove: { head: "quad", tail: "bar", tailColor: GOLD },
 };
 
 export function carLights(id: string): LightStyle {
@@ -71,8 +92,50 @@ export const TAIL_LAYOUT: Record<TailStyle, { height: number; inner: number; wra
 // ---------------------------------------------------------------------------
 // Drawing
 
-const HEAD = { led: "#e6ebf2", lit: "#ffffff", glow: "rgba(170, 205, 255, 0.95)" };
-const TAIL = { led: "#c0281c", lit: "#ff2a14", glow: "rgba(255, 30, 10, 0.95)" };
+/** The colours of one kind of lamp: unlit (albedo) and lit (emissive) */
+interface LampKind {
+  head: boolean;
+  led: string;
+  lit: string;
+  glow: string;
+  /** Housing (smoked glass): unlit gradient bottom → top, and lit (the whole lens glows a little) */
+  housing: [string, string, string];
+  housingLit: string;
+  /** Reflector bowls: unlit gradient, and lit */
+  bowl: [string, string, string];
+  bowlLit: string;
+}
+
+const HEAD: LampKind = {
+  head: true, led: "#e6ebf2", lit: "#ffffff", glow: "rgba(170, 205, 255, 0.95)",
+  housing: ["#0b0d10", "#22272d", "#3b424a"], housingLit: "#000",
+  bowl: ["#f2f4f8", "#9ba3ad", "#3c434c"], bowlLit: "#05070a",
+};
+
+/** A colour scaled by k (0..1 darker, >1 brighter, capped) */
+function scale(hex: string, k: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const c = (v: number) => Math.max(0, Math.min(255, Math.round(v * k))).toString(16).padStart(2, "0");
+  return `#${c((n >> 16) & 255)}${c((n >> 8) & 255)}${c(n & 255)}`;
+}
+
+/**
+ * Tail lamps of one colour. Lit, the whole lens glows (not only the LEDs),
+ * so the lamps read as on in daylight too.
+ */
+function tailKind(hex: string): LampKind {
+  const n = parseInt(hex.slice(1), 16);
+  return {
+    head: false,
+    led: scale(hex, 0.75),
+    lit: hex,
+    glow: `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, 0.95)`,
+    housing: [scale(hex, 0.15), scale(hex, 0.24), scale(hex, 0.38)],
+    housingLit: scale(hex, 0.42),
+    bowl: [scale(hex, 0.54), scale(hex, 0.35), scale(hex, 0.16)],
+    bowlLit: scale(hex, 0.3),
+  };
+}
 
 /**
  * Draws one lamp in metres: x along the lamp (headlight: rear → front;
@@ -85,7 +148,7 @@ class Pen {
     readonly L: number,
     readonly H: number,
     readonly lit: boolean,
-    readonly kind: typeof HEAD,
+    readonly kind: LampKind,
     /** Tail lights: where the lamp turns round the corner (m) */
     readonly corner = L,
   ) {}
@@ -154,12 +217,12 @@ class Pen {
     c.beginPath();
     build(c);
     if (this.lit) {
-      c.fillStyle = this.kind === HEAD ? "#05070a" : "#1a0000";
+      c.fillStyle = this.kind.bowlLit;
     } else {
       const g = c.createRadialGradient(x, y + r * 0.3, r * 0.1, x, y, r);
-      g.addColorStop(0, this.kind === HEAD ? "#f2f4f8" : "#8a2a22");
-      g.addColorStop(0.55, this.kind === HEAD ? "#9ba3ad" : "#5a1410");
-      g.addColorStop(1, this.kind === HEAD ? "#3c434c" : "#2a0606");
+      g.addColorStop(0, this.kind.bowl[0]);
+      g.addColorStop(0.55, this.kind.bowl[1]);
+      g.addColorStop(1, this.kind.bowl[2]);
       c.fillStyle = g;
     }
     c.fill();
@@ -492,7 +555,7 @@ const TAILS: Record<TailStyle, Design> = {
   },
 };
 
-function drawLamp(ctx: Ctx, W: number, Hpx: number, L: number, H: number, design: Design, kind: typeof HEAD, lit: boolean, corner?: number): void {
+function drawLamp(ctx: Ctx, W: number, Hpx: number, L: number, H: number, design: Design, kind: LampKind, lit: boolean, corner?: number): void {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (lit) {
     ctx.fillStyle = "#000";
@@ -503,19 +566,13 @@ function drawLamp(ctx: Ctx, W: number, Hpx: number, L: number, H: number, design
   const p = new Pen(ctx, L, H, lit, kind, corner);
   ctx.beginPath();
   design.outline(ctx, p);
-  // Housing: dark smoked glass (head: grey, tail: red); lit, only a faint glow for the tail.
-  if (lit) ctx.fillStyle = kind === HEAD ? "#000" : "#3a0303";
+  // Housing: dark smoked glass (head: grey, tail: its colour); lit, the whole tail lens glows.
+  if (lit) ctx.fillStyle = kind.housingLit;
   else {
     const g = ctx.createLinearGradient(0, 0, 0, H);
-    if (kind === HEAD) {
-      g.addColorStop(0, "#0b0d10");
-      g.addColorStop(0.6, "#22272d");
-      g.addColorStop(1, "#3b424a");
-    } else {
-      g.addColorStop(0, "#260404");
-      g.addColorStop(0.55, "#3e0808");
-      g.addColorStop(1, "#621414");
-    }
+    g.addColorStop(0, kind.housing[0]);
+    g.addColorStop(kind.head ? 0.6 : 0.55, kind.housing[1]);
+    g.addColorStop(1, kind.housing[2]);
     ctx.fillStyle = g;
   }
   ctx.fill();
@@ -543,7 +600,7 @@ export interface LampTextures {
 
 const cache = new WeakMap<Scene, Map<string, LampTextures>>();
 
-function lampTextures(scene: Scene, key: string, W: number, Hpx: number, L: number, H: number, design: Design, kind: typeof HEAD, corner?: number): LampTextures {
+function lampTextures(scene: Scene, key: string, W: number, Hpx: number, L: number, H: number, design: Design, kind: LampKind, corner?: number): LampTextures {
   let map = cache.get(scene);
   if (!map) {
     cache.set(scene, (map = new Map()));
@@ -574,11 +631,11 @@ export function headlightTextures(scene: Scene, style: HeadStyle, L: number, H: 
   return lampTextures(scene, `head_${style}_${L}_${H}`, 512, 256, L, H, HEADS[style], HEAD);
 }
 
-/** Tail-light textures; `corner` is where the lamp turns round the corner (fraction of L). */
-export function taillightTextures(scene: Scene, style: TailStyle, L: number, H: number, corner: number): LampTextures {
+/** Tail-light textures in `color`; `corner` is where the lamp turns round the corner (fraction of L). */
+export function taillightTextures(scene: Scene, style: TailStyle, L: number, H: number, corner: number, color = LAMP_RED): LampTextures {
   const r = (v: number) => Math.round(v * 50) / 50;
   L = r(L);
   H = r(H);
   corner = Math.round(corner * 20) / 20;
-  return lampTextures(scene, `tail_${style}_${L}_${H}_${corner}`, 1024, 192, L, H, TAILS[style], TAIL, corner * L);
+  return lampTextures(scene, `tail_${style}_${L}_${H}_${corner}_${color}`, 1024, 192, L, H, TAILS[style], tailKind(color), corner * L);
 }

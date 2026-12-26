@@ -120,6 +120,7 @@ interface HypercarSpec {
   colors: CarDef["colors"];
   livery: BodyShape["livery"];
   raceNumber?: number;
+  wing?: BodyShape["wing"];
 }
 
 /**
@@ -165,7 +166,7 @@ function hypercar(o: HypercarSpec): CarDef {
       fenderRise: 0.08,
       tumblehome: 0.13,
       cabin: { start: 0.32, end: 0.76, roofStart: 0.44, roofEnd: 0.56, roofHeight: 1.12, width: 0.74 },
-      wing: "gt",
+      wing: o.wing ?? "gt",
       hoodVents: true,
       exhausts: 4,
       livery: o.livery,
@@ -1159,8 +1160,66 @@ export const CARS: CarDef[] = [
     stars: 7 / 3,
     slogan: "You are in the ocean",
   },
+  {
+    // Ice Cream: a strawberry-pink car that is not fast, but only it has
+    // Turn Ice Cream, the weapon that turns the car ahead into an ice cream.
+    id: "icecream",
+    name: "Ice Cream",
+    tagline: "Strawberry pink with vanilla stripes. Not fast, but only this car has Turn Ice Cream: the car ahead becomes a giant melting ice cream.",
+    carClass: "C",
+    drive: "FWD",
+    mass: 1150,
+    frontWeight: 0.6,
+    cogHeight: 0.5,
+    wheelbase: 2.55,
+    track: 1.52,
+    wheelRadius: 0.31,
+    wheelWidth: 0.21,
+    maxSteer: 0.64,
+    suspension: { restLength: 0.32, springFront: 36000, springRear: 30000, damperBump: 2600, damperRebound: 3600, antiRollFront: 9000, antiRollRear: 14000 },
+    tires: { mu: 1.15, rearLateral: 1.0 },
+    aero: { cdA: 0.68, clA: 0.12, frontBalance: 0.5 },
+    brakes: { torque: 1700, frontBias: 0.66, handbrakeTorque: 2400 },
+    engine: {
+      idleRpm: 900,
+      redlineRpm: 7000,
+      torqueCurve: [[900, 190], [2000, 330], [3000, 410], [4500, 420], [6000, 370], [7200, 300]],
+      engineBrakeNm: 70,
+    },
+    gearbox: { ratios: [3.3, 2.1, 1.5, 1.15, 0.92, 0.78], reverse: 3.2, finalDrive: 4.0, shiftTime: 0.12, efficiency: 0.88 },
+    body: {
+      length: 4.2,
+      width: 1.78,
+      rideHeight: 0.12,
+      top: [[0, 0.6], [0.025, 0.8], [0.07, 0.88], [0.2, 0.9], [0.4, 0.88], [0.62, 0.84], [0.76, 0.78], [0.88, 0.71], [0.96, 0.61], [1, 0.5]],
+      plan: [[0, 0.84], [0.04, 0.95], [0.18, 1], [0.5, 0.96], [0.75, 0.98], [0.9, 0.95], [0.97, 0.88], [1, 0.74]],
+      flare: 0.04,
+      fenderRise: 0.04,
+      tumblehome: 0.12,
+      cabin: { start: 0.07, end: 0.65, roofStart: 0.24, roofEnd: 0.47, roofHeight: 1.25, width: 0.82 },
+      wing: "roof",
+      hoodVents: false,
+      exhausts: 2,
+      livery: "stripes",
+    },
+    colors: { paint: "#f59ac0", accent: "#fff3d6", rim: "#fff3d6", caliper: "#7a4a2a" },
+    stats: { topSpeedKmh: 245, zeroTo100: 5.5 },
+    cylinders: 4,
+    price: 17000,
+    unlockLevel: 17,
+    playerOnly: true,
+    stars: 2.5,
+    raceNumber: 17,
+    slogan: "Ice cream for everyone!",
+  },
   // ---- Star cars above 5 stars: each opens at a high level. The 10-star
   // cars are the fastest in Roman Race, and Giove is the fastest of all.
+  hypercar({
+    id: "freccia", name: "Freccia", stars: 5.5, unlockLevel: 16, price: 160000,
+    tagline: "Five and a half stars: a green arrow, light and low, with a ducktail instead of a big wing.",
+    peakNm: 690, topKmh: 350, zeroTo100: 2.3, mu: 1.28, mass: 1360, wing: "ducktail",
+    colors: { paint: "#1b8a4b", accent: "#f2f2f2", rim: "#1c1c1e", caliper: "#f2f2f2" }, livery: "stripes", raceNumber: 16,
+  }),
   hypercar({
     id: "fulmen", name: "Fulmen", stars: 6, unlockLevel: 20, price: 200000,
     tagline: "Six stars of lightning: an all-wheel-drive hypercar that strikes before you hear it.",
@@ -1200,8 +1259,8 @@ export const CARS: CarDef[] = [
 ];
 
 const CLASS_ORDER: CarClass[] = ["D", "C", "B", "A", "S"];
-/** Cars sorted by class (D → S), then price. */
-export const CARS_BY_CLASS = (): CarDef[] => [...CARS].sort((a, b) => CLASS_ORDER.indexOf(a.carClass) - CLASS_ORDER.indexOf(b.carClass) || a.price - b.price);
+/** Cars in the order their levels give them (the cars of one level in list order). */
+export const CARS_BY_LEVEL = (): CarDef[] => [...CARS].sort((a, b) => a.unlockLevel - b.unlockLevel);
 export const classIndex = (c: CarClass) => CLASS_ORDER.indexOf(c);
 
 export function getCar(id: string): CarDef {

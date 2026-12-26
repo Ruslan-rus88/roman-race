@@ -653,6 +653,11 @@ export class AudioManager {
         this.noiseBurst("highpass", 3000, 1500, 0.9, 0.12, 1, 0.25);
         this.fireRoar(Math.min(3, seconds ?? 3));
         break;
+      case "icecream":
+        // A soft splat, then the ice cream van's little tune.
+        this.noiseBurst("lowpass", 900, 200, 0.4, 0.35, 0.8);
+        [1568, 1319, 1568, 2093].forEach((f, i) => this.sweep("sine", f, f, 0.18, 0.1, 0.15 + i * 0.16));
+        break;
       case "snow":
         // A heavy flump of snow landing, a crunch, and a frosty tinkle.
         this.noiseBurst("lowpass", 1200, 140, 0.9, 0.6, 0.7);

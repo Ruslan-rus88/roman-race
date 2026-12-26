@@ -340,6 +340,7 @@ export class RaceSession {
       w.onDance = (on) => (on ? this.onWeaponHit(w.kind, "") : this.onWeaponEnd(w.kind));
       w.normalSpeed = (car) => Math.min(world.line.speedAt(car.state.trackIndex), car.def.stats.topSpeedKmh / 3.6);
       w.road = tornadoRoad(world);
+      w.fieldSize = () => this.cars.length;
     }
     if (config.online?.weapons) {
       for (const p of config.online.grid) {

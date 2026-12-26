@@ -23,7 +23,7 @@ import { DANCE_BPS, animateDancer, type Dancer } from "../vehicles/Dancers";
 import { lookRotation } from "../core/MathUtil";
 import type { TrackSpline } from "../tracks/TrackSpline";
 
-import { hitsAll, type WeaponId } from "./WeaponDefs";
+import { hitsAll, iceCreamTime, type WeaponId } from "./WeaponDefs";
 
 export { WEAPONS, isWeaponId, hitsAll, type WeaponId } from "./WeaponDefs";
 
@@ -32,7 +32,7 @@ export const WEAPON_RECHARGE = 10;
 /** How far ahead (m along the track) a target can be */
 export const WEAPON_RANGE = 250;
 /** How long each weapon holds its target (s) */
-const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10, snow: 20, human: 20, backwards: 90, tornado: 12, rocket: 15 };
+const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10, snow: 20, human: 20, backwards: 90, tornado: 12, rocket: 15, icecream: 10 };
 /** Snow: how long the snow keeps falling hard on a buried car, and how long the heap takes to melt away */
 const SNOW_FALL = 3;
 const SNOW_MELT = 0.8;
@@ -59,6 +59,13 @@ const TORNADO_TURNS = 3;
 const RIVER_IN = 0.5;
 const RIVER_OUT = 10.5;
 const RIVER_MID = (RIVER_IN + RIVER_OUT) / 2;
+/** Turn Ice Cream: how fast the cone crawls (m/s, about 9 km/h), and how long the change (car into cone and back) takes, s */
+const ICE_CREAM_SPEED = 2.5;
+const ICE_CREAM_MORPH = 0.35;
+/** Turn Ice Cream: how much the scoops sag by the end, and the melted puddle's radius at the start and end (m) */
+const ICE_CREAM_SAG = 0.35;
+const PUDDLE_START = 0.7;
+const PUDDLE_END = 2.4;
 
 interface Shot {
   source: RaceCar;
@@ -105,6 +112,17 @@ interface Hit {
   ring: Mesh | null;
   side: number;
   toss: Toss | null;
+  /** Turn Ice Cream: the scoops (they sag as they melt) and the puddle on the road */
+  melt: { scoops: TransformNode; puddle: Mesh } | null;
+}
+
+/** Turn Ice Cream: waffle cone, strawberry, vanilla and chocolate scoops, the cherry on top */
+interface IceCreamMats {
+  waffle: PBRMaterial;
+  pink: PBRMaterial;
+  cream: PBRMaterial;
+  choc: PBRMaterial;
+  cherry: PBRMaterial;
 }
 
 /**
@@ -144,6 +162,9 @@ export class Weapons {
   private blastMat: StandardMaterial | null = null;
   /** Tornado: the river water */
   private waterMat: StandardMaterial | null = null;
+  private iceCreamMats: IceCreamMats | null = null;
+  /** Turn Ice Cream: how many cars race (the thrower's place in the field sets how long it lasts) */
+  fieldSize: () => number = () => 0;
   private readonly particleScale: number;
   private readonly trailLook: { c1: Color4; c2: Color4; dead: Color4; additive: boolean; scale: number };
   /** The target was hit (effect starts) / the effect ended (not called for Dabcha: see onDance) */
@@ -191,6 +212,8 @@ export class Weapons {
       rocket: [new Color4(1, 0.85, 0.45, 1), new Color4(1, 0.4, 0.05, 0.95), new Color4(0.25, 0.06, 0, 0)],
       // Storm cloud grey.
       tornado: [new Color4(0.5, 0.53, 0.58, 0.75), new Color4(0.3, 0.32, 0.36, 0.6), new Color4(0.45, 0.5, 0.55, 0)],
+      // Strawberry and vanilla sprinkles.
+      icecream: [new Color4(1, 0.6, 0.8, 1), new Color4(1, 0.96, 0.85, 0.9), new Color4(1, 1, 1, 0)],
     };
     const [c1, c2, dead] = colors[kind];
     const additive = kind === "fire" || kind === "ice" || kind === "electro" || kind === "human" || kind === "backwards" || kind === "rocket";
@@ -410,7 +433,8 @@ export class Weapons {
   }
 
   private hit(car: RaceCar, source?: RaceCar): void {
-    const length = this.effectTime ?? EFFECT_TIME[this.kind];
+    // Turn Ice Cream lasts longer the further back the thrower is.
+    const length = this.effectTime ?? (this.kind === "icecream" && source ? iceCreamTime(source.position, this.fieldSize()) : EFFECT_TIME[this.kind]);
     // A car hit again while still under the same effect just gets more time.
     const old = this.hits.find((h) => h.car === car);
     // (Not a tornado: the car is already on its way to the river.)
@@ -431,6 +455,9 @@ export class Weapons {
     else if (this.kind === "human") {
       v.speedCap = HUMAN_SPEED;
       v.throttleScale = 0.35;
+    } else if (this.kind === "icecream") {
+      v.speedCap = ICE_CREAM_SPEED;
+      v.throttleScale = 0.25;
     } else if (this.kind !== "food") v.stun(length);
     else {
       v.speedCap = this.foodCap(car);
@@ -443,17 +470,17 @@ export class Weapons {
       if (source) this.onHitBy(car, source);
     }
     if (old) return;
-    const h: Hit = { car, t: 0, length, node: null, layers: [], bolts: [], smoke: null, smokePos: new Vector3(), nextArc: 0, dancer: null, stride: 0, ring: null, side: car.id.charCodeAt(car.id.length - 1) % 2 ? 1 : -1, toss: null };
+    const h: Hit = { car, t: 0, length, node: null, layers: [], bolts: [], smoke: null, smokePos: new Vector3(), nextArc: 0, dancer: null, stride: 0, ring: null, side: car.id.charCodeAt(car.id.length - 1) % 2 ? 1 : -1, toss: null, melt: null };
     this.buildHit(h);
     this.hits.push(h);
   }
 
   private endHit(h: Hit): void {
     const car = h.car;
-    if (this.kind === "ice" || this.kind === "snow" || this.kind === "human") {
-      // The ice breaks / the heap falls apart / a puff of magic as the human turns back into a car.
+    if (this.kind === "ice" || this.kind === "snow" || this.kind === "human" || this.kind === "icecream") {
+      // The ice breaks / the heap falls apart / a puff of magic as the human (or the ice cream) turns back into a car.
       this.burstPos.copyFrom(car.pose.position);
-      this.burst.manualEmitCount = this.kind === "snow" ? 260 : this.kind === "human" ? 300 : 220;
+      this.burst.manualEmitCount = this.kind === "snow" ? 260 : this.kind === "human" || this.kind === "icecream" ? 300 : 220;
     }
     this.clearHit(h);
     if (!hitsAll(this.kind)) this.onEnd(car);
@@ -469,9 +496,9 @@ export class Weapons {
       if (!disposing && !h.car.remote) h.car.vehicle.endCarry();
     }
     // The hold ends with the effect (physics and frames can drift apart a little).
-    if (this.kind !== "food" && this.kind !== "human" && this.kind !== "backwards") h.car.vehicle.stunTime = 0;
+    if (this.kind !== "food" && this.kind !== "human" && this.kind !== "icecream" && this.kind !== "backwards") h.car.vehicle.stunTime = 0;
     if (this.kind === "backwards") h.car.vehicle.rollTime = 0;
-    if (this.kind === "human") {
+    if (this.kind === "human" || this.kind === "icecream") {
       h.car.vehicle.speedCap = Infinity;
       h.car.vehicle.throttleScale = 1;
       root.scaling.setAll(1);
@@ -712,6 +739,22 @@ export class Weapons {
         this.danceMats = humanMats(flat);
         break;
       }
+      case "icecream": {
+        // A little cone with two scoops and a cherry, tumbling through the air.
+        const m = (this.iceCreamMats = {
+          waffle: flat("icWaffle", new Color3(0.86, 0.6, 0.3), 0.85),
+          pink: flat("icPink", new Color3(1, 0.55, 0.72), 0.45),
+          cream: flat("icCream", new Color3(1, 0.95, 0.82), 0.45),
+          choc: flat("icChoc", new Color3(0.42, 0.24, 0.12), 0.45),
+          cherry: flat("icCherry", new Color3(0.85, 0.05, 0.1), 0.25),
+        });
+        const cone = add(MeshBuilder.CreateCylinder("icCone", { diameterTop: 0.5, diameterBottom: 0.02, height: 0.8, tessellation: 14 }, scene), m.waffle);
+        cone.position.y = -0.2;
+        add(MeshBuilder.CreateSphere("icScoop1", { diameter: 0.55, segments: 10 }, scene), m.pink).position.y = 0.25;
+        add(MeshBuilder.CreateSphere("icScoop2", { diameter: 0.45, segments: 10 }, scene), m.cream).position.y = 0.6;
+        add(MeshBuilder.CreateSphere("icCherry", { diameter: 0.14, segments: 8 }, scene), m.cherry).position.y = 0.86;
+        break;
+      }
       case "dabcha": {
         this.danceMats = {
           skin: flat("dancerSkin", new Color3(0.95, 0.75, 0.6)),
@@ -844,6 +887,10 @@ export class Weapons {
       d.root.onDisposeObservable.add(() => shirt.dispose());
       return;
     }
+    if (this.kind === "icecream") {
+      this.buildIceCream(h);
+      return;
+    }
     const node = new TransformNode(`weaponHit_${car.id}`, scene);
     h.node = node;
     if (this.kind === "fire") {
@@ -918,6 +965,10 @@ export class Weapons {
     }
     if (this.kind === "human") {
       this.drawHuman(h, dt);
+      return;
+    }
+    if (this.kind === "icecream") {
+      this.drawIceCream(h);
       return;
     }
     if (this.kind === "rocket") {
@@ -1236,6 +1287,78 @@ export class Weapons {
     d.hips.rotation.x = 0.18 * run;
     d.head.rotation.x = -0.1 * run;
     d.hips.rotation.y = swing * 0.12 * run;
+  }
+
+  /**
+   * Turn Ice Cream: a giant cone on the road where the car was (the car hides
+   * inside), strawberry, vanilla and chocolate scoops with a cherry, drips
+   * running down and a puddle underneath.
+   */
+  private buildIceCream(h: Hit): void {
+    const car = h.car;
+    const scene = this.scene;
+    const m = this.iceCreamMats!;
+    const node = new TransformNode(`weaponHit_${car.id}`, scene);
+    h.node = node;
+    node.parent = car.pose;
+    node.position.y = -car.def.cogHeight;
+    // About as tall as a car is long (bigger for the big machines).
+    const s = 0.75 * Math.max(1, car.def.body.length / 4.2);
+    const put = (mesh: Mesh, mat: PBRMaterial, parent: TransformNode, y: number) => {
+      mesh.material = mat;
+      mesh.parent = parent;
+      mesh.position.y = y;
+      mesh.isPickable = false;
+      h.layers.push(mesh);
+      return mesh;
+    };
+    const coneH = 2.6 * s;
+    put(MeshBuilder.CreateCylinder(`iceCone_${car.id}`, { diameterTop: 1.9 * s, diameterBottom: 0.12 * s, height: coneH, tessellation: 18 }, scene), m.waffle, node, coneH / 2);
+    const scoops = new TransformNode(`iceScoops_${car.id}`, scene);
+    scoops.parent = node;
+    scoops.position.y = coneH;
+    put(MeshBuilder.CreateSphere(`iceStrawberry_${car.id}`, { diameter: 2.1 * s, segments: 14 }, scene), m.pink, scoops, 0.35 * s);
+    put(MeshBuilder.CreateSphere(`iceVanilla_${car.id}`, { diameter: 1.8 * s, segments: 14 }, scene), m.cream, scoops, 1.35 * s);
+    put(MeshBuilder.CreateSphere(`iceChocolate_${car.id}`, { diameter: 1.4 * s, segments: 12 }, scene), m.choc, scoops, 2.2 * s);
+    put(MeshBuilder.CreateSphere(`iceCherry_${car.id}`, { diameter: 0.4 * s, segments: 10 }, scene), m.cherry, scoops, 2.95 * s);
+    // Drips running down over the rim of the cone.
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + 0.3;
+      const drip = put(MeshBuilder.CreateSphere(`iceDrip_${car.id}`, { diameter: 0.32 * s, segments: 8 }, scene), i % 2 ? m.cream : m.pink, scoops, -(0.15 + (i % 3) * 0.12) * s);
+      drip.position.x = Math.cos(a) * 0.88 * s;
+      drip.position.z = Math.sin(a) * 0.88 * s;
+      drip.scaling.y = 1.8 + (i % 3) * 0.4;
+    }
+    // The melted puddle on the road (a disc facing up).
+    const puddle = put(MeshBuilder.CreateDisc(`icePuddle_${car.id}`, { radius: 1, tessellation: 28 }, scene), m.pink, node, 0.03);
+    puddle.rotation.x = Math.PI / 2;
+    puddle.scaling.set(0.01, 0.01, 1);
+    h.melt = { scoops, puddle };
+    node.scaling.setAll(0.01);
+  }
+
+  /**
+   * Turn Ice Cream: the car shrinks away as the cone pops up; the cone
+   * crawls along wobbling, its scoops sagging and the puddle spreading as it
+   * melts, until it turns back into the car.
+   */
+  private drawIceCream(h: Hit): void {
+    const car = h.car;
+    const k = Math.max(0, Math.min(1, h.t / ICE_CREAM_MORPH, (h.length - h.t) / ICE_CREAM_MORPH));
+    const root = car.visual.root;
+    root.setEnabled(k < 0.98);
+    root.scaling.setAll(Math.max(0.01, 1 - k));
+    const node = h.node!;
+    node.scaling.setAll(Math.max(0.01, k));
+    const melt = Math.min(1, h.t / h.length);
+    const { scoops, puddle } = h.melt!;
+    scoops.scaling.set(1 + melt * 0.18, 1 - melt * ICE_CREAM_SAG, 1 + melt * 0.18);
+    // It wobbles as it crawls.
+    const move = Math.min(1, Math.abs(car.vehicle.speed) / 2);
+    node.rotation.z = Math.sin(h.t * 5) * 0.06 * move;
+    node.rotation.x = Math.sin(h.t * 3.3) * 0.04 * move;
+    const r = PUDDLE_START + (PUDDLE_END - PUDDLE_START) * melt;
+    puddle.scaling.set(r, r, 1);
   }
 
   /** Food: a third of the speed the car would do here (but it keeps moving). */

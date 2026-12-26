@@ -4,13 +4,17 @@ import { findPaint } from "./Paints";
 import type { Vehicle } from "../physics/Vehicle";
 import { BodyFrame, buildBodyMesh, buildCabinMesh, buildRearLamp, buildSurfacePatch, endFaceZ, sideXAt } from "./CarBody";
 import { brakeDiscTexture, cabinTexture, grilleTexture, liveryTexture, plateTexture, signTexture, tireTexture, ventTexture } from "./CarTextures";
-import { HEAD_PATCH, NOSE_BAR, TAIL_LAYOUT, carLights, headlightTextures, taillightTextures } from "./CarLights";
+import { HEAD_PATCH, LAMP_RED, NOSE_BAR, TAIL_LAYOUT, carLights, headlightTextures, taillightTextures } from "./CarLights";
 import { factoryGlass } from "./Glass";
 import { rimFor } from "./Rims";
 import { findGlow, glowColorAt, type GlowDef } from "./Underglow";
 import { buildPartyParts } from "./PartyParts";
 import { buildTankParts } from "./TankParts";
 import { ROLLER_DRUM, TRACTOR_REAR, WORK_KINDS, buildWorkParts, type WorkContext, type WorkKind } from "./WorkParts";
+
+/** Tail-light glow: lights on (day and night) and braking */
+const TAIL_ON = 1.5;
+const TAIL_BRAKE = 3.2;
 
 /** Textures shared by every car in a scene. */
 interface SharedTextures {
@@ -470,10 +474,12 @@ export class CarVisual {
     const head = (this.headMat = lampMat(`head_${id}`, 0.4, 0.12));
     head.emissiveIntensity = 2.2;
     const tail = (this.tailMat = lampMat(`tail_${id}`, 0.1, 0.2));
-    tail.emissiveIntensity = 0.85;
-    const tailSolid = (this.tailSolidMat = pbr(scene, `tailSolid_${id}`, new Color3(0.25, 0.02, 0.02), 0.1, 0.2, true));
-    tailSolid.emissiveColor = new Color3(1, 0.09, 0.04);
-    tailSolid.emissiveIntensity = 0.85;
+    tail.emissiveIntensity = TAIL_ON;
+    // Tail lights glow in the car's own colour (red, blue, gold…).
+    const tailColor = Color3.FromHexString(lights.tailColor ?? LAMP_RED);
+    const tailSolid = (this.tailSolidMat = pbr(scene, `tailSolid_${id}`, tailColor.scale(0.25), 0.1, 0.2, true));
+    tailSolid.emissiveColor = tailColor;
+    tailSolid.emissiveIntensity = TAIL_ON;
     const plate = pbr(scene, `plate_${id}`, Color3.White(), 0, 0.5);
     plate.albedoTexture = plateTexture(scene, `SPQR ${String(100 + ((this.number * 37) % 900)).padStart(3, "0")}`);
     this.ownTextures.push(plate.albedoTexture);
@@ -542,7 +548,7 @@ export class CarVisual {
       const lamp = part(buildRearLamp(scene, f, `taillight_${id}`, side, lampBottom, lampTop, tl.inner, tl.wrap), tail);
       if (side === 1) {
         const md = lamp.metadata;
-        const t = taillightTextures(scene, lights.tail, md.lengthU, md.lengthV, md.corner);
+        const t = taillightTextures(scene, lights.tail, md.lengthU, md.lengthV, md.corner, lights.tailColor);
         tail.albedoTexture = t.albedo;
         tail.emissiveTexture = t.emissive;
       }
@@ -1456,7 +1462,7 @@ export class CarVisual {
   }
 
   private updateLamps(): void {
-    this.tailMat.emissiveIntensity = this.braking ? 2.6 : this.lightsOn ? 0.85 : 0.25;
+    this.tailMat.emissiveIntensity = this.braking ? TAIL_BRAKE : this.lightsOn ? TAIL_ON : 0.3;
     this.tailSolidMat.emissiveIntensity = this.tailMat.emissiveIntensity;
     this.headMat.emissiveIntensity = this.lightsOn ? 2.2 : 0.06;
     this.beam?.setEnabled(this.lightsOn && this.beam.visibility > 0);

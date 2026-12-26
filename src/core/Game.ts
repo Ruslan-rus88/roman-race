@@ -58,6 +58,7 @@ const WEAPON_HIT_TEXT: Record<WeaponId, (name: string) => string> = {
   backwards: (n) => `⏪ ${n} is going backwards!`,
   tornado: (n) => `🌀 ${n} is thrown into the river!`,
   rocket: (n) => `🚀 ${n} was hit by a rocket!`,
+  icecream: (n) => `🍦 ${n} is an ice cream now! It melts…`,
 };
 
 /** Online: another player's weapon hit you */
@@ -73,6 +74,7 @@ const HIT_BY_TEXT: Record<WeaponId, (shooter: string) => string> = {
   backwards: (n) => `⏪ ${n} sent you backwards!`,
   tornado: (n) => `🌀 ${n} threw you into the river!`,
   rocket: (n) => `🚀 ${n} hit you with a rocket!`,
+  icecream: (n) => `🍦 ${n} turned you into an ice cream!`,
 };
 
 export class Game {

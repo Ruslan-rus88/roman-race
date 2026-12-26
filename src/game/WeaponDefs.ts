@@ -1,6 +1,6 @@
 /** The weapons the player can take into a race (see Weapons.ts for what they do). */
 
-export type WeaponId = "fire" | "wind" | "food" | "ice" | "electro" | "dabcha" | "snow" | "human" | "backwards" | "tornado" | "rocket";
+export type WeaponId = "fire" | "wind" | "food" | "ice" | "electro" | "dabcha" | "snow" | "human" | "backwards" | "tornado" | "rocket" | "icecream";
 
 export interface WeaponDef {
   id: WeaponId;
@@ -23,7 +23,18 @@ export const WEAPONS: WeaponDef[] = [
   { id: "tornado", name: "Tornado", icon: "🌀", description: "A tornado catches the car ahead, lifts it high into the air and drops it in a river beside the road: it floats slowly back to the road for 12 s." },
   { id: "snow", name: "Snow Cannon", icon: "❄️", description: "The gRSport's own cannon fires a giant snowflake at the car ahead: it is buried under a heap of snow and stuck for 20 s.", car: "grsport" },
   { id: "rocket", name: "Rocket", icon: "🚀", description: "The Tank’s own cannon fires a rocket at the car ahead: a big explosion throws it in the air, and it is wrecked, burning and smoking, for 15 s.", car: "tank" },
+  { id: "icecream", name: "Turn Ice Cream", icon: "🍦", description: "The Ice Cream car's own weapon turns the car ahead into a giant ice cream cone that crawls along, melting. The further back you are, the longer it lasts: 10 s when you are 1st, 20 s when 2nd, 30 s when 3rd (up to 50 s), and 60 s when you are last.", car: "icecream" },
 ];
+
+/**
+ * Turn Ice Cream: how long the hit car stays an ice cream (s), from the
+ * thrower's place in a field of `field` cars: 10 s a place (at most 50 s),
+ * and 60 s from the last, the most of all.
+ */
+export function iceCreamTime(position: number, field: number): number {
+  if (field > 1 && position >= field) return 60;
+  return Math.min(50, 10 * Math.max(1, position));
+}
 
 /** The weapons that can be taken with a car: the common ones and the car's own. */
 export const weaponsFor = (carId: string): WeaponDef[] => WEAPONS.filter((w) => !w.car || w.car === carId);
