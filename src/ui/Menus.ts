@@ -8,6 +8,7 @@ import { xpForLevel } from "../save/SaveManager";
 import { button, el, escapeHtml, formatTime } from "./dom";
 import { stageX } from "./Rotate";
 import type { CarRule, RaceSetup, RoomInfo, RoomOptions, RoomSummary } from "../net/NetClient";
+import { credentialProblem, MIN_PASSWORD, type Account, type LoginChoice, type SyncStatus } from "../net/Account";
 import { BIND_ACTIONS, clearBinding, defaultBindings, keyLabel, rebind } from "../input/Bindings";
 import { WEAPONS, weaponFor, weaponsFor, type WeaponId } from "../game/WeaponDefs";
 import { CUSTOM_MAPS, getCustomMap, type CustomMapDef, type CustomMapId } from "../game/CustomMaps";
@@ -107,6 +108,17 @@ interface ChoiceSection {
   className?: string;
 }
 
+/** The account's sync status: on the main menu, and in full on the account screen */
+const SYNC_SHORT: Record<SyncStatus, string> = { guest: "", synced: "✓ synced", syncing: "syncing…", pending: "saving…", offline: "offline", expired: "log in again" };
+const SYNC_LONG: Record<SyncStatus, string> = {
+  guest: "",
+  synced: "✓ Your progress is saved to your account.",
+  syncing: "Syncing your progress…",
+  pending: "Your latest progress is about to be sent.",
+  offline: "The server can't be reached. Your progress is kept on this device and is sent when the connection is back.",
+  expired: "You were logged out on the server. Log in again: nothing played here is lost.",
+};
+
 const TIME_NAMES: Record<TimeOfDay, string> = { morning: "Morning", noon: "Noon", sunset: "Sunset", night: "Night" };
 
 export interface OnlineScreen {
@@ -133,11 +145,25 @@ export class Menus {
   /** Closes the open dialog (see dialog) */
   private closeDialog: (() => void) | null = null;
 
+  /** Redraws the account status on the current screen (main menu or account screen) */
+  private accountRefresh: (() => void) | null = null;
+
   constructor(
     private readonly root: HTMLElement,
     private readonly save: SaveManager,
     private readonly sound: () => void,
+    private readonly account: Account | null = null,
   ) {}
+
+  /** The account's status or user changed: show it. */
+  accountChanged(): void {
+    this.accountRefresh?.();
+  }
+
+  /** True while the main menu is on screen */
+  get onMainMenu(): boolean {
+    return !!this.screen?.classList.contains("main-menu");
+  }
 
   private show(node: HTMLElement): void {
     this.hide();
@@ -150,6 +176,7 @@ export class Menus {
     this.closeDialog?.();
     this.onHide?.();
     this.onHide = null;
+    this.accountRefresh = null;
     this.screen?.remove();
     this.screen = null;
   }
@@ -202,6 +229,8 @@ export class Menus {
     records: () => void;
     settings: () => void;
     credits: () => void;
+    /** Opens the account screen (none: no accounts) */
+    account?: () => void;
   }): void {
     const p = this.save.data.profile;
     const next = xpForLevel(p.level + 1);
@@ -220,7 +249,22 @@ export class Menus {
         <div class="xp"><div class="xp-bar" style="width:${frac * 100}%"></div></div>
         <div class="profile-row small"><span>${p.races} races · ${p.wins} wins</span><span>${this.save.totalStars} ★</span></div>
       </div>
-      <div class="version">v1.0 · Progress saved in this browser</div>`;
+      <div class="version"></div>`;
+    const card = s.querySelector(".profile-card")!;
+    const version = s.querySelector<HTMLElement>(".version")!;
+    let refresh: (() => void) | null = null;
+    if (actions.account) {
+      const chip = button("", actions.account, "account-chip");
+      card.appendChild(chip);
+      refresh = () => {
+        const a = this.account;
+        const name = a?.username;
+        chip.innerHTML = name ? `👤 <b>${escapeHtml(name)}</b> · ${escapeHtml(SYNC_SHORT[a!.status])}` : "👤 Log in · keep progress on every device";
+        chip.classList.toggle("warn", !!a && (a.status === "expired" || a.status === "offline"));
+        version.textContent = `v1.0 · ${name ? `Progress saved to ${name}'s account` : "Progress saved in this browser"}`;
+      };
+      refresh();
+    } else version.textContent = "v1.0 · Progress saved in this browser";
     const col = s.querySelector(".menu-col")!;
     col.append(
       button("Career", actions.career, "btn primary"),
@@ -235,6 +279,8 @@ export class Menus {
       button("Credits", actions.credits, "btn ghost"),
     );
     this.show(s);
+    // After show(): showing a screen clears the previous one's refresh.
+    this.accountRefresh = refresh;
   }
 
   // ------------------------------------------------------------------ Multiplayer
@@ -1583,6 +1629,162 @@ export class Menus {
       </div><div class="menu-row"></div>`;
     s.querySelector(".menu-row")!.append(button("Back", onBack, "btn"));
     this.show(s);
+  }
+
+  // ------------------------------------------------------------------ Account
+  /** Log in, make an account, or (logged in) see the sync status and log out. */
+  showAccount(onBack: () => void): void {
+    const a = this.account;
+    if (!a) return onBack();
+    const s = el("div", "screen settings account");
+    s.innerHTML = `<h2>Account</h2>
+      <div class="panel account-box"></div>
+      <div class="online-status account-status" role="status"></div>
+      <div class="menu-row foot"></div>`;
+    const box = s.querySelector<HTMLElement>(".account-box")!;
+    const statusEl = s.querySelector<HTMLElement>(".account-status")!;
+    const status = (text: string, error = false) => {
+      statusEl.textContent = text;
+      statusEl.classList.toggle("error", error);
+    };
+    let mode: "login" | "register" = "login";
+    let typedName = "";
+    let busy = false;
+    /** Runs an account call with the buttons off; shows `done` (or what the call returns) or the error. */
+    const run = async (work: () => Promise<string | void>, done: string) => {
+      if (busy) return;
+      busy = true;
+      box.querySelectorAll("button, input").forEach((b) => ((b as HTMLButtonElement).disabled = true));
+      status("Talking to the server…");
+      try {
+        const said = await work();
+        render();
+        status(said ?? done);
+      } catch (e) {
+        render();
+        status((e as Error).message || "Something went wrong", true);
+      } finally {
+        busy = false;
+      }
+    };
+
+    /** This device has guest progress and the account has its own: which to play with? */
+    const choose = (name: string) =>
+      new Promise<LoginChoice>((resolve) => {
+        const c = el("div", "account-choice");
+        c.innerHTML = `<div class="panel"><h3>This device has progress too</h3>
+          <p>${escapeHtml(name)}'s account has its own progress. What about the progress played here without an account?</p>
+          <div class="account-choice-buttons"></div></div>`;
+        const pickBtn = (label: string, sub: string, v: LoginChoice, cls: string) => {
+          const b = button("", () => {
+            c.remove();
+            resolve(v);
+          }, cls);
+          b.innerHTML = `${escapeHtml(label)}<small>${escapeHtml(sub)}</small>`;
+          return b;
+        };
+        c.querySelector(".account-choice-buttons")!.append(
+          pickBtn(`Play with ${name}'s progress`, "This device's progress is kept aside and comes back when you log out", "account", "btn primary"),
+          pickBtn(`Add it to ${name}`, "The cars, upgrades, stars and records of both are kept", "merge", "btn"),
+        );
+        c.querySelectorAll("button").forEach((b) => b.addEventListener("click", this.sound));
+        s.appendChild(c);
+      });
+
+    const form = (fixedName: string | null) => {
+      const f = el("form", "settings-grid one account-form");
+      f.innerHTML = `
+        ${fixedName ? "" : `<div class="opts account-mode"></div>`}
+        <label>Username<input type="text" name="username" maxlength="16" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="3 to 16 letters, digits or _"></label>
+        <label>Password<input type="password" name="password" maxlength="64" placeholder="at least ${MIN_PASSWORD} characters"></label>
+        <div class="menu-row account-submit"></div>`;
+      const user = f.querySelector<HTMLInputElement>('[name="username"]')!;
+      const pass = f.querySelector<HTMLInputElement>('[name="password"]')!;
+      pass.autocomplete = mode === "register" ? "new-password" : "current-password";
+      if (fixedName) {
+        user.value = fixedName;
+        user.readOnly = true;
+      } else {
+        user.value = typedName;
+        user.addEventListener("input", () => (typedName = user.value));
+      }
+      if (!fixedName) {
+        const modeBox = f.querySelector<HTMLElement>(".account-mode")!;
+        const renderMode = () =>
+          this.renderOpts<"login" | "register">(modeBox, [{ id: "login", label: "Log in" }, { id: "register", label: "New account" }], () => mode, (v) => {
+            mode = v;
+            render();
+            status("");
+          }, () => undefined);
+        renderMode();
+      }
+      const submit = () => {
+        const name = user.value.trim();
+        const problem = mode === "register" ? credentialProblem(name, pass.value) : !name || !pass.value ? "Type your username and password" : null;
+        if (problem) return status(problem, true);
+        if (mode === "register") void run(() => a.register(name, pass.value), `Account ${name} made. Your progress is saved to it.`);
+        else void run(() => a.login(name, pass.value, choose), "Logged in. Your progress is synced.");
+      };
+      f.addEventListener("submit", (e) => {
+        e.preventDefault();
+        submit();
+      });
+      const go = button(mode === "register" && !fixedName ? "Create account" : "Log in", () => undefined, "btn primary");
+      go.type = "submit";
+      f.querySelector(".account-submit")!.append(go);
+      return f;
+    };
+
+    const render = () => {
+      box.innerHTML = "";
+      const name = a.username;
+      if (!name) {
+        const p = el("p", "hint");
+        p.textContent =
+          mode === "register"
+            ? "Pick a username no one has yet. The progress on this device goes into the new account."
+            : "Without an account your progress stays in this browser. With one, it is the same on every device where you log in.";
+        box.append(p, form(null));
+        this.accountRefresh = null;
+        return;
+      }
+      const head = el("div", "account-head");
+      head.innerHTML = `<div class="account-name">👤 ${escapeHtml(name)}</div><div class="account-sync"></div>`;
+      const sync = head.querySelector<HTMLElement>(".account-sync")!;
+      const tools = el("div", "menu-row account-tools");
+      const expired = a.status === "expired";
+      if (!expired) tools.append(button("Sync now", () => void run(() => a.sync(), ""), "btn small"));
+      tools.append(
+        button("Log out", () =>
+          void run(async () => {
+            await a.sync();
+            if (a.unsent && !confirm(`Your latest progress has not reached the server yet (no connection). If you log out now, it is lost. Log out anyway?`)) return "";
+            await a.logout();
+          }, "Logged out. You are playing as a guest."), "btn small danger"),
+      );
+      box.append(head);
+      if (expired) {
+        mode = "login";
+        box.append(form(name));
+      } else {
+        const p = el("p", "hint");
+        p.textContent = `Log in as ${name} on another phone, tablet or computer to go on with the same cars, credits and career there.`;
+        box.append(p);
+      }
+      box.append(tools);
+      box.querySelectorAll("button").forEach((b) => b.addEventListener("click", this.sound));
+      this.accountRefresh = () => {
+        sync.textContent = SYNC_LONG[a.status];
+        sync.classList.toggle("error", a.status === "offline" || a.status === "expired");
+        // Became expired (or not) while on the screen: redraw.
+        if ((a.status === "expired") !== expired && !busy) render();
+      };
+      this.accountRefresh();
+    };
+
+    s.querySelector(".foot")!.append(button("Back", onBack, "btn"));
+    this.show(s);
+    render();
   }
 
   // ------------------------------------------------------------------ Settings

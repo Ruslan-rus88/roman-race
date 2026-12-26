@@ -33,3 +33,36 @@ checks that each window shows the other car where it really is.
 - Generate a domain; the game then connects with `wss://<domain>`.
 - Build the game with that address:
   `VITE_MP_SERVER=wss://<domain> npm run build`.
+
+## Accounts
+
+The same server keeps player accounts, so progress follows a player to every
+device ([accounts.ts](accounts.ts)). Playing without an account works as before.
+
+- A username is 3 to 16 letters, digits or `_`, unique whatever its case.
+  A password has at least 4 characters (a 4-digit PIN works). Passwords are
+  stored as salted scrypt hashes.
+- HTTP on the same port: `POST /api/register`, `POST /api/login`,
+  `POST /api/logout`, `GET /api/save`, `PUT /api/save`. Only the game's own
+  sites may call it from a browser (the same origins as the WebSocket).
+- The server stores the save the game sends, with a revision number. An upload
+  made from an old revision is answered with the server's copy, and the game
+  merges the two (`src/save/SaveSync.ts`) and sends again.
+- Wrong passwords are limited to 10 a minute per address, new accounts to 10
+  an hour.
+
+Storage: Postgres when `DATABASE_URL` is set, else memory (local play and the
+tests; accounts are lost when the server stops).
+
+`node tools/account-test.mjs` runs the whole flow in two headless browsers
+(make an account, log in on a second "device", sync, log out).
+`TEST_DATABASE_URL=postgres://… npm test` also runs the store tests on a real
+Postgres.
+
+### Database on Railway
+
+1. In the Railway project: **+ New → Database → PostgreSQL**.
+2. In the `roman-race` service, **Variables → New variable**:
+   `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (Railway's private network).
+3. Redeploy. The log says `accounts in Postgres`; the server makes its
+   tables itself. Railway's **Data** tab shows the `users` table.

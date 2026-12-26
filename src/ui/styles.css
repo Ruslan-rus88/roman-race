@@ -839,3 +839,27 @@ input[type="range"] { accent-color: var(--gold); }
   .choice-desc { font-size: 12px; }
   .pick-img { width: 96px; }
 }
+
+/* ---------- Account (log in to keep progress on every device) */
+.account-chip {
+  display: block; width: 100%; margin-top: 8px; padding: 6px 8px; font: inherit; font-size: 13px; text-align: left;
+  color: var(--muted); background: rgba(255, 255, 255, 0.06); border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+}
+.account-chip b { color: var(--ink); }
+.account-chip:hover, .account-chip:focus-visible { border-color: var(--gold); color: var(--ink); outline: none; }
+.account-chip.warn { border-color: #e06a5a; }
+.account-box { width: min(460px, 100%); display: flex; flex-direction: column; gap: 10px; }
+.account-box .hint { text-align: center; }
+.account-form { width: 100%; }
+.account-form .account-mode { justify-content: center; }
+.account-form .account-submit { justify-content: center; }
+.account-head { text-align: center; }
+.account-name { font-size: 22px; font-weight: 700; color: var(--gold); }
+.account-sync { color: var(--muted); margin-top: 4px; }
+.account-sync.error { color: #ffb3a8; }
+.account-tools { justify-content: center; }
+.account-status { text-align: center; }
+.account-choice { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.6); z-index: 5; }
+.account-choice .panel { width: min(520px, 100%); text-align: center; }
+.account-choice-buttons { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.account-choice-buttons small { display: block; font-weight: 400; font-size: 13px; opacity: 0.8; margin-top: 3px; }

@@ -257,6 +257,8 @@ export class SaveManager {
   data: SaveData;
   /** Set when the main save was corrupted and the backup (or a new save) was used */
   recoveredFrom: "none" | "backup" | "new" = "none";
+  /** Called after each save is written (the account sends it to the server) */
+  onSaved: (() => void) | null = null;
 
   constructor(
     private readonly store: KeyValueStore,
@@ -300,6 +302,7 @@ export class SaveManager {
       try {
         if (prev) this.store.setItem(BACKUP_KEY, prev);
         this.store.setItem(SAVE_KEY, text);
+        this.onSaved?.();
         return true;
       } catch (e) {
         // Storage full: drop the oldest ghost laps and try again.

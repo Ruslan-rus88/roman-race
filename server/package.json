@@ -12,10 +12,12 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "pg": "^8.23.1",
     "ws": "^8.23.3"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
     "typescript": "^7.0.2"
   }

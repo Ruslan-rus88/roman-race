@@ -29,6 +29,7 @@ import { keyLabel } from "../input/Bindings";
 import { FULL_UPGRADES } from "../vehicles/Upgrades";
 import { NetClient, serverUrl, type PlayerInfo, type PlayerJoin, type RaceSetup, type RoomInfo } from "../net/NetClient";
 import type { LobbyScreen, OnlineScreen } from "../ui/Menus";
+import { Account } from "../net/Account";
 
 type State = "boot" | "menu" | "loading" | "race" | "paused" | "results" | "replay";
 
@@ -107,6 +108,8 @@ export class Game {
   private replay: ReplayPlayer | null = null;
   private replayTick: (() => void) | null = null;
   private wakeLock: { release: () => Promise<void> } | null = null;
+  /** The player's account (progress kept on the server), when logged in */
+  private readonly account: Account;
   private building = false;
   /** Multiplayer: the server connection, and the screen showing it (if one is open) */
   private net: NetClient | null = null;
@@ -124,6 +127,10 @@ export class Game {
   ) {
     const store = window.localStorage;
     this.save = new SaveManager(store, isMobileDevice());
+    this.account = new Account(store, this.save, isMobileDevice());
+    // The account's progress may arrive from the server: not in the middle of a race.
+    this.account.canReplace = () => this.state === "menu" || this.state === "boot";
+    this.account.onReplaced = () => this.progressReplaced();
     const pr = this.save.data.progress;
     const g = this.save.data.garage;
     if (!g.owned.includes(g.selected)) g.selected = g.owned[0];
@@ -154,7 +161,8 @@ export class Game {
     bootStage("graphics");
     this.engine = new Engine(this.canvas, true, { stencil: true, preserveDrawingBuffer: false, powerPreference: "high-performance", antialias: false }, false);
     this.engine.enableOfflineSupport = false;
-    this.menus = new Menus(this.uiRoot, this.save, () => this.audio.click());
+    this.menus = new Menus(this.uiRoot, this.save, () => this.audio.click(), this.account);
+    this.account.onChange = () => this.menus.accountChanged();
     this.menus.showLoading("Starting engines");
     this.menus.setLoading(0.02, "Loading physics engine");
     this.engine.onContextLostObservable.add(() => showBanner("The graphics memory was reset by the device. If the screen stays black, reload the page.", "error"));
@@ -194,10 +202,14 @@ export class Game {
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         this.save.save();
+        this.account.flush();
         if (this.state === "race") this.togglePause();
       }
     });
-    window.addEventListener("pagehide", () => this.save.save());
+    window.addEventListener("pagehide", () => {
+      this.save.save();
+      this.account.flush();
+    });
 
     await this.ensureWorld(this.setup.trackKey, this.setup.timeOfDay);
     this.showMenu();
@@ -384,6 +396,8 @@ export class Game {
     if (!this.showcaseCar || this.setup.carId !== g.selected) this.previewCar(g.selected);
     this.input.setTouchVisible(false);
     this.audio.playMusic("menu");
+    // Back in the menus: send what was played, and get what other devices played.
+    this.account.refresh();
     this.menus.showMain({
       career: () => this.showCareer(),
       race: () => this.showSetup("quick"),
@@ -395,7 +409,25 @@ export class Game {
       records: () => this.menus.showRecords(() => this.showMenu()),
       settings: () => this.showSettings(() => this.showMenu()),
       credits: () => this.menus.showCredits(() => this.showMenu()),
+      account: () => this.menus.showAccount(() => this.showMenu()),
     });
+  }
+
+  /** The progress was replaced (logged in or out, or another device's progress arrived): show the new one. */
+  private progressReplaced(): void {
+    const d = this.save.data;
+    const g = d.garage;
+    if (!g.owned.includes(g.selected)) g.selected = g.owned[0];
+    this.setup.difficulty = d.progress.lastDifficulty;
+    this.setup.laps = d.progress.lastLaps;
+    this.setup.opponents = d.progress.lastOpponents;
+    if (this.state !== "menu") {
+      this.setup.carId = g.selected;
+      this.setup.paint = g.paint[g.selected] ?? getCar(g.selected).colors.paint;
+      return;
+    }
+    this.previewCar(g.selected);
+    if (this.menus.onMainMenu) this.showMenu();
   }
 
   private showSetup(kind: SetupKind): void {

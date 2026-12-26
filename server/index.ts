@@ -1,10 +1,12 @@
 // Roman Race multiplayer server: rooms with a join code, and a relay of each
 // player's car state to the others. No physics runs here: every player
 // simulates their own car and shows the others from what they send.
+// It also keeps player accounts and their progress (accounts.ts, under /api/).
 //
 // Run: node server/index.ts   (Node 22.18+ runs TypeScript directly)
 // PORT sets the port (default 8080). ALLOWED_ORIGINS (comma-separated) adds
 // web addresses the game may be served from, besides DEFAULT_ORIGINS.
+// DATABASE_URL (Postgres) keeps the accounts; without it they live in memory.
 //
 // The address of this server is public (every player's browser connects to
 // it), so it protects itself: only the game's own sites may connect from a
@@ -16,6 +18,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { CarRule, CarSnapshot, ClientMsg, NetWeapon, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo, RoomSummary, ServerMsg } from "./protocol.ts";
+import { accountApi, memoryStore, postgresStore, type AccountLimits, type AccountStore } from "./accounts.ts";
 
 /** Web pages allowed to connect (a browser always says where it comes from; other programs can say anything) */
 export const DEFAULT_ORIGINS: (string | RegExp)[] = [
@@ -198,7 +201,13 @@ function cleanSetup(s: unknown): RaceSetup | null {
   return { trackKey, laps: Math.max(1, Math.min(20, laps)), timeOfDay: o.timeOfDay as RaceSetup["timeOfDay"], weather: o.weather as RaceSetup["weather"] };
 }
 
-export function startServer(port: number, limits: Partial<Limits> = {}): Promise<{ server: Server; close: () => Promise<void> }> {
+export interface ServerOptions {
+  /** Where accounts are kept (default: memory) */
+  store?: AccountStore;
+  accountLimits?: Partial<AccountLimits>;
+}
+
+export function startServer(port: number, limits: Partial<Limits> = {}, opts: ServerOptions = {}): Promise<{ server: Server; close: () => Promise<void> }> {
   const lim: Limits = { ...DEFAULT_LIMITS, ...limits };
   const extra = (process.env.ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   const origins = [...lim.origins, ...extra];
@@ -209,14 +218,18 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
   /** Wrong room codes per address in the current minute */
   const failedJoins = new Map<string, { n: number; since: number }>();
 
-  const http = createServer((_req, res) => {
-    // Health check (Railway) and a sign of life in a browser.
-    res.writeHead(200, { "content-type": "text/plain" });
-    res.end(`Roman Race multiplayer server: ${rooms.size} room(s)\n`);
-  });
   const allowedOrigin = (origin: string | undefined) =>
     // No origin: not a browser (a test, a script). Those can claim any origin anyway.
     !origin || origins.some((o) => (typeof o === "string" ? o === origin : o.test(origin)));
+  const api = accountApi(opts.store ?? memoryStore(), { allowedOrigin, clientIp, limits: opts.accountLimits, log });
+  const http = createServer((req, res) => {
+    void api.handle(req, res).then((done) => {
+      if (done) return;
+      // Health check (Railway) and a sign of life in a browser.
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end(`Roman Race multiplayer server: ${rooms.size} room(s)\n`);
+    });
+  });
   const wss = new WebSocketServer({
     server: http,
     maxPayload: 8 * 1024,
@@ -501,6 +514,7 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
         close: () =>
           new Promise<void>((done) => {
             clearInterval(heartbeat);
+            api.close();
             for (const r of rooms.values()) if (r.loadTimer) clearTimeout(r.loadTimer);
             for (const ws of wss.clients) ws.terminate();
             wss.close();
@@ -514,5 +528,9 @@ export function startServer(port: number, limits: Partial<Limits> = {}): Promise
 // Started directly (not imported by a test)?
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT) || 8080;
-  void startServer(port).then(() => console.log(`Roman Race multiplayer server on port ${port}`));
+  const db = process.env.DATABASE_URL;
+  if (!db) console.log("No DATABASE_URL: accounts are kept in memory only (lost when the server stops)");
+  void (db ? postgresStore(db) : Promise.resolve(memoryStore()))
+    .then((store) => startServer(port, {}, { store }))
+    .then(() => console.log(`Roman Race server on port ${port}${db ? " (accounts in Postgres)" : ""}`));
 }
