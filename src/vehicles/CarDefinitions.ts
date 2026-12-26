@@ -100,6 +100,85 @@ export interface CarDef {
   slogan?: string;
 }
 
+interface HypercarSpec {
+  id: string;
+  name: string;
+  tagline: string;
+  stars: number;
+  unlockLevel: number;
+  price: number;
+  /** Peak torque (Nm): the curve has the shape of the Vulcano's */
+  peakNm: number;
+  /** Data card figures; the gearing is set from the top speed */
+  topKmh: number;
+  zeroTo100: number;
+  /** Tire grip: more for more stars (quicker off the line, faster in the corners) */
+  mu: number;
+  mass: number;
+  colors: CarDef["colors"];
+  livery: BodyShape["livery"];
+  raceNumber?: number;
+}
+
+/**
+ * An all-wheel-drive hypercar of more than 5 stars, built on the Vulcano:
+ * more torque, taller gearing, a little lighter. Player only.
+ */
+function hypercar(o: HypercarSpec): CarDef {
+  const T = o.peakNm;
+  // Top gear runs out of revs about 8 % above the top speed (redline 8800, wheel 0.36 m, top gear 0.82).
+  const finalDrive = Math.round(((8800 * 2 * Math.PI) / 60 * 0.36 / (0.82 * 1.08 * (o.topKmh / 3.6))) * 100) / 100;
+  return {
+    id: o.id,
+    name: o.name,
+    tagline: o.tagline,
+    carClass: "S",
+    drive: "AWD",
+    mass: o.mass,
+    frontWeight: 0.44,
+    cogHeight: 0.41,
+    wheelbase: 2.74,
+    track: 1.72,
+    wheelRadius: 0.36,
+    wheelWidth: 0.33,
+    maxSteer: 0.55,
+    suspension: { restLength: 0.26, springFront: 84000, springRear: 92000, damperBump: 4800, damperRebound: 6300, antiRollFront: 25000, antiRollRear: 17000 },
+    tires: { mu: o.mu, rearLateral: 0.99 },
+    aero: { cdA: 0.82, clA: 1.5, frontBalance: 0.42 },
+    brakes: { torque: 2700 + T * 0.6, frontBias: 0.6, handbrakeTorque: 3400 },
+    engine: {
+      idleRpm: 1000,
+      redlineRpm: 8800,
+      torqueCurve: [[1000, T * 0.49], [3000, T * 0.83], [5000, T * 0.97], [7000, T], [8200, T * 0.9], [9000, T * 0.77]],
+      engineBrakeNm: 120 + T * 0.04,
+    },
+    gearbox: { ratios: [3.1, 2.2, 1.7, 1.36, 1.13, 0.96, 0.82], reverse: 3.0, finalDrive, shiftTime: 0.05, efficiency: 0.9 },
+    body: {
+      length: 4.7,
+      width: 1.96,
+      rideHeight: 0.1,
+      top: [[0, 0.62], [0.03, 0.9], [0.12, 0.95], [0.3, 0.95], [0.45, 0.9], [0.6, 0.78], [0.75, 0.66], [0.88, 0.56], [0.96, 0.47], [1, 0.38]],
+      plan: [[0, 0.86], [0.05, 0.97], [0.2, 1], [0.45, 0.92], [0.7, 0.95], [0.9, 0.92], [0.97, 0.84], [1, 0.66]],
+      flare: 0.07,
+      fenderRise: 0.08,
+      tumblehome: 0.13,
+      cabin: { start: 0.32, end: 0.76, roofStart: 0.44, roofEnd: 0.56, roofHeight: 1.12, width: 0.74 },
+      wing: "gt",
+      hoodVents: true,
+      exhausts: 4,
+      livery: o.livery,
+    },
+    colors: o.colors,
+    stats: { topSpeedKmh: o.topKmh, zeroTo100: o.zeroTo100 },
+    cylinders: 12,
+    price: o.price,
+    unlockLevel: o.unlockLevel,
+    playerOnly: true,
+    stars: o.stars,
+    raceNumber: o.raceNumber,
+  };
+}
+
 export const CARS: CarDef[] = [
   {
     id: "gladius",
@@ -1077,6 +1156,44 @@ export const CARS: CarDef[] = [
     stars: 7 / 3,
     slogan: "You are in the ocean",
   },
+  // ---- Star cars above 5 stars: each opens at a high level. The 10-star
+  // cars are the fastest in Roman Race, and Giove is the fastest of all.
+  hypercar({
+    id: "fulmen", name: "Fulmen", stars: 6, unlockLevel: 20, price: 200000,
+    tagline: "Six stars of lightning: an all-wheel-drive hypercar that strikes before you hear it.",
+    peakNm: 750, topKmh: 360, zeroTo100: 2.3, mu: 1.3, mass: 1420,
+    colors: { paint: "#f5c400", accent: "#141414", rim: "#1c1c1e", caliper: "#141414" }, livery: "slash",
+  }),
+  hypercar({
+    id: "tempesta", name: "Tempesta", stars: 7, unlockLevel: 30, price: 300000,
+    tagline: "Seven stars: a storm on wheels, grey as thunderclouds with ice-blue lightning.",
+    peakNm: 880, topKmh: 380, zeroTo100: 2.2, mu: 1.34, mass: 1400,
+    colors: { paint: "#4a5d73", accent: "#9be7ff", rim: "#9a9ea3", caliper: "#9be7ff" }, livery: "stripes",
+  }),
+  hypercar({
+    id: "cometa", name: "Cometa", stars: 8, unlockLevel: 40, price: 450000,
+    tagline: "Eight stars: white as a comet, with a blue tail of fire behind it.",
+    peakNm: 1020, topKmh: 400, zeroTo100: 2.1, mu: 1.38, mass: 1390,
+    colors: { paint: "#eef1f5", accent: "#1e88e5", rim: "#1c1c1e", caliper: "#1e88e5" }, livery: "band",
+  }),
+  hypercar({
+    id: "fenice", name: "Fenice", stars: 9, unlockLevel: 60, price: 650000,
+    tagline: "Nine stars: the phoenix, wrapped in flames, rising from the ashes of everyone behind it.",
+    peakNm: 1190, topKmh: 420, zeroTo100: 2.0, mu: 1.42, mass: 1380,
+    colors: { paint: "#d84315", accent: "#ffc107", rim: "#ffc107", caliper: "#ffc107" }, livery: "flames",
+  }),
+  hypercar({
+    id: "mercurio", name: "Mercurio", stars: 10, unlockLevel: 80, price: 900000,
+    tagline: "Ten stars: named for the winged messenger of the gods. The most powerful speed in Roman Race.",
+    peakNm: 1370, topKmh: 440, zeroTo100: 2.0, mu: 1.46, mass: 1360,
+    colors: { paint: "#c0c6cc", accent: "#1565c0", rim: "#1c1c1e", caliper: "#1565c0" }, livery: "stripes",
+  }),
+  hypercar({
+    id: "giove", name: "Giove", stars: 10, unlockLevel: 90, price: 1200000,
+    tagline: "Ten stars and the king of the gods: royal purple and gold, the fastest car in Roman Race.",
+    peakNm: 1565, topKmh: 460, zeroTo100: 1.9, mu: 1.5, mass: 1350,
+    colors: { paint: "#4a148c", accent: "#ffd54f", rim: "#ffd54f", caliper: "#ffd54f" }, livery: "band", raceNumber: 1,
+  }),
 ];
 
 const CLASS_ORDER: CarClass[] = ["D", "C", "B", "A", "S"];

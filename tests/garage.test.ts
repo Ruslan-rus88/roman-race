@@ -189,15 +189,31 @@ describe("garage rims", () => {
 });
 
 describe("star rating", () => {
-  it("rates every car from 1 to 5 stars in half steps", () => {
+  it("rates every car from 1 to 5 stars in half steps (star cars: their own rating, up to 10)", () => {
     for (const car of CARS) {
       const r = starRating(car);
       expect(r).toBeGreaterThanOrEqual(1);
-      expect(r).toBeLessThanOrEqual(5);
-      // Cars with their own fixed rating (Ocean: 2⅓) keep it.
+      expect(r).toBeLessThanOrEqual(car.stars === undefined ? 5 : 10);
+      // Cars with their own fixed rating (Ocean: 2⅓, the star cars 6–10) keep it.
       if (car.stars !== undefined) expect(r).toBe(car.stars);
       else expect(r * 2).toBe(Math.round(r * 2));
     }
+  });
+
+  it("opens 6 stars at level 20, 7 at 30, 8 at 40, 9 at 60 and 10 at 80 and 90, each faster than the last", () => {
+    const table: [string, number, number][] = [["fulmen", 6, 20], ["tempesta", 7, 30], ["cometa", 8, 40], ["fenice", 9, 60], ["mercurio", 10, 80], ["giove", 10, 90]];
+    let lastTop = getCar("vulcano").stats.topSpeedKmh;
+    for (const [id, stars, level] of table) {
+      const car = getCar(id);
+      expect(car.id).toBe(id);
+      expect(starRating(car)).toBe(stars);
+      expect(car.unlockLevel).toBe(level);
+      expect(car.playerOnly).toBe(true);
+      expect(car.stats.topSpeedKmh).toBeGreaterThan(lastTop);
+      lastTop = car.stats.topSpeedKmh;
+    }
+    // Giove is the fastest car of all.
+    expect(Math.max(...CARS.map((c) => c.stats.topSpeedKmh))).toBe(getCar("giove").stats.topSpeedKmh);
   });
 
   it("gives Ocean 2⅓ stars, a 150 ¢ price and its door lettering; upgrades add to its stars", () => {

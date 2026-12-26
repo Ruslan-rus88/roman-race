@@ -1814,9 +1814,14 @@ function statBar(label: string, value: number, text: string): string {
   return `<div class="stat"><span>${label}</span><div class="bar"><div style="width:${Math.round(Math.max(0.05, Math.min(1, value)) * 100)}%"></div></div><b>${text}</b></div>`;
 }
 
-/** Five stars in half steps (the gold part is clipped to the rating). */
+/**
+ * Five stars (the gold part is clipped to the rating); the star cars above 5
+ * show as many stars as they have, up to 10.
+ */
 function rating(r: number): string {
-  return `<span class="rating" role="img" aria-label="${Math.round(r * 10) / 10} of 5 stars"><span>★★★★★</span><span class="rating-on" style="width:${(r / 5) * 100}%">★★★★★</span></span>`;
+  const n = Math.max(5, Math.ceil(r - 1e-6));
+  const row = "★".repeat(n);
+  return `<span class="rating" role="img" aria-label="${Math.round(r * 10) / 10} stars"><span>${row}</span><span class="rating-on" style="width:${(r / n) * 100}%">${row}</span></span>`;
 }
 
 /** Garage "Details": the full specification sheet. */

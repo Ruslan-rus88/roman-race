@@ -76,10 +76,12 @@ function piStars(def: CarDef): number {
 }
 
 /**
- * Star rating (1–5) shown in the Garage: from the performance index in half
- * stars, or a car's own fixed rating (e.g. 2⅓) plus what its upgrades add.
+ * Star rating shown in the Garage: from the performance index in half stars
+ * (1–5), or a car's own fixed rating (e.g. 2⅓, or 6 to 10 for the star
+ * cars) plus what its upgrades add.
  */
+export const MAX_STARS = 10;
 export function starRating(def: CarDef): number {
   if (def.stars === undefined) return piStars(def);
-  return Math.max(1, Math.min(5, def.stars + Math.max(0, piStars(def) - piStars(getCar(def.id)))));
+  return Math.max(1, Math.min(MAX_STARS, def.stars + Math.max(0, piStars(def) - piStars(getCar(def.id)))));
 }
