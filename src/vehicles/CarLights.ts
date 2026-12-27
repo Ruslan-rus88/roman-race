@@ -608,16 +608,18 @@ const TAILS: Record<TailStyle, Design> = {
     },
   },
   // Slim lamp, one strong LED line (joined across the car by the light bar).
-  // Gold Car: a thin LED bar out to an arrow head pointing outwards, in a
-  // smoked housing, carried on round the corner.
+  // Gold Car: a "Y" on its side: a thin LED bar out from the middle that
+  // forks near the corner, one arm up and one down, in a smoked housing.
   arrow: {
     outline: (c, p) =>
       roundPoly(c, [[0, p.H * 0.7], [p.corner * 0.6, p.H * 0.97], [p.corner, p.H * 0.97], [p.L, p.H * 0.72], [p.L, p.H * 0.3], [p.corner, p.H * 0.04], [p.corner * 0.6, p.H * 0.04], [0, p.H * 0.34]], 0.012),
     draw: (p) => {
       const y = p.H * 0.52;
-      p.led([[0.04, y], [p.corner * 0.84, y]], 0.016);
-      p.led([[p.corner * 0.6, p.H * 0.88], [p.corner * 0.97, y], [p.corner * 0.6, p.H * 0.16]], 0.016);
-      p.led([[p.corner * 0.97, y], [p.L - 0.02, y]], 0.012);
+      const fork = p.corner * 0.74;
+      p.led([[0.04, y], [fork, y]], 0.016);
+      p.led([[fork, y], [p.corner * 0.95, p.H * 0.86]], 0.014);
+      p.led([[fork, y], [p.corner * 0.95, p.H * 0.18]], 0.014);
+      p.led([[p.corner * 0.95, p.H * 0.86], [p.L - 0.03, p.H * 0.66]], 0.01);
     },
   },
   bar: {

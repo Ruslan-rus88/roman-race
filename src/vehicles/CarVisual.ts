@@ -554,7 +554,8 @@ export class CarVisual {
     // Tail lamps: lenses just under the rear shoulder that wrap around the
     // corners onto the sides; the design decides their size and shape.
     const tl = TAIL_LAYOUT[lights.tail];
-    const lampTop = f.topAt(0, 1) - 0.07;
+    // Gold Car: the lights right at the top of the tail, under the deck.
+    const lampTop = f.topAt(0, 1) - (def.turbo ? 0.035 : 0.07);
     const lampBottom = Math.max(f.bottom(0) + 0.12, lampTop - tl.height);
     for (const side of [1, -1] as const) {
       const lamp = part(buildRearLamp(scene, f, `taillight_${id}`, side, lampBottom, lampTop, tl.inner, tl.wrap), tail);
@@ -628,32 +629,37 @@ export class CarVisual {
     else part(plateR, plate);
     const rearW = f.halfWidth(0.01) * 2;
     const diffZ = endFaceZ(f, rb + 0.04, -1) + 0.07;
+    // Gold Car: a big carbon diffuser low under the turbines, with six tall fins.
+    const turbo = def.turbo ? 1 : 0;
     if (sporty) {
-      const diff = MeshBuilder.CreateBox(`diffuser_${id}`, { width: rearW * 0.86, height: 0.08, depth: 0.22 }, scene);
-      diff.position.set(0, f.groundY + rb + 0.02, diffZ);
+      const diff = MeshBuilder.CreateBox(`diffuser_${id}`, { width: rearW * (0.86 + turbo * 0.1), height: 0.08 + turbo * 0.02, depth: 0.22 + turbo * 0.1 }, scene);
+      diff.position.set(0, f.groundY + rb + 0.02 - turbo * 0.04, diffZ - turbo * 0.04);
       part(diff, dark);
     }
-    for (let k = -2; k <= 2; k++) {
+    const fins = turbo ? 3 : 2;
+    for (let k = -fins; k <= fins; k++) {
       if (k === 0 || !sporty) continue;
-      const fin = MeshBuilder.CreateBox(`fin_${id}`, { width: 0.012, height: 0.09, depth: 0.24 }, scene);
-      fin.position.set(k * rearW * 0.12, f.groundY + rb - 0.005, diffZ - 0.02);
+      const fin = MeshBuilder.CreateBox(`fin_${id}`, { width: 0.012, height: 0.09 + turbo * 0.05, depth: 0.24 + turbo * 0.1 }, scene);
+      fin.position.set(k * rearW * (turbo ? 0.1 : 0.12), f.groundY + rb - 0.005 - turbo * 0.04, diffZ - 0.02 - turbo * 0.06);
       part(fin, dark);
     }
-    const fogH = rb + 0.05;
-    const fog = MeshBuilder.CreateBox(`fogLight_${id}`, { width: 0.09, height: 0.045, depth: 0.02 }, scene);
-    fog.position.set(0, f.groundY + fogH, endFaceZ(f, fogH, -1) - 0.035);
+    // Gold Car: the light sits in the middle of its black bumper, which stands out further.
+    const fogH = rb + 0.05 + turbo * 0.04;
+    const fog = MeshBuilder.CreateBox(`fogLight_${id}`, { width: 0.09 + turbo * 0.08, height: 0.045 - turbo * 0.015, depth: 0.02 }, scene);
+    fog.position.set(0, f.groundY + fogH, endFaceZ(f, fogH, -1) - 0.035 - turbo * 0.03);
     part(fog, tailSolid);
     const pipes = b.exhausts;
     for (let k = 0; k < pipes; k++) {
       const side = k % 2 === 0 ? 1 : -1;
       const inner = pipes === 4 && k >= 2;
-      const x = side * rearW * (inner ? 0.27 : 0.36);
-      const pipe = MeshBuilder.CreateCylinder(`exhaust_${id}`, { diameter: 0.085, height: 0.14, tessellation: 16 }, scene);
+      // Gold Car: two big pipes close together in each corner of the diffuser.
+      const x = side * rearW * (turbo ? (inner ? 0.33 : 0.41) : inner ? 0.27 : 0.36);
+      const pipe = MeshBuilder.CreateCylinder(`exhaust_${id}`, { diameter: turbo ? 0.1 : 0.085, height: 0.14, tessellation: 16 }, scene);
       pipe.rotation.x = Math.PI / 2;
-      const h = rb + 0.06;
-      pipe.position.set(x, f.groundY + h, endFaceZ(f, h, -1) - 0.02);
+      const h = rb + (turbo ? 0.08 : 0.06);
+      pipe.position.set(x, f.groundY + h, endFaceZ(f, h, -1) - 0.02 - turbo * 0.02);
       part(pipe, chrome);
-      const hole = MeshBuilder.CreateDisc(`exhaustIn_${id}`, { radius: 0.034, tessellation: 14 }, scene);
+      const hole = MeshBuilder.CreateDisc(`exhaustIn_${id}`, { radius: turbo ? 0.041 : 0.034, tessellation: 14 }, scene);
       hole.position.set(x, f.groundY + h, pipe.position.z - 0.071);
       part(hole, dark);
       // gRSport: the booster fires flames out of the tailpipes.
@@ -754,6 +760,7 @@ export class CarVisual {
         accent,
         led,
         grille,
+        tail: tailSolid,
         animate: (fn) => this.animators.push(fn),
         own: (t) => this.ownTextures.push(t),
       };

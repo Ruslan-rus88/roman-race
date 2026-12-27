@@ -102,7 +102,7 @@ export class BodyFrame {
 
   /** Extra height of the fender tops (m). */
   fender(t: number): number {
-    return this.def.body.fenderRise * this.axleBump(t, (this.archR * 2.2) / this.length, 0.7);
+    return this.def.body.fenderRise * this.axleBump(t, (this.archR * 2.2) / this.length, this.def.body.fenderRear ?? 0.7);
   }
 
   /** Height of the top of a wheel opening at t, or -1 when t is not over a wheel. */

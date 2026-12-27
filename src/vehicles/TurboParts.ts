@@ -24,17 +24,18 @@ function fanTexture(c: WorkContext): DynamicTexture {
   const ctx = tex.getContext() as CanvasRenderingContext2D;
   const R = S / 2;
   const glow = ctx.createRadialGradient(R, R, 0, R, R, R);
-  glow.addColorStop(0, "#fff6d8");
-  glow.addColorStop(0.16, "#ffb347");
-  glow.addColorStop(0.3, "#ff4a1f");
-  glow.addColorStop(0.42, "#e0307a");
-  glow.addColorStop(0.55, "#2f8dff");
-  glow.addColorStop(0.85, "#7fd8ff");
-  glow.addColorStop(1, "#103a8a");
+  // Blue and turquoise, white-hot in the middle with a little warm glow.
+  glow.addColorStop(0, "#ffffff");
+  glow.addColorStop(0.14, "#ffe2b0");
+  glow.addColorStop(0.24, "#ff9a4a");
+  glow.addColorStop(0.34, "#7fd0ff");
+  glow.addColorStop(0.55, "#2a8cff");
+  glow.addColorStop(0.8, "#38e0e8");
+  glow.addColorStop(1, "#0b3070");
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, S, S);
   // Curved blades: dark, so the glow shows in the gaps between them.
-  const blades = 14;
+  const blades = 11;
   ctx.fillStyle = "rgba(14, 16, 24, 0.82)";
   for (let k = 0; k < blades; k++) {
     const a = (k / blades) * Math.PI * 2;
@@ -52,6 +53,16 @@ function fanTexture(c: WorkContext): DynamicTexture {
     }
     ctx.closePath();
     ctx.fill();
+  }
+  // Stator: thin straight spokes in front of the blades.
+  ctx.strokeStyle = "rgba(20, 24, 32, 0.9)";
+  ctx.lineWidth = 3;
+  for (let k = 0; k < 6; k++) {
+    const a = (k / 6) * Math.PI * 2 + 0.3;
+    ctx.beginPath();
+    ctx.moveTo(R + Math.cos(a) * R * 0.2, R + Math.sin(a) * R * 0.2);
+    ctx.lineTo(R + Math.cos(a) * R * 0.93, R + Math.sin(a) * R * 0.93);
+    ctx.stroke();
   }
   // Bright rim of the blades' tips and a dark hub ring.
   ctx.lineWidth = 5;
@@ -158,15 +169,103 @@ export function buildTurboParts(c: WorkContext): TurboFlame[] {
     c.part(fence, c.dark);
   }
 
-  // Tail: two big turbines facing back, low between the tail lights.
+  // ---- Tail, as in the rear photo: two big turbines side by side in the
+  // middle, in a black mesh panel that fills the rear between the lights.
+  const rb = f.bottom(0);
+  const rTop = f.top(0);
+  const face = (h: number) => endFaceZ(f, h, -1);
   const flames: TurboFlame[] = [];
-  const rd = 0.3;
-  const rh = f.bottom(0) + 0.2;
-  const rz = endFaceZ(f, rh, -1) - 0.04;
+  // Heights on the tail: the black bumper up to `bumperTop`, the turbines
+  // over it up to the deck, the lights at the top corners.
+  const bumperTop = rb + 0.18;
+  const lampTop = f.topAt(0, 1) - 0.035;
+  const lampBottom = Math.max(rb + 0.12, lampTop - 0.13);
+  const rd = Math.min(0.36, rTop - 0.015 - bumperTop);
+  const rh = bumperTop + rd / 2;
   for (const side of [1, -1]) {
-    const pos = new Vector3(side * 0.27, g + rh, rz);
+    const pos = new Vector3(side * 0.2, g + rh, face(rh) - 0.04);
     turbine(pos, rd, 0.34, Math.PI, 0);
-    flames.push({ pos: pos.add(new Vector3(0, 0, -0.03)), dir: new Vector3(0, 0, -1), size: 0.3, len: 2.3 });
+    flames.push({ pos: pos.add(new Vector3(0, 0, -0.03)), dir: new Vector3(0, 0, -1), size: 0.32, len: 2.4 });
+  }
+  const rearW = f.halfWidth(0.01) * 2;
+  // Planes face -z (backwards) as built.
+  const mesh = (w: number, y0: number, y1: number) => {
+    const m = MeshBuilder.CreatePlane(`turboMesh_${id}`, { width: w, height: y1 - y0 }, scene);
+    m.position.set(0, g + (y0 + y1) / 2, face((y0 + y1) / 2) - 0.004);
+    c.part(m, c.grille);
+  };
+  mesh(rearW * 0.9, bumperTop - 0.01, lampBottom - 0.01);
+  mesh(0.74, lampBottom - 0.012, rTop - 0.03);
+  // The black bumper: full width, standing out of the tail up to the
+  // turbines, with a step down in the middle under them.
+  const bumper = MeshBuilder.CreateBox(`turboBumper_${id}`, { width: rearW * 0.95, height: bumperTop - rb + 0.02, depth: 0.1 }, scene);
+  bumper.position.set(0, g + (rb + bumperTop) / 2 - 0.01, face(rb + 0.05) - 0.01);
+  c.part(bumper, c.dark);
+  for (const side of [1, -1]) {
+    // Raised outer parts round the exhausts.
+    const wing = MeshBuilder.CreateBox(`turboBumperSide_${id}`, { width: rearW * 0.3, height: 0.05, depth: 0.13 }, scene);
+    wing.position.set(side * rearW * 0.33, g + bumperTop + 0.02, face(bumperTop) - 0.015);
+    c.part(wing, c.dark);
+  }
+  // Third brake light: a short red strip at the top, under the edge of the deck.
+  const bh = rTop - 0.012;
+  const brake = MeshBuilder.CreateBox(`turboBrake_${id}`, { width: 0.42, height: 0.018, depth: 0.012 }, scene);
+  brake.position.set(0, g + bh, face(bh) - 0.006);
+  c.part(brake, c.tail ?? c.led);
+
+  // ---- Engine cover: on each side of the stripes a black vent of long
+  // slots running front to back, with gold bridges between them.
+  for (const side of [1, -1]) {
+    c.part(buildSurfacePatch(scene, f, `turboVent_${id}`, 0.05, 0.29, 12.05, 13.7, side as 1 | -1, 0.003, 8, 4), c.dark);
+    for (let k = 0; k < 6; k++) {
+      const u = 0.31 + k * 0.075;
+      const path: Vector3[] = [];
+      for (let i = 0; i <= 8; i++) {
+        const t = 0.06 + (0.22 * i) / 8;
+        path.push(new Vector3(side * f.edgeX(t) * u, g + f.topAt(t, u) + 0.01, f.zAt(t)));
+      }
+      c.part(MeshBuilder.CreateTube(`turboSlot_${id}`, { path, radius: 0.009, tessellation: 6, cap: Mesh.CAP_ALL }, scene), c.skin);
+    }
+  }
+
+  // ---- The big wing: as wide as the car, over the deck, a gold main plane
+  // and a flap above its trailing edge, big swept black end plates, on two
+  // black posts leaning out a little.
+  const b = c.def.body;
+  const wt = 0.045;
+  const wz = f.zAt(wt) - 0.02;
+  const wy = g + f.top(wt) + 0.3;
+  const span = b.width * 0.98;
+  const main = MeshBuilder.CreateBox(`turboWing_${id}`, { width: span, height: 0.035, depth: 0.38 }, scene);
+  main.position.set(0, wy, wz);
+  main.rotation.x = -0.1;
+  c.part(main, c.skin);
+  const flap = MeshBuilder.CreateBox(`turboFlap_${id}`, { width: span * 0.98, height: 0.025, depth: 0.15 }, scene);
+  flap.position.set(0, wy + 0.06, wz - 0.2);
+  flap.rotation.x = -0.45;
+  c.part(flap, c.skin);
+  // End plate outline (z, y) round the wing: low at the front, tall and swept at the back.
+  const plate: [number, number][] = [[0.22, -0.05], [0.19, 0.04], [-0.08, 0.16], [-0.27, 0.15], [-0.28, -0.08], [0.02, -0.11]];
+  for (const side of [1, -1]) {
+    // Extruded along z, then turned so the thickness runs along x (shape x = -z).
+    const ep = MeshBuilder.ExtrudeShape(`turboPlate_${id}`, {
+      shape: plate.map(([z, y]) => new Vector3(-z, y, 0)),
+      path: [new Vector3(0, 0, -0.008), new Vector3(0, 0, 0.008)],
+      closeShape: true,
+      cap: Mesh.CAP_ALL,
+    }, scene);
+    ep.bakeTransformIntoVertices(Matrix.RotationY(Math.PI / 2).multiply(Matrix.Translation((side * span) / 2, wy, wz)));
+    c.part(ep, c.dark);
+    // Post from the deck up to the wing's underside, leaning out at the top.
+    const px = side * 0.45;
+    const baseT = 0.075;
+    const baseY = g + f.topAt(baseT, Math.min(1, 0.45 / f.edgeX(baseT)));
+    const len = wy - 0.02 - baseY;
+    const post = MeshBuilder.CreateBox(`turboPost_${id}`, { width: 0.028, height: len, depth: 0.09 }, scene);
+    post.position.set(px + side * len * 0.04, baseY + len / 2, (wz + f.zAt(baseT)) / 2);
+    post.rotation.z = -side * 0.08;
+    post.rotation.x = Math.atan2(f.zAt(baseT) - wz, len) * -1;
+    c.part(post, c.dark);
   }
   return flames;
 }

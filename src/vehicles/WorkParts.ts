@@ -32,6 +32,8 @@ export interface WorkContext {
   chrome: PBRMaterial;
   accent: PBRMaterial;
   led: PBRMaterial;
+  /** The tail lamps' plain red (lit with them, brighter when braking) */
+  tail?: PBRMaterial;
   grille: PBRMaterial;
   /** Runs every frame with the time in seconds */
   animate: (fn: (t: number) => void) => void;

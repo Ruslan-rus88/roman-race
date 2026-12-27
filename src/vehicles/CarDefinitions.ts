@@ -20,6 +20,8 @@ export interface BodyShape {
   flare: number;
   /** How far the front fender tops rise above the hood (m) */
   fenderRise: number;
+  /** Rise of the rear fenders as a fraction of the front ones' (0.7 when not set) */
+  fenderRear?: number;
   /** Inward lean of the upper sides (fraction of the half width) */
   tumblehome: number;
   /** Glass house: where it starts/ends, where the flat roof starts/ends, roof height (m), width factor */
@@ -211,8 +213,13 @@ function goldCar(): CarDef {
       ...base.body,
       // As in the photos: the front fenders arch high over the wheels (they
       // cover the tyres), with the hood low between them; a taller nose.
-      top: [[0, 0.62], [0.03, 0.9], [0.12, 0.95], [0.3, 0.95], [0.45, 0.9], [0.6, 0.79], [0.75, 0.69], [0.88, 0.6], [0.96, 0.52], [1, 0.44]],
+      // A low, flat rear deck right over the tail lights (the rear photo).
+      top: [[0, 0.74], [0.025, 0.8], [0.1, 0.84], [0.25, 0.88], [0.36, 0.92], [0.45, 0.9], [0.6, 0.79], [0.75, 0.69], [0.88, 0.6], [0.96, 0.52], [1, 0.44]],
       fenderRise: 0.27,
+      // Only the front fenders rise high: no humps over the rear wheels.
+      fenderRear: 0.15,
+      // Its own big wing (TurboParts), as in the photos.
+      wing: "none",
     },
     // Metallic, but lighter than the catalogue Gold, so it stays gold in the shade too.
     paintFinish: { metallic: 0.75, roughness: 0.26 },
