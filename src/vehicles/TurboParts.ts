@@ -135,8 +135,6 @@ export function buildTurboParts(c: WorkContext): TurboFlame[] {
     c.part(piece(MeshBuilder.CreateCylinder(`turboCone_${id}`, { diameterTop: 0, diameterBottom: d * 0.24, height: d * 0.2, tessellation: 16 }, scene), alongZ.multiply(Matrix.Translation(0, 0, d * 0.1))), c.dark);
   };
 
-  // Deep shadow inside the side niches.
-  const voidMat = c.mat(`turboVoid_${id}`, new Color3(0.004, 0.005, 0.007), 0, 0.95);
   for (const side of [1, -1]) {
     // Hood: on both sides of the stripes, half sunk in, tilted with the hood.
     const th = 0.83;
@@ -150,71 +148,16 @@ export function buildTurboParts(c: WorkContext): TurboFlame[] {
     const sunk = hd * 0.12;
     turbine(new Vector3(side * hx, g + f.topAt(th, u) + sunk, f.zAt(th) + 0.12), hd, 0.8, 0, slope - 0.07, { sunk });
 
-    // Side: a deep niche in the body behind the door, the fan glowing at
-    // the back of it (flush with the body, facing out), a chrome rim round
-    // it and guide ribs at the back of the niche running towards the rear
-    // wheel. Nothing stands out of the side.
-    const archHalf = f.archR / f.length;
-    const n0 = f.tRear + archHalf + 0.005;
-    const n1 = n0 + 0.13;
-    c.part(buildSurfacePatch(scene, f, `turboNiche_${id}`, n0, n1, 4.3, 7.4, side as 1 | -1, 0.005, 6, 5), voidMat);
-    // Raised gold edges along the top and the front of the niche, so its
-    // inside reads as set back into the body.
-    const edge = (pts: Vector3[]) => c.part(MeshBuilder.CreateTube(`turboNicheEdge_${id}`, { path: pts.map((p) => new Vector3(side * (p.x + 0.012), p.y, p.z)), radius: 0.016, tessellation: 8, cap: Mesh.CAP_ALL }, scene), c.skin);
-    const along: Vector3[] = [];
-    for (let i = 0; i <= 8; i++) along.push(f.surface(n0 + ((n1 - n0) * i) / 8, 7.4));
-    edge(along);
-    const down: Vector3[] = [];
-    for (let i = 0; i <= 6; i++) down.push(f.surface(n1, 7.4 - (3.1 * i) / 6));
-    edge(down);
-    const ts = n0 + 0.075;
-    const s = 5.9;
-    const sp = f.surface(ts, s);
-    const dt = f.surface(ts + 0.002, s).subtract(f.surface(ts - 0.002, s));
-    const ds = f.surface(ts, s + 0.05).subtract(f.surface(ts, s - 0.05));
-    let nrm = Vector3.Cross(ds, dt).normalize();
-    if (nrm.x < 0) nrm = nrm.scale(-1);
-    // Facing out along the side's normal (yaw π/2 turns +z to +x), tipped up a little with the side.
-    const yaw = side * (Math.PI / 2);
-    const tip = Math.atan2(nrm.y, nrm.x);
-    const sd = 0.31;
-    const at = new Vector3(side * (sp.x + nrm.x * 0.006), sp.y + nrm.y * 0.006, sp.z);
-    turbine(at, sd, 0.05, yaw, -tip);
-    // Guide ribs: three thin gold vanes across the back of the niche.
-    for (const k of [0.3, 0.5, 0.7]) {
-      const rs = 4.3 + (7.4 - 4.3) * k;
-      const r0 = f.surface(n0 + 0.004, rs);
-      const r1 = f.surface(n0 + 0.03, rs);
-      const rib = MeshBuilder.CreateBox(`turboRib_${id}`, { width: 0.025, height: 0.012, depth: Math.abs(r1.z - r0.z) }, scene);
-      rib.position.set(side * ((r0.x + r1.x) / 2 + 0.008), (r0.y + r1.y) / 2, (r0.z + r1.z) / 2);
-      c.part(rib, c.skin);
-    }
+    // Side: behind the door, in front of the rear wheel.
+    const ts = f.tRear + f.archR / f.length + 0.07;
+    const sp = f.surface(ts, 6);
+    // The same smooth nacelle, lying against the side (rolled a quarter turn
+    // so the body is inwards), short so it ends before the rear wheel, and
+    // turned out a little so its tail runs into the side.
+    const sd = 0.3;
+    const sideSunk = sd * 0.12;
+    turbine(new Vector3(side * (Math.abs(sp.x) + sideSunk), sp.y, sp.z + 0.2), sd, 0.4, side * 0.12, 0, { sunk: sideSunk }, -side * Math.PI * 0.5);
   }
-
-  // Nose: a TS-X badge in the middle over the lower intake.
-  const bh0 = f.bottom(1) + 0.215;
-  const badgeTex = new DynamicTexture(`turboBadge_${id}`, { width: 192, height: 64 }, scene, true);
-  {
-    const bx = badgeTex.getContext() as CanvasRenderingContext2D;
-    bx.fillStyle = "#0d0e10";
-    bx.fillRect(0, 0, 192, 64);
-    bx.strokeStyle = "#d4af37";
-    bx.lineWidth = 4;
-    bx.strokeRect(3, 3, 186, 58);
-    bx.fillStyle = "#e8bf4a";
-    bx.font = "italic 900 42px Arial, sans-serif";
-    bx.textAlign = "center";
-    bx.textBaseline = "middle";
-    bx.fillText("TS-X", 96, 34);
-    badgeTex.update();
-  }
-  c.own(badgeTex);
-  const badgeMat = c.mat(`turboBadge_${id}`, Color3.White(), 0.3, 0.35);
-  badgeMat.albedoTexture = badgeTex;
-  const badge = MeshBuilder.CreatePlane(`turboBadge_${id}`, { width: 0.15, height: 0.05 }, scene);
-  badge.rotation.y = Math.PI; // planes face -z as built
-  badge.position.set(0, g + bh0, endFaceZ(f, bh0, 1) + 0.004);
-  c.part(badge, badgeMat);
 
   // Nose: a big black intake in each corner under the headlights, and a
   // splitter end plate under each.
@@ -240,8 +183,7 @@ export function buildTurboParts(c: WorkContext): TurboFlame[] {
   const rd = Math.min(0.36, rTop - 0.015 - bumperTop);
   const rh = bumperTop + rd / 2;
   for (const side of [1, -1]) {
-    // Set into the tail: the face just behind the mesh, the housing inside the body.
-    const pos = new Vector3(side * 0.2, g + rh, face(rh) - 0.012);
+    const pos = new Vector3(side * 0.2, g + rh, face(rh) - 0.04);
     turbine(pos, rd, 0.34, Math.PI, 0);
     flames.push({ pos: pos.add(new Vector3(0, 0, -0.03)), dir: new Vector3(0, 0, -1), size: 0.32, len: 2.4 });
   }
@@ -319,10 +261,9 @@ export function buildTurboParts(c: WorkContext): TurboFlame[] {
     const baseT = 0.075;
     const baseY = g + f.topAt(baseT, Math.min(1, 0.45 / f.edgeX(baseT)));
     const len = wy - 0.02 - baseY;
-    // A slim blade post, leaning out a little.
-    const post = MeshBuilder.CreateBox(`turboPost_${id}`, { width: 0.016, height: len, depth: 0.065 }, scene);
-    post.position.set(px + side * len * 0.025, baseY + len / 2, (wz + f.zAt(baseT)) / 2);
-    post.rotation.z = -side * 0.05;
+    const post = MeshBuilder.CreateBox(`turboPost_${id}`, { width: 0.028, height: len, depth: 0.09 }, scene);
+    post.position.set(px + side * len * 0.04, baseY + len / 2, (wz + f.zAt(baseT)) / 2);
+    post.rotation.z = -side * 0.08;
     post.rotation.x = Math.atan2(f.zAt(baseT) - wz, len) * -1;
     c.part(post, c.dark);
   }

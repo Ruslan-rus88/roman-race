@@ -434,28 +434,6 @@ export function signTexture(scene: Scene, text: string): DynamicTexture {
   });
 }
 
-/** Matte carbon fibre: a fine twill weave of dark grey squares (Gold Car's aero parts). */
-export function carbonTexture(scene: Scene): DynamicTexture {
-  const tex = texture(scene, "carbon", 64, 64, (ctx, w, h) => {
-    ctx.fillStyle = "#0b0c0e";
-    ctx.fillRect(0, 0, w, h);
-    const s = 8;
-    for (let y = 0; y < h / s; y++)
-      for (let x = 0; x < w / s; x++) {
-        // Twill: the weave steps one cell sideways every row.
-        const light = (x + y) % 4 < 2;
-        const g = ctx.createLinearGradient(x * s, y * s, x * s + (light ? s : 0), y * s + (light ? 0 : s));
-        g.addColorStop(0, light ? "#24272c" : "#141619");
-        g.addColorStop(1, light ? "#16181b" : "#0d0e10");
-        ctx.fillStyle = g;
-        ctx.fillRect(x * s + 0.5, y * s + 0.5, s - 1, s - 1);
-      }
-  });
-  tex.wrapU = tex.wrapV = Texture.WRAP_ADDRESSMODE;
-  tex.uScale = tex.vScale = 5;
-  return tex;
-}
-
 /** Honeycomb mesh for grilles and intakes. */
 export function grilleTexture(scene: Scene): DynamicTexture {
   const tex = texture(scene, "grille", 128, 128, (ctx, w, h) => {
