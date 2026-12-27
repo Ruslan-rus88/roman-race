@@ -3,7 +3,7 @@ import type { CarDef } from "./CarDefinitions";
 import { findPaint } from "./Paints";
 import type { Vehicle } from "../physics/Vehicle";
 import { BodyFrame, buildBodyMesh, buildCabinMesh, buildRearLamp, buildSurfacePatch, endFaceZ, sideXAt } from "./CarBody";
-import { brakeDiscTexture, cabinTexture, grilleTexture, liveryTexture, plateTexture, signTexture, tireTexture, ventTexture } from "./CarTextures";
+import { brakeDiscTexture, cabinTexture, carbonTexture, grilleTexture, liveryTexture, plateTexture, signTexture, tireTexture, ventTexture } from "./CarTextures";
 import { HEAD_PATCH, LAMP_RED, NOSE_BAR, TAIL_LAYOUT, carLights, headlightTextures, taillightTextures } from "./CarLights";
 import { factoryGlass } from "./Glass";
 import { rimFor } from "./Rims";
@@ -589,7 +589,7 @@ export class CarVisual {
     const frontW = f.halfWidth(0.99) * 2;
     const intakeH = fb + 0.1;
     // Gold Car: a taller lower intake (its corner intakes are in TurboParts).
-    const intake = MeshBuilder.CreateBox(`intake_${id}`, { width: frontW * (def.turbo ? 0.7 : 0.78), height: def.turbo ? 0.16 : 0.13, depth: 0.03 }, scene);
+    const intake = MeshBuilder.CreateBox(`intake_${id}`, { width: frontW * (def.turbo ? 0.82 : 0.78), height: def.turbo ? 0.19 : 0.13, depth: 0.03 }, scene);
     intake.position.set(0, f.groundY + intakeH, fz(intakeH) - 0.006);
     if (special !== "shark") part(intake, grille);
     else intake.dispose();
@@ -608,7 +608,14 @@ export class CarVisual {
       const big = def.turbo ? 1 : 0;
       const splitter = MeshBuilder.CreateBox(`splitter_${id}`, { width: frontW * (0.96 + big * 0.12), height: 0.025, depth: 0.16 + big * 0.12 }, scene);
       splitter.position.set(0, f.groundY + fb + 0.012, fz(fb + 0.03) - 0.02 + big * 0.06);
-      part(splitter, dark);
+      if (def.turbo) {
+        // Matte carbon weave (only the splitter).
+        const carbon = pbr(scene, `carbon_${id}`, Color3.White(), 0.15, 0.6);
+        const ct = carbonTexture(scene);
+        this.ownTextures.push(ct);
+        carbon.albedoTexture = ct;
+        part(splitter, carbon);
+      } else part(splitter, dark);
     }
     for (const side of sporty ? [1, -1] : []) {
       const ct = 0.955;

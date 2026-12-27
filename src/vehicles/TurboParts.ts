@@ -89,6 +89,7 @@ export function buildTurboParts(c: WorkContext): TurboFlame[] {
   const { scene, f, id } = c;
   const g = f.groundY;
   const fan = c.mat(`turboGlow_${id}`, Color3.Black(), 0, 0.5);
+  const casing = c.mat(`turboCasing_${id}`, "#8a8e96", 1, 0.28);
   const tex = fanTexture(c);
   c.own(tex);
   fan.emissiveTexture = tex;
@@ -128,6 +129,10 @@ export function buildTurboParts(c: WorkContext): TurboFlame[] {
       const Rf = R * 1.8;
       const swell = (s: number) => Rf * Math.sin(Math.min(1, s / 0.22) * Math.PI * 0.5) * (s < 0.3 ? 1 : Math.cos(((s - 0.3) / 0.7) * Math.PI * 0.5) ** 0.8);
       c.part(piece(lathe("turboSwell", swell, 0.05, len * 1.25), Matrix.Scaling(1, 1, 0.3).multiply(alongZ).multiply(Matrix.Translation(0, -fairing.sunk - 0.012, 0))), c.skin);
+      // A steel casing ring at the front, as in the photo, before the gold takes over.
+      c.part(piece(MeshBuilder.CreateCylinder(`turboCasing_${id}`, { diameter: d * 1.1, height: d * 0.42, tessellation: 32 }, scene), Matrix.Scaling(1.06, 1, 0.94).multiply(alongZ).multiply(Matrix.Translation(0, 0, -d * 0.2))), casing);
+      // A dark ring inside the chrome lip, round the fan.
+      c.part(piece(MeshBuilder.CreateTorus(`turboRing_${id}`, { diameter: d * 0.8, thickness: d * 0.07, tessellation: 28 }, scene), alongZ.multiply(Matrix.Translation(0, 0, -0.004))), c.dark);
     } else c.part(piece(MeshBuilder.CreateCylinder(`turboCase_${id}`, { diameter: d, height: len, tessellation: 24 }, scene), alongZ.multiply(Matrix.Translation(0, 0, -len / 2))), c.skin);
     c.part(piece(MeshBuilder.CreateTorus(`turboLip_${id}`, { diameter: d * 0.9, thickness: d * 0.13, tessellation: 28 }, scene), alongZ), c.chrome);
     // The disc faces -z as built: turned round to face +z.
@@ -142,10 +147,11 @@ export function buildTurboParts(c: WorkContext): TurboFlame[] {
     const hx = f.edgeX(th) * u;
     const run = f.length * 0.06;
     const slope = Math.atan2(f.topAt(th - 0.03, u) - f.topAt(th + 0.03, u), run);
-    const hd = 0.3;
-    // A smooth nacelle, its tail dipping a little more than the hood so it
-    // runs down into it towards the windscreen.
-    const sunk = hd * 0.12;
+    // Big and set deep into the hood (the axis just over the surface), so
+    // they read as part of it, not as eyes on top. The smooth nacelle's
+    // tail dips a little more than the hood so it runs down into it.
+    const hd = 0.36;
+    const sunk = hd * 0.03;
     turbine(new Vector3(side * hx, g + f.topAt(th, u) + sunk, f.zAt(th) + 0.12), hd, 0.8, 0, slope - 0.07, { sunk });
 
     // Side: behind the door, in front of the rear wheel.
@@ -179,7 +185,7 @@ export function buildTurboParts(c: WorkContext): TurboFlame[] {
   c.own(badgeTex);
   const badgeMat = c.mat(`turboBadge_${id}`, Color3.White(), 0.3, 0.35);
   badgeMat.albedoTexture = badgeTex;
-  const badge = MeshBuilder.CreatePlane(`turboBadge_${id}`, { width: 0.15, height: 0.05 }, scene);
+  const badge = MeshBuilder.CreatePlane(`turboBadge_${id}`, { width: 0.22, height: 0.073 }, scene);
   badge.rotation.y = Math.PI; // planes face -z as built
   badge.position.set(0, g + bh0, endFaceZ(f, bh0, 1) + 0.004);
   c.part(badge, badgeMat);
@@ -187,7 +193,14 @@ export function buildTurboParts(c: WorkContext): TurboFlame[] {
   // Nose: a big black intake in each corner under the headlights, and a
   // splitter end plate under each.
   for (const side of [1, -1] as const) {
-    c.part(buildSurfacePatch(scene, f, `turboIntake_${id}`, 0.925, 0.997, 4.1, 7.2, side, 0.006, 6, 5), c.grille);
+    c.part(buildSurfacePatch(scene, f, `turboIntake_${id}`, 0.95, 0.997, 4.05, 7.3, side, 0.006, 6, 5), c.grille);
+    // A second, bigger canard over the standard one.
+    const kt = 0.95;
+    const canard = MeshBuilder.CreateBox(`turboCanard_${id}`, { width: 0.16, height: 0.012, depth: 0.11 }, scene);
+    canard.position.set(side * (f.halfWidth(kt) + 0.03), g + f.bottom(kt) + 0.2, f.zAt(kt));
+    canard.rotation.z = side * 0.3;
+    canard.rotation.x = -0.15;
+    c.part(canard, c.dark);
     const ct = 0.97;
     const fence = MeshBuilder.CreateBox(`turboFence_${id}`, { width: 0.02, height: 0.09, depth: 0.3 }, scene);
     fence.position.set(side * f.halfWidth(ct) * 0.93, g + f.bottom(ct) - 0.03, f.zAt(ct) + 0.02);

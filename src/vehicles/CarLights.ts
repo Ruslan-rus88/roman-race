@@ -58,7 +58,7 @@ export const CAR_LIGHTS: Record<string, LightStyle> = {
   freccia: { head: "blade", tail: "wing", tailColor: GREEN },
   icecream: { head: "oval", tail: "round", tailColor: PINK },
   // Long headlights swept back along the fenders, as in Gold Car's photos.
-  gold: { head: "swept", tail: "arrow", headPatch: { t0: 0.8, t1: 0.996, s0: 7.6, s1: 11.9 } },
+  gold: { head: "swept", tail: "arrow", headPatch: { t0: 0.79, t1: 0.996, s0: 9.4, s1: 11.9 } },
   fulmen: { head: "chevron", tail: "bar", tailColor: GOLD },
   tempesta: { head: "arrow", tail: "lines", tailColor: ICE },
   cometa: { head: "pixel", tail: "pixel", tailColor: BLUE },
@@ -476,10 +476,11 @@ const HEADS: Record<HeadStyle, Design> = {
     // real 3D parts on top (SWEPT_LIGHT, TurboParts).
     outline: (c, p) => {
       const P = p.P;
-      c.moveTo(...P(0.01, 0.9));
+      // A sharp point at the rear.
+      c.moveTo(...P(0, 0.95));
       c.bezierCurveTo(...P(0.35, 0.97), ...P(0.75, 0.99), ...P(0.97, 0.96));
       c.bezierCurveTo(...P(1.01, 0.7), ...P(1.0, 0.36), ...P(0.92, 0.16));
-      c.bezierCurveTo(...P(0.72, 0.06), ...P(0.45, 0.2), ...P(0.01, 0.9));
+      c.bezierCurveTo(...P(0.7, 0.08), ...P(0.42, 0.42), ...P(0, 0.95));
       c.closePath();
     },
     draw: (p) => {
@@ -521,10 +522,10 @@ const HEADS: Record<HeadStyle, Design> = {
  */
 export const SWEPT_LIGHT: { guides: [number, number][][]; lenses: [number, number, number][] } = {
   guides: [
-    [[0.06, 0.86], [0.4, 0.3], [0.68, 0.14], [0.9, 0.22], [0.95, 0.25], [0.975, 0.36], [0.97, 0.5]],
+    [[0.06, 0.86], [0.4, 0.3], [0.68, 0.14], [0.93, 0.22]],
     [[0.2, 0.93], [0.5, 0.96], [0.8, 0.96], [0.94, 0.92]],
   ],
-  lenses: [[0.7, 0.6, 1], [0.85, 0.58, 1.1]],
+  lenses: [[0.58, 0.68, 0.8], [0.72, 0.62, 1], [0.86, 0.58, 1.1]],
 };
 
 const TAILS: Record<TailStyle, Design> = {

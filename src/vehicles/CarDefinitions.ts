@@ -220,6 +220,8 @@ function goldCar(): CarDef {
       fenderRear: 0.15,
       // Its own big wing (TurboParts), as in the photos.
       wing: "none",
+      // No vent panels on the hood: only the stripes and the turbines.
+      hoodVents: false,
     },
     // Metallic, but lighter than the catalogue Gold, so it stays gold in the shade too.
     paintFinish: { metallic: 0.75, roughness: 0.26 },

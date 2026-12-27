@@ -114,6 +114,8 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
       // Twin racing stripes over the top, carried on over the roof by the cabin texture.
       band(0, 1, 0.5 - 0.05, 0.5 - 0.018, o.accent);
       band(0, 1, 0.5 - 0.012, 0.5 - 0.004, shade(o.accent, 0.6));
+      // Gold Car: a thin gold outline along each stripe.
+      if (def.turbo) for (const [a, b] of [[0.5 - 0.053, 0.5 - 0.05], [0.5 - 0.018, 0.5 - 0.015]]) band(0, 1, a, b, "#f6d77c");
       // Thin side pinstripe at shoulder height.
       band(0.06, 0.95, vSideTop - 0.02, vSideTop - 0.012, o.accent);
     } else if (def.body.livery === "slash") {
@@ -376,11 +378,23 @@ export function cabinTexture(scene: Scene, def: CarDef, vRight: number[], paint:
     ctx.save();
     ctx.translate(X(uRe + 0.03), H / 2);
     ctx.rotate(-Math.PI / 2);
-    ctx.font = "bold 20px Georgia, serif";
-    ctx.fillStyle = "#e3b04b";
-    ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("ROMAN  RACE", 0, 0);
+    if (def.turbo) {
+      // Gold Car: TURBO in white and SPEED in red, as on its windshield.
+      ctx.font = "italic 900 22px Arial, sans-serif";
+      const a = ctx.measureText("TURBO").width;
+      const w = a + ctx.measureText("SPEED").width;
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#f2f2f2";
+      ctx.fillText("TURBO", -w / 2, 0);
+      ctx.fillStyle = "#e0262b";
+      ctx.fillText("SPEED", -w / 2 + a, 0);
+    } else {
+      ctx.font = "bold 20px Georgia, serif";
+      ctx.fillStyle = "#e3b04b";
+      ctx.textAlign = "center";
+      ctx.fillText("ROMAN  RACE", 0, 0);
+    }
     ctx.restore();
     // Racing stripes over the roof.
     if (def.body.livery === "stripes") {
@@ -390,6 +404,12 @@ export function cabinTexture(scene: Scene, def: CarDef, vRight: number[], paint:
         [0.5 + 0.018, 0.5 + 0.05],
       ]) {
         ctx.fillRect(X(uRs), Y(b), X(uRe) - X(uRs), Y(a) - Y(b));
+        // Gold Car: the stripes' gold outline goes on over the roof.
+        if (def.turbo) {
+          ctx.fillStyle = "#f6d77c";
+          for (const v of [a - 0.003, b]) ctx.fillRect(X(uRs), Y(v + 0.003), X(uRe) - X(uRs), Y(v) - Y(v + 0.003));
+          ctx.fillStyle = accent;
+        }
       }
     }
   });
@@ -432,6 +452,29 @@ export function signTexture(scene: Scene, text: string): DynamicTexture {
     ctx.textBaseline = "middle";
     ctx.fillText(text, w / 2, h / 2 + 3);
   });
+}
+
+/** Matte carbon fibre: a fine twill weave of dark grey squares (Gold Car's splitter). */
+export function carbonTexture(scene: Scene): DynamicTexture {
+  const tex = texture(scene, "carbon", 64, 64, (ctx, w, h) => {
+    ctx.fillStyle = "#0b0c0e";
+    ctx.fillRect(0, 0, w, h);
+    const s = 8;
+    for (let y = 0; y < h / s; y++)
+      for (let x = 0; x < w / s; x++) {
+        // Twill: the weave steps one cell sideways every row.
+        const light = (x + y) % 4 < 2;
+        const g = ctx.createLinearGradient(x * s, y * s, x * s + (light ? s : 0), y * s + (light ? 0 : s));
+        g.addColorStop(0, light ? "#24272c" : "#141619");
+        g.addColorStop(1, light ? "#16181b" : "#0d0e10");
+        ctx.fillStyle = g;
+        ctx.fillRect(x * s + 0.5, y * s + 0.5, s - 1, s - 1);
+      }
+  });
+  tex.wrapU = tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.uScale = 8;
+  tex.vScale = 2;
+  return tex;
 }
 
 /** Honeycomb mesh for grilles and intakes. */
