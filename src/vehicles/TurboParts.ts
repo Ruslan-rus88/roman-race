@@ -159,6 +159,31 @@ export function buildTurboParts(c: WorkContext): TurboFlame[] {
     turbine(new Vector3(side * (Math.abs(sp.x) + sideSunk), sp.y, sp.z + 0.2), sd, 0.4, side * 0.12, 0, { sunk: sideSunk }, -side * Math.PI * 0.5);
   }
 
+  // Nose: a TS-X badge in the middle over the lower intake.
+  const bh0 = f.bottom(1) + 0.215;
+  const badgeTex = new DynamicTexture(`turboBadge_${id}`, { width: 192, height: 64 }, scene, true);
+  {
+    const bx = badgeTex.getContext() as CanvasRenderingContext2D;
+    bx.fillStyle = "#0d0e10";
+    bx.fillRect(0, 0, 192, 64);
+    bx.strokeStyle = "#d4af37";
+    bx.lineWidth = 4;
+    bx.strokeRect(3, 3, 186, 58);
+    bx.fillStyle = "#e8bf4a";
+    bx.font = "italic 900 42px Arial, sans-serif";
+    bx.textAlign = "center";
+    bx.textBaseline = "middle";
+    bx.fillText("TS-X", 96, 34);
+    badgeTex.update();
+  }
+  c.own(badgeTex);
+  const badgeMat = c.mat(`turboBadge_${id}`, Color3.White(), 0.3, 0.35);
+  badgeMat.albedoTexture = badgeTex;
+  const badge = MeshBuilder.CreatePlane(`turboBadge_${id}`, { width: 0.15, height: 0.05 }, scene);
+  badge.rotation.y = Math.PI; // planes face -z as built
+  badge.position.set(0, g + bh0, endFaceZ(f, bh0, 1) + 0.004);
+  c.part(badge, badgeMat);
+
   // Nose: a big black intake in each corner under the headlights, and a
   // splitter end plate under each.
   for (const side of [1, -1] as const) {
