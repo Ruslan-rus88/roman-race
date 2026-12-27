@@ -10,6 +10,8 @@ import { rimFor } from "./Rims";
 import { findGlow, glowColorAt, type GlowDef } from "./Underglow";
 import { buildPartyParts } from "./PartyParts";
 import { buildTankParts } from "./TankParts";
+import { buildTurboParts } from "./TurboParts";
+import { buildSweptHeadlights } from "./SweptLights";
 import { ROLLER_DRUM, TRACTOR_REAR, WORK_KINDS, buildWorkParts, type WorkContext, type WorkKind } from "./WorkParts";
 
 /** Tail-light glow: lights on (day and night) and braking */
@@ -171,6 +173,7 @@ const RIM_STYLES: Record<string, RimStyle> = {
   pompiere: "blade",
   erbro: "cross",
   tank: "five",
+  gold: "split",
 };
 
 /**
@@ -503,6 +506,7 @@ export class CarVisual {
     this.cabinVRight = cabin.vRight;
     this.cabinMat.albedoTexture = cabinTexture(scene, def, cabin.vRight, this.paintHex, def.colors.accent, this.glassId);
     add(cabin.mesh, this.cabinMat);
+    this.applyCabinFinish();
 
     // Detail parts are grouped by material and merged at the end: one draw
     // call per material instead of one per part (a car was ~45 draw calls).
@@ -520,7 +524,7 @@ export class CarVisual {
 
     // ---- Lights (follow the body surface), side intakes, door handles
     for (const side of [1, -1] as const) {
-      const lp = HEAD_PATCH;
+      const lp = lights.headPatch ?? HEAD_PATCH;
       const lamp = part(buildSurfacePatch(scene, f, `headlight_${id}`, lp.t0, lp.t1, lp.s0, lp.s1, side, 0.005, 14, 10, true), head);
       if (side === 1) {
         const t = headlightTextures(scene, lights.head, lamp.metadata.lengthU, lamp.metadata.lengthV);
@@ -538,6 +542,14 @@ export class CarVisual {
       const handle = MeshBuilder.CreateBox(`handle_${id}`, { width: 0.014, height: 0.022, depth: 0.15 }, scene);
       handle.position.set(side * (Math.abs(hp.x) + 0.004), hp.y, hp.z);
       part(handle, dark);
+    }
+    // Swept headlights (Gold Car): 3D light guides and lenses under a glass cover.
+    if (lights.head === "swept") {
+      buildSweptHeadlights(scene, f, id, lights.headPatch ?? HEAD_PATCH, head.albedoTexture as Texture, part, {
+        led,
+        chrome,
+        make: (name, color, metallic, roughness) => pbr(scene, name, color, metallic, roughness),
+      });
     }
     // Tail lamps: lenses just under the rear shoulder that wrap around the
     // corners onto the sides; the design decides their size and shape.
@@ -575,7 +587,8 @@ export class CarVisual {
     const fz = (h: number) => endFaceZ(f, h, 1);
     const frontW = f.halfWidth(0.99) * 2;
     const intakeH = fb + 0.1;
-    const intake = MeshBuilder.CreateBox(`intake_${id}`, { width: frontW * 0.78, height: 0.13, depth: 0.03 }, scene);
+    // Gold Car: a taller lower intake (its corner intakes are in TurboParts).
+    const intake = MeshBuilder.CreateBox(`intake_${id}`, { width: frontW * (def.turbo ? 0.7 : 0.78), height: def.turbo ? 0.16 : 0.13, depth: 0.03 }, scene);
     intake.position.set(0, f.groundY + intakeH, fz(intakeH) - 0.006);
     if (special !== "shark") part(intake, grille);
     else intake.dispose();
@@ -587,11 +600,13 @@ export class CarVisual {
     }
     const plateF = MeshBuilder.CreateBox(`plateF_${id}`, { width: 0.46, height: 0.1, depth: 0.012 }, scene);
     plateF.position.set(0, f.groundY + intakeH + 0.005, fz(intakeH) + 0.012);
-    if (sleek) plateF.dispose();
+    if (sleek || def.turbo) plateF.dispose();
     else part(plateF, plate);
     if (sporty) {
-      const splitter = MeshBuilder.CreateBox(`splitter_${id}`, { width: frontW * 0.96, height: 0.025, depth: 0.16 }, scene);
-      splitter.position.set(0, f.groundY + fb + 0.012, fz(fb + 0.03) - 0.02);
+      // Gold Car: a wide carbon splitter sticking well out in front.
+      const big = def.turbo ? 1 : 0;
+      const splitter = MeshBuilder.CreateBox(`splitter_${id}`, { width: frontW * (0.96 + big * 0.12), height: 0.025, depth: 0.16 + big * 0.12 }, scene);
+      splitter.position.set(0, f.groundY + fb + 0.012, fz(fb + 0.03) - 0.02 + big * 0.06);
       part(splitter, dark);
     }
     for (const side of sporty ? [1, -1] : []) {
@@ -609,7 +624,7 @@ export class CarVisual {
     const plateR = MeshBuilder.CreateBox(`plateR_${id}`, { width: 0.46, height: 0.1, depth: 0.012 }, scene);
     plateR.position.set(0, f.groundY + plateH, endFaceZ(f, plateH, -1) - 0.012);
     plateR.rotation.y = Math.PI;
-    if (special === "bat") plateR.dispose(); // the turbine sits there
+    if (special === "bat" || def.turbo) plateR.dispose(); // the turbine sits there
     else part(plateR, plate);
     const rearW = f.halfWidth(0.01) * 2;
     const diffZ = endFaceZ(f, rb + 0.04, -1) + 0.07;
@@ -693,11 +708,13 @@ export class CarVisual {
       const wing = MeshBuilder.CreateBox(`wing_${id}`, { width: span, height: 0.03, depth: 0.3 }, scene);
       wing.position.set(0, f.groundY + wh, f.zAt(wt) - 0.03);
       wing.rotation.x = -0.1;
-      part(wing, accent);
+      // Gold Car: the wing is gold like the body.
+      const wingMat = def.turbo ? this.skinMat : accent;
+      part(wing, wingMat);
       for (const side of [1, -1]) {
         const plateEnd = MeshBuilder.CreateBox(`wingEnd_${id}`, { width: 0.012, height: 0.16, depth: 0.36 }, scene);
         plateEnd.position.set((side * span) / 2, f.groundY + wh - 0.03, f.zAt(wt) - 0.03);
-        part(plateEnd, accent);
+        part(plateEnd, wingMat);
         const post = MeshBuilder.CreateBox(`wingPost_${id}`, { width: 0.025, height: 0.3, depth: 0.1 }, scene);
         post.position.set(side * span * 0.28, f.groundY + wh - 0.15, f.zAt(wt) + 0.02);
         part(post, dark);
@@ -721,7 +738,7 @@ export class CarVisual {
     if (special === "shark") this.sharkParts(part, { dark, led });
     if (special === "bat") this.batParts(part, { dark, chrome });
     if (special === "sport") this.sportParts(part, { dark, chrome });
-    if (work || special === "party") {
+    if (work || special === "party" || def.turbo) {
       const ctx: WorkContext = {
         scene,
         def,
@@ -740,7 +757,8 @@ export class CarVisual {
         animate: (fn) => this.animators.push(fn),
         own: (t) => this.ownTextures.push(t),
       };
-      if (special === "party") buildPartyParts(ctx);
+      if (def.turbo) this.flameMounts.push(...buildTurboParts(ctx));
+      else if (special === "party") buildPartyParts(ctx);
       else if (special === "tank") {
         const t = buildTankParts(ctx);
         this.tank = { belt: t.belt, link: t.linkLength, rollers: t.rollers, dist: 0, lastSpin: 0 };
@@ -1477,6 +1495,7 @@ export class CarVisual {
     const old = this.cabinMat.albedoTexture;
     this.cabinMat.albedoTexture = cabinTexture(this.scene, this.def, this.cabinVRight, hex, this.def.colors.accent, this.glassId);
     old?.dispose();
+    this.applyCabinFinish();
   }
 
   /** Rim colour (Rims.ts). */
@@ -1496,6 +1515,7 @@ export class CarVisual {
     const old = this.cabinMat.albedoTexture;
     this.cabinMat.albedoTexture = cabinTexture(this.scene, this.def, this.cabinVRight, this.paintHex, this.def.colors.accent, id);
     old?.dispose();
+    this.applyCabinFinish();
   }
 
   get glowId(): string | null {
@@ -1583,8 +1603,61 @@ export class CarVisual {
   }
 
   /** Metal flake of special paints (gold, chrome, candy…); plain paint otherwise. */
+  /** The paint's finish: a catalogue paint's, or the car's own for its factory paint (none: plain paint). */
+  private finish(): { metallic?: number; roughness?: number } | undefined {
+    const own = this.paintHex.toLowerCase() === this.def.colors.paint.toLowerCase() ? this.def.paintFinish : undefined;
+    return findPaint(this.paintHex) ?? own;
+  }
+
+  /**
+   * Gold Car: the painted roof and pillars of the cabin get the body's
+   * metallic finish, through a metal/roughness map drawn from the cabin
+   * texture (where it shows the paint), so the glass and the black trims
+   * keep the cabin's glassy finish. Other cars: the plain cabin finish.
+   */
+  private applyCabinFinish(): void {
+    const m = this.cabinMat;
+    const old = m.metallicTexture;
+    m.metallicTexture = null;
+    m.metallic = 0.25;
+    m.roughness = 0.12;
+    old?.dispose();
+    const fin = this.def.turbo ? this.finish() : undefined;
+    const src = m.albedoTexture as DynamicTexture | null;
+    if (!fin?.metallic || !src) return;
+    const { width: w, height: h } = src.getSize();
+    const img = (src.getContext() as unknown as CanvasRenderingContext2D).getImageData?.(0, 0, w, h);
+    if (!img?.data) return;
+    const p = Color3.FromHexString(this.paintHex);
+    const [pr, pg, pb] = [p.r * 255, p.g * 255, p.b * 255];
+    const mask = new DynamicTexture(`cabinMetal_${this.id}`, { width: w, height: h }, this.scene, true);
+    const ctx = mask.getContext() as unknown as CanvasRenderingContext2D;
+    const out = ctx.createImageData(w, h);
+    const metal = [255, Math.round((fin.roughness ?? 0.34) * 255), Math.round(fin.metallic * 255)];
+    const glassy = [255, Math.round(0.12 * 255), Math.round(0.25 * 255)];
+    for (let i = 0; i < img.data.length; i += 4) {
+      const d = img.data;
+      const paint = Math.abs(d[i] - pr) + Math.abs(d[i + 1] - pg) + Math.abs(d[i + 2] - pb) < 24;
+      const v = paint ? metal : glassy;
+      out.data[i] = v[0];
+      out.data[i + 1] = v[1];
+      out.data[i + 2] = v[2];
+      out.data[i + 3] = 255;
+    }
+    ctx.putImageData(out, 0, 0);
+    mask.update(true);
+    mask.wrapU = mask.wrapV = Texture.CLAMP_ADDRESSMODE;
+    // glTF layout: roughness in green, metalness in blue; the factors scale them.
+    m.metallicTexture = mask;
+    m.useRoughnessFromMetallicTextureGreen = true;
+    m.useMetallnessFromMetallicTextureBlue = true;
+    m.useRoughnessFromMetallicTextureAlpha = false;
+    m.metallic = 1;
+    m.roughness = 1;
+  }
+
   private applyFinish(): void {
-    const f = findPaint(this.paintHex);
+    const f = this.finish();
     for (const m of [this.paintMat, this.skinMat]) {
       m.metallic = f?.metallic ?? 0.45;
       m.roughness = f?.roughness ?? 0.34;
@@ -1620,7 +1693,7 @@ export class CarVisual {
     // every car in the scene: dispose materials without their textures, then
     // only the textures made for this car.
     const mats = new Set(this.meshes.map((m) => m.material).filter((m) => m));
-    const textures = [this.paintMat.albedoTexture, this.cabinMat.albedoTexture, ...this.ownTextures];
+    const textures = [this.paintMat.albedoTexture, this.cabinMat.albedoTexture, this.cabinMat.metallicTexture, ...this.ownTextures];
     this.root.dispose(false, false);
     for (const m of mats) m!.dispose(false, false);
     for (const t of textures) t?.dispose();

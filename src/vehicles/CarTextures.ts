@@ -214,7 +214,8 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
     const s2 = SPONSORS[(o.seed + 3) % SPONSORS.length];
     // The bat car is a night hunter, not a race car: no number or sponsors.
     // The sport car wears its coin badge instead.
-    const decals = def.special !== "bat" && def.special !== "sport";
+    // Gold Car wears its TURBOSPEED lettering instead (see below).
+    const decals = def.special !== "bat" && def.special !== "sport" && !def.turbo;
     const coin = def.special === "sport";
     for (const left of [false, true]) {
       if (coin) {
@@ -242,6 +243,31 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
         sideText(ctx, "¢", cx, cy + 2, left, `bold ${Math.round(cr * 1.2)}px Georgia, serif`, "#5a3606", sy);
       }
       sideText(ctx, coin ? def.name : def.name.toUpperCase(), X(frame.tFront - archHalf * 0.1), Y(left ? 1 - (vSideTop - 0.02) : vSideTop - 0.02), left, "bold 12px Georgia, serif", ink, sy);
+      if (def.turbo) {
+        // Gold Car: "TURBO" in black and "SPEED" in red across the door,
+        // "TS-X" under it, "V12" behind the rear wheel and "PRO GAMING" over it.
+        const dir = left ? -1 : 1;
+        const span = vSideTop - vSideLow;
+        const doorPx = (doorFront - doorRear) * W;
+        let px = Math.round(sidePx * 0.4);
+        ctx.font = `italic 900 ${px}px Arial, sans-serif`;
+        const wAll = ctx.measureText("TURBOSPEED").width;
+        if (wAll > doorPx) px = Math.max(8, Math.floor((px * doorPx) / wAll));
+        const font = `italic 900 ${px}px Arial, sans-serif`;
+        ctx.font = font;
+        const wT = ctx.measureText("TURBO").width;
+        const wS = ctx.measureText("SPEED").width;
+        const x0 = X(doorMid) - (dir * (wT + wS)) / 2;
+        const v1 = vSideLow + span * 0.55;
+        sideText(ctx, "TURBO", x0 + (dir * wT) / 2, Y(left ? 1 - v1 : v1), left, font, "#141414", sy);
+        sideText(ctx, "SPEED", x0 + dir * (wT + wS / 2), Y(left ? 1 - v1 : v1), left, font, "#c8161d", sy);
+        const v2 = vSideLow + span * 0.3;
+        sideText(ctx, "TS-X", x0 + (dir * wT) / 2, Y(left ? 1 - v2 : v2), left, `italic 900 ${Math.round(px * 0.8)}px Arial, sans-serif`, "#141414", sy);
+        const vV = vSideLow + span * 0.45;
+        sideText(ctx, "V12", X(frame.tRear - archHalf - 0.035), Y(left ? 1 - vV : vV), left, `italic 900 ${Math.round(px * 0.85)}px Arial, sans-serif`, "#141414", sy);
+        sideText(ctx, "PRO GAMING", X(frame.tRear + archHalf * 0.2), Y(left ? 1 - (vSideTop - 0.02) : vSideTop - 0.02), left, "italic bold 13px Arial, sans-serif", "#141414", sy);
+        continue;
+      }
       if (!decals) continue;
       const cx = X(doorMid);
       const cy = Y(left ? 1 - numV : numV);

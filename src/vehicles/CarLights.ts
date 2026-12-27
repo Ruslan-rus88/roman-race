@@ -11,14 +11,16 @@ import { DynamicTexture, Scene, Texture } from "@babylonjs/core";
 type Ctx = CanvasRenderingContext2D;
 type Pt = [number, number];
 
-export type HeadStyle = "blade" | "oval" | "twinRound" | "hex" | "almond" | "pixel" | "chevron" | "quad" | "arrow" | "fang" | "square";
-export type TailStyle = "cShape" | "round" | "hex" | "lines" | "slats" | "pixel" | "wing" | "bar";
+export type HeadStyle = "blade" | "oval" | "twinRound" | "hex" | "almond" | "pixel" | "chevron" | "quad" | "arrow" | "fang" | "square" | "swept";
+export type TailStyle = "cShape" | "round" | "hex" | "lines" | "slats" | "pixel" | "wing" | "bar" | "arrow";
 
 export interface LightStyle {
   head: HeadStyle;
   tail: TailStyle;
   /** Colour of the tail lights when they glow (red when not set) */
   tailColor?: string;
+  /** Body patch of the headlights, when not the usual one (HEAD_PATCH) */
+  headPatch?: { t0: number; t1: number; s0: number; s1: number };
 }
 
 /** Tail-light colours */
@@ -55,6 +57,8 @@ export const CAR_LIGHTS: Record<string, LightStyle> = {
   ocean: { head: "almond", tail: "round", tailColor: BLUE },
   freccia: { head: "blade", tail: "wing", tailColor: GREEN },
   icecream: { head: "oval", tail: "round", tailColor: PINK },
+  // Long headlights swept back along the fenders, as in Gold Car's photos.
+  gold: { head: "swept", tail: "arrow", headPatch: { t0: 0.8, t1: 0.996, s0: 7.6, s1: 11.9 } },
   fulmen: { head: "chevron", tail: "bar", tailColor: GOLD },
   tempesta: { head: "arrow", tail: "lines", tailColor: ICE },
   cometa: { head: "pixel", tail: "pixel", tailColor: BLUE },
@@ -87,6 +91,7 @@ export const TAIL_LAYOUT: Record<TailStyle, { height: number; inner: number; wra
   pixel: { height: 0.13, inner: 0.3, wrap: 0.05, bar: true },
   wing: { height: 0.16, inner: 0.4, wrap: 0.06, bar: false },
   bar: { height: 0.11, inner: 0.3, wrap: 0.05, bar: true },
+  arrow: { height: 0.13, inner: 0.44, wrap: 0.05, bar: false },
 };
 
 // ---------------------------------------------------------------------------
@@ -463,6 +468,63 @@ const HEADS: Record<HeadStyle, Design> = {
       for (const fx of [0.42, 0.72]) for (const fy of [0.4, 0.66]) p.cube(...p.P(fx, fy), s);
     },
   },
+  swept: {
+    // Long and slim, swept back along the fender to a point: a bright LED
+    // strip along the lower edge, a thin one along the top, two projectors in
+    // the wide front end (Gold Car). Only the smoked housing, its trim and
+    // the glow are drawn: the LED light guides and the projector lenses are
+    // real 3D parts on top (SWEPT_LIGHT, TurboParts).
+    outline: (c, p) => {
+      const P = p.P;
+      c.moveTo(...P(0.01, 0.9));
+      c.bezierCurveTo(...P(0.35, 0.97), ...P(0.75, 0.99), ...P(0.97, 0.96));
+      c.bezierCurveTo(...P(1.01, 0.7), ...P(1.0, 0.36), ...P(0.92, 0.16));
+      c.bezierCurveTo(...P(0.72, 0.06), ...P(0.45, 0.2), ...P(0.01, 0.9));
+      c.closePath();
+    },
+    draw: (p) => {
+      const P = p.P;
+      // Black inner panel, and a thin chrome trim along its top.
+      p.dark((c) => {
+        c.moveTo(...P(0.2, 0.84));
+        c.bezierCurveTo(...P(0.5, 0.92), ...P(0.8, 0.93), ...P(0.93, 0.89));
+        c.bezierCurveTo(...P(0.96, 0.62), ...P(0.95, 0.42), ...P(0.88, 0.32));
+        c.bezierCurveTo(...P(0.7, 0.26), ...P(0.5, 0.4), ...P(0.2, 0.84));
+        c.closePath();
+      }, "#07080a");
+      p.dark((c) => {
+        c.moveTo(...P(0.24, 0.86));
+        c.bezierCurveTo(...P(0.5, 0.925), ...P(0.8, 0.935), ...P(0.92, 0.9));
+        c.lineTo(...P(0.92, 0.87));
+        c.bezierCurveTo(...P(0.8, 0.905), ...P(0.5, 0.895), ...P(0.24, 0.86));
+        c.closePath();
+      }, "#9aa3ad");
+      // Lit: the light guides and lenses glow onto the housing round them.
+      for (const g of SWEPT_LIGHT.guides) p.ledPath((c) => {
+        c.moveTo(...P(...g[0]));
+        for (let i = 1; i + 2 < g.length; i += 3) c.bezierCurveTo(...P(...g[i]), ...P(...g[i + 1]), ...P(...g[i + 2]));
+      }, g === SWEPT_LIGHT.guides[0] ? 0.022 : 0.01);
+      for (const [fx, fy, k] of SWEPT_LIGHT.lenses) {
+        const r = Math.min(0.05, p.H * 0.17) * k;
+        p.dark(circle(...P(fx, fy), r * 1.15), "#1a1d22");
+        if (p.lit) p.ledFill(circle(...P(fx, fy), r * 0.9));
+      }
+    },
+  },
+};
+
+/**
+ * The swept headlight's light guides (cubic Béziers: a start point, then
+ * three points a curve) and projector lenses (x, y, size), in fractions of
+ * the lamp: x rear → front, y bottom → top. The texture glows round them and
+ * Gold Car builds them in 3D on top.
+ */
+export const SWEPT_LIGHT: { guides: [number, number][][]; lenses: [number, number, number][] } = {
+  guides: [
+    [[0.06, 0.86], [0.4, 0.3], [0.68, 0.14], [0.9, 0.22], [0.95, 0.25], [0.975, 0.36], [0.97, 0.5]],
+    [[0.2, 0.93], [0.5, 0.96], [0.8, 0.96], [0.94, 0.92]],
+  ],
+  lenses: [[0.7, 0.6, 1], [0.85, 0.58, 1.1]],
 };
 
 const TAILS: Record<TailStyle, Design> = {
@@ -546,6 +608,18 @@ const TAILS: Record<TailStyle, Design> = {
     },
   },
   // Slim lamp, one strong LED line (joined across the car by the light bar).
+  // Gold Car: a thin LED bar out to an arrow head pointing outwards, in a
+  // smoked housing, carried on round the corner.
+  arrow: {
+    outline: (c, p) =>
+      roundPoly(c, [[0, p.H * 0.7], [p.corner * 0.6, p.H * 0.97], [p.corner, p.H * 0.97], [p.L, p.H * 0.72], [p.L, p.H * 0.3], [p.corner, p.H * 0.04], [p.corner * 0.6, p.H * 0.04], [0, p.H * 0.34]], 0.012),
+    draw: (p) => {
+      const y = p.H * 0.52;
+      p.led([[0.04, y], [p.corner * 0.84, y]], 0.016);
+      p.led([[p.corner * 0.6, p.H * 0.88], [p.corner * 0.97, y], [p.corner * 0.6, p.H * 0.16]], 0.016);
+      p.led([[p.corner * 0.97, y], [p.L - 0.02, y]], 0.012);
+    },
+  },
   bar: {
     outline: (c, p) => roundRect(c, 0, p.H * 0.1, p.L, p.H * 0.8, 0.01),
     draw: (p) => {

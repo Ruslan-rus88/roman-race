@@ -100,6 +100,10 @@ export interface CarDef {
   slogan?: string;
   /** Not given by a level: it must be bought with credits (Ocean) */
   buyOnly?: boolean;
+  /** Gold Car: glowing jet turbines (hood, sides, tail), a gold wing and TURBOSPEED lettering on the doors */
+  turbo?: boolean;
+  /** Finish of the factory paint when it is not a catalogue paint (Gold Car's light metallic gold) */
+  paintFinish?: { metallic: number; roughness: number };
 }
 
 interface HypercarSpec {
@@ -179,6 +183,40 @@ function hypercar(o: HypercarSpec): CarDef {
     playerOnly: true,
     stars: o.stars,
     raceNumber: o.raceNumber,
+  };
+}
+
+/**
+ * Gold Car, from the user's photos: gold with black stripes over the top,
+ * gold rims and wing, and glowing jet turbines in the hood, the sides and
+ * the tail. The strongest car, with the most grip and downforce: it goes
+ * where it is pointed, even at full speed. Open from level 1 for testing;
+ * it gets its own level later, when the user says.
+ */
+function goldCar(): CarDef {
+  const base = hypercar({
+    id: "gold", name: "Gold Car", stars: 10, unlockLevel: 1, price: 1500000,
+    tagline: "Ten stars of pure gold with jet turbines in the hood, the sides and the tail. The most power and the best grip in Roman Race: it goes exactly where you point it.",
+    peakNm: 1650, topKmh: 460, zeroTo100: 1.8, mu: 1.6, mass: 1330,
+    colors: { paint: "#e8bf4a", accent: "#141414", rim: "#d4af37", caliper: "#141414" }, livery: "stripes", raceNumber: 1,
+  });
+  return {
+    ...base,
+    maxSteer: 0.58,
+    // A touch more grip at the rear than the front: it never spins.
+    tires: { mu: 1.6, rearLateral: 1.03 },
+    aero: { cdA: 0.8, clA: 2.1, frontBalance: 0.45 },
+    brakes: { torque: 4300, frontBias: 0.58, handbrakeTorque: 3400 },
+    body: {
+      ...base.body,
+      // As in the photos: the front fenders arch high over the wheels (they
+      // cover the tyres), with the hood low between them; a taller nose.
+      top: [[0, 0.62], [0.03, 0.9], [0.12, 0.95], [0.3, 0.95], [0.45, 0.9], [0.6, 0.79], [0.75, 0.69], [0.88, 0.6], [0.96, 0.52], [1, 0.44]],
+      fenderRise: 0.27,
+    },
+    // Metallic, but lighter than the catalogue Gold, so it stays gold in the shade too.
+    paintFinish: { metallic: 0.75, roughness: 0.26 },
+    turbo: true,
   };
 }
 
@@ -1212,6 +1250,12 @@ export const CARS: CarDef[] = [
     raceNumber: 17,
     slogan: "Ice cream for everyone!",
   },
+  // Gold Car, from the user's photos: gold with black stripes over the top,
+  // gold rims and wing, and glowing jet turbines in the hood, the sides and
+  // the tail. The strongest car, with the most grip and downforce: it goes
+  // where it is pointed, even at full speed. Open from level 1 for testing;
+  // it gets its own level later, when the user says.
+  goldCar(),
   // ---- Star cars above 5 stars: each opens at a high level. The 10-star
   // cars are the fastest in Roman Race, and Giove is the fastest of all.
   hypercar({

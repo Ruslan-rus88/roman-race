@@ -187,7 +187,8 @@ export function newSave(isMobile = false): SaveData {
     createdAt: now,
     updatedAt: now,
     profile: { name: "Driver", level: 1, xp: 0, credits: 5000, races: 0, wins: 0 },
-    garage: { owned: ["gladius", "fiora", ...FREE_SPECIALS], selected: "gladius", paint: {}, upgrades: {}, colors: {}, glows: {}, glow: {}, tints: {}, glass: {}, wheels: {}, rim: {} },
+    // The starter cars, and every other car of level 1 (Gold Car, for now).
+    garage: { owned: [...new Set(["gladius", "fiora", ...FREE_SPECIALS, ...CARS.filter((c) => !c.buyOnly && c.unlockLevel <= 1).map((c) => c.id)])], selected: "gladius", paint: {}, upgrades: {}, colors: {}, glows: {}, glow: {}, tints: {}, glass: {}, wheels: {}, rim: {} },
     progress: {
       unlockedTracks: ["coastal", "hills", "desert", "alpine", "antarctic", "volcano", "ocean", "forest", "pyramids", "space", "unicorns"],
       lastDifficulty: "amateur",

@@ -13,6 +13,7 @@ const out = path.join(root, ".playwright");
 const only = process.argv.find((a, i) => i >= 2 && !a.startsWith("--"));
 const trees = process.argv.includes("--trees");
 const lights = process.argv.includes("--lights");
+const close = process.argv.includes("--close");
 const exe = ["C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find((p) => fs.existsSync(p));
 
 const server = await createServer({ root, server: { port: 5193 }, logLevel: "error" });
@@ -28,7 +29,13 @@ await page.evaluate(() => {
   document.querySelectorAll(".banner-box").forEach((b) => b.remove());
 });
 
-const views = lights
+const views = close
+  ? {
+      "head-close": [1.7, 0.5, 3.4, 0.62, 0.12, 2.05],
+      "head-front": [0.35, 0.35, 4.0, 0.6, 0.1, 2.2],
+      "side-close": [2.4, 0.8, 0.2, 0.9, 0.5, -0.5],
+    }
+  : lights
   ? {
       front34: [3.4, 1.25, 4.4, 0, 0.45, 0],
       rear34: [-3.6, 1.4, -4.6, 0, 0.45, 0],
@@ -47,7 +54,7 @@ const views = lights
       rear: [0, 1.1, -6, 0, 0.55, 0],
       wheel: [2.2, 0.55, 2.6, 0.8, 0.35, 1.3],
     };
-const allCars = ["ocean", "freccia", "fulmen", "tempesta", "cometa", "fenice", "mercurio", "giove", "gladius", "aurelia", "praetor", "fiora", "centurion", "vesta", "lupa", "vulcano", "titan", "squalo", "pipistrello", "grsport", "trattore", "muletto", "betoniera", "rullo", "pompiere", "erbro", "tank"];
+const allCars = ["gold", "ocean", "freccia", "fulmen", "tempesta", "cometa", "fenice", "mercurio", "giove", "gladius", "aurelia", "praetor", "fiora", "centurion", "vesta", "lupa", "vulcano", "titan", "squalo", "pipistrello", "grsport", "trattore", "muletto", "betoniera", "rullo", "pompiere", "erbro", "tank"];
 const cars = only === "all" ? allCars : only ? only.split(",") : ["gladius", "aurelia", "praetor"];
 for (const id of cars) {
   await page.evaluate((carId) => {
