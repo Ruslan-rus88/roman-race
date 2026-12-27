@@ -947,6 +947,9 @@ export class Game {
       this.input.rumble(0.15, 40);
     };
     session.onLavaBurn = () => this.hud?.message("🔥 Lava! Your car is burning: −20% speed", 1.8);
+    session.onBlackHoleWarn = (left) => this.hud?.message(left === 20 ? "🕳️ A black hole is coming! 20 s" : left >= 5 ? `🕳️ Black hole: ${left} s!` : `🕳️ ${left}…`, left >= 5 ? 1.8 : 0.9);
+    session.onBlackHole = (e) =>
+      this.hud?.message(e === "swallowed" ? "🕳️ Swallowed by the black hole!" : e === "spat" ? "⚪ Out of the white hole! Back on the road in 3 s" : "🛣️ Back on the road!", e === "spat" ? 2.6 : 1.6);
     session.onAsteroid = (direct) => this.hud?.message(direct ? "☄️ Asteroid hit! −40% speed" : "🔥 Burning crater! −22% speed", 1.6);
     session.onRock = (how) => this.hud?.message(how === "direct" ? "🪨 Falling rock! −45% speed" : "🪨 You hit a rock! −35% speed", 1.6);
     session.onSand = () => this.hud?.message("🏜️ Sand on the road! It drags and slides", 1.6);

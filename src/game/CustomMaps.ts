@@ -66,7 +66,7 @@ export const CUSTOM_MAPS: CustomMapDef[] = [
     icon: "🚀",
     environment: "space",
     tagline: "From the Earth to the Moon on a road of light, past the planets and the Sun.",
-    note: "A one-way road through space. An orange ring on the road means an asteroid is about to hit it: a hit or its burning crater slows you down. Every lap ends on the Moon, where a bubble carries you back to the Earth. The last lap ends on the Moon.",
+    note: "A one-way road through space. An orange ring on the road means an asteroid is about to hit it: a hit or its burning crater slows you down. A black hole comes for you from far away: in 20 seconds it swallows you, a white hole spits you out far in space, and 3 seconds later you land back on the road. Every lap ends on the Moon, where a bubble carries you back to the Earth. The last lap ends on the Moon.",
     theme: "space-mode",
     fixedSky: true,
   },

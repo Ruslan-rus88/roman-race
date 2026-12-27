@@ -573,7 +573,7 @@ export const TRACKS: TrackDef[] = [
   // One way only: from the Earth to the Moon.
   track("unicorns", "unicorns_arcobaleno", "Arcobaleno", "Grand Prix", "A road in the sunset sky over a sea of clouds, under a rainbow, with flying unicorns. Watch out for the popcorn!", UNICORNS, ARCOBALENO, "sunset", 13, 8),
   track("unicorns", "unicorns_arcobaleno_rev", "Arcobaleno", "Reverse", "The sky road the other way round, the sun in your eyes.", UNICORNS, reverse(ARCOBALENO), "sunset", 13, 8),
-  track("space", "space_luna", "Earth to Moon", "Grand Prix", "Launch from the Earth, climb past Mars, Saturn and Jupiter and land on the Moon. Asteroids fall on the road.", SPACE, SPACE_ROAD, "noon", 13, 8),
+  track("space", "space_luna", "Earth to Moon", "Grand Prix", "Launch from the Earth, climb past Mars, Saturn and Jupiter and land on the Moon. Asteroids fall on the road, and a black hole comes for you.", SPACE, SPACE_ROAD, "noon", 13, 8),
 ];
 
 export const ENVIRONMENTS: EnvironmentDef[] = [COASTAL, HILLS, DESERT, ALPINE, ANTARCTIC, VOLCANO, OCEAN, FOREST, PYRAMIDS, SPACE, UNICORNS];

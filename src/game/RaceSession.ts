@@ -14,6 +14,7 @@ import { BURN_TIME, LavaDrops } from "./LavaDrops";
 import { Popcorn } from "./Popcorn";
 import { OceanLeaks } from "./OceanLeaks";
 import { Asteroids } from "./Asteroids";
+import { BlackHole, type BlackHoleEvent } from "./BlackHole";
 import { FallingRocks, type RockHit } from "./FallingRocks";
 import { ARRIVAL_DIST, BUBBLE_DIST } from "../tracks/Space";
 import { Weapons, hitsAll, type WeaponId } from "./Weapons";
@@ -218,6 +219,12 @@ export class RaceSession {
   readonly asteroids: Asteroids | null = null;
   /** The player was slowed by an asteroid (`direct`: hit by it, else drove through its crater) */
   onAsteroid: (direct: boolean) => void = () => undefined;
+  /** Space: the black hole that comes for the player and the white hole that spits them back out */
+  readonly blackHole: BlackHole | null = null;
+  /** The black hole is coming (seconds left before it strikes) */
+  onBlackHoleWarn: (secondsLeft: number) => void = () => undefined;
+  /** The player was swallowed, spat out of the white hole, or is back on the road */
+  onBlackHole: (e: BlackHoleEvent) => void = () => undefined;
   /** Unicorns: popcorn falling on the road */
   readonly popcorn: Popcorn | null = null;
   /** The player was slowed by popcorn (`direct`: hit by it, else drove into the heap) */
@@ -292,6 +299,31 @@ export class RaceSession {
       rocks.onImpact = (p) => {
         const d = Vector3.Distance(p, world.camera.camera.position);
         if (d < 110) this.audio.asteroid(1 - d / 110);
+      };
+      const hole = (this.blackHole = new BlackHole(world.scene, spline, world.quality, world.particleTexture, world.camera.camera.maxZ));
+      hole.onWarn = (left) => {
+        if (left >= 10) this.audio.blackHoleWarning();
+        this.onBlackHoleWarn(left);
+      };
+      let rumbleAt = 0;
+      hole.onPull = (k) => {
+        if (k <= 0 || this.time < rumbleAt) return;
+        rumbleAt = this.time + 0.45;
+        this.input.rumble(0.15 + 0.5 * k, 380);
+      };
+      hole.onEvent = (car, e) => {
+        // (No light pool on the road while there is no road under the car.)
+        if (e === "swallowed") car.visual.setBeam(0);
+        else if (e === "landed") car.visual.setBeam(this.beamFor(car.isPlayer));
+        if (!car.isPlayer) return;
+        if (e === "swallowed") {
+          this.audio.blackHoleSwallow();
+          this.input.rumble(1, 900);
+        } else if (e === "spat") {
+          this.audio.whiteHoleSpit();
+          this.input.rumble(0.7, 400);
+        } else this.input.rumble(0.5, 250);
+        this.onBlackHole(e);
       };
     }
     if (world.ocean) {
@@ -444,7 +476,7 @@ export class RaceSession {
     visual.setDetailDistance(world.quality.carDetailDistance);
     // Night: a light pool on the road ahead, except for the player when the
     // scene has a real headlight for them.
-    if (world.env.darkness >= 0.5 && !(isPlayer && world.env.headlight)) visual.setBeam(isPlayer ? 0.55 : 0.32);
+    visual.setBeam(this.beamFor(isPlayer));
     world.env.addShadowCaster(visual.body, false);
     const particles = new CarParticles(world.scene, world.particleTexture, world.quality, isPlayer ? [2, 3] : [3]);
     const engine = this.audio.createEngine(def.cylinders, !isPlayer);
@@ -871,6 +903,23 @@ export class RaceSession {
   private track(car: RaceCar, dt: number): void {
     const spline = this.world.spline;
     const p = car.vehicle.node.position;
+    // Space: in the black hole or flying back from the white hole, nothing counts
+    // until it lands; then the way it was carried counts as driven.
+    const hole = this.blackHole;
+    if (hole?.riding(car)) {
+      // Out in space the camera holds right behind the car (far too fast to trail it).
+      if (car.isPlayer && (hole.takeJump(car) || hole.flying(car))) this.world.camera.snap();
+      if (car.vehicle.carried) return;
+      const from = hole.land(car)!;
+      const landed = spline.nearest(p.x, p.y, p.z);
+      car.state.progress += spline.delta(from, landed.dist);
+      car.lastDist = landed.dist;
+      car.state.trackIndex = landed.index;
+      car.state.lateral = landed.lateral;
+      car.upsideDown = 0;
+      car.ai?.clearStuck();
+      return;
+    }
     const near = spline.nearest(p.x, p.y, p.z, car.state.trackIndex, 25);
     const delta = spline.delta(car.lastDist, near.dist);
     car.lastDist = near.dist;
@@ -1059,6 +1108,12 @@ export class RaceSession {
   }
 
   private readonly assistedInput: VehicleInput = emptyInput();
+
+  /** Night: how bright a car's light pool on the road is (0: none; the player has a real headlight where the scene gives one). */
+  private beamFor(isPlayer: boolean): number {
+    const env = this.world.env;
+    return env.darkness >= 0.5 && !(isPlayer && env.headlight) ? (isPlayer ? 0.55 : 0.32) : 0;
+  }
 
   resetCar(car: RaceCar): void {
     const spline = this.world.spline;
@@ -1346,6 +1401,7 @@ export class RaceSession {
     this.lava?.update(dt, this.runningCars, this.player, this.phase === "racing");
     this.popcorn?.update(dt, this.runningCars, this.player, this.phase === "racing");
     this.asteroids?.update(dt, this.runningCars, this.player, this.phase === "racing");
+    this.blackHole?.update(dt, this.runningCars, this.player, this.phase === "racing", this.world.camera.camera.position);
     this.rocks?.update(dt, this.runningCars, this.player, this.phase === "racing");
     this.leaks?.update(dt, this.runningCars, this.phase === "racing");
     this.weapons?.update(dt);
@@ -1387,6 +1443,7 @@ export class RaceSession {
     this.popcorn?.dispose();
     this.leaks?.dispose();
     this.asteroids?.dispose();
+    this.blackHole?.dispose();
     this.rocks?.dispose();
     this.audio.stopRaceLayers();
   }

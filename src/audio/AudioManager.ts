@@ -432,6 +432,102 @@ export class AudioManager {
     [2093, 2637, 3136].forEach((f, i) => setTimeout(() => this.beep(f, 0.12, 0.07), 520 + i * 70));
   }
 
+  /** Space: a black hole is coming: a low, slow throb. */
+  blackHoleWarning(): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(55, t);
+    o.frequency.linearRampToValueAtTime(41, t + 2.2);
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 220;
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 3;
+    const lg = ctx.createGain();
+    lg.gain.value = 0.12;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.22, t + 0.4);
+    g.gain.setValueAtTime(0.22, t + 1.6);
+    g.gain.linearRampToValueAtTime(0, t + 2.3);
+    lfo.connect(lg).connect(g.gain);
+    o.connect(lp).connect(g).connect(this.sfx);
+    o.start(t);
+    lfo.start(t);
+    o.stop(t + 2.4);
+    lfo.stop(t + 2.4);
+  }
+
+  /** Space: swallowed by the black hole: everything sucked down into a deep rumble. */
+  blackHoleSwallow(): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const len = 2.6;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.loop = true;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(3000, t);
+    lp.frequency.exponentialRampToValueAtTime(90, t + len);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.05, t);
+    g.gain.linearRampToValueAtTime(0.6, t + 0.6);
+    g.gain.setValueAtTime(0.6, t + 1.6);
+    g.gain.exponentialRampToValueAtTime(0.001, t + len);
+    src.connect(lp).connect(g).connect(this.sfx);
+    src.start(t, Math.random());
+    src.stop(t + len + 0.05);
+    const o = ctx.createOscillator();
+    o.type = "sine";
+    o.frequency.setValueAtTime(320, t);
+    o.frequency.exponentialRampToValueAtTime(28, t + len * 0.8);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0, t);
+    og.gain.linearRampToValueAtTime(0.35, t + 0.3);
+    og.gain.exponentialRampToValueAtTime(0.001, t + len);
+    o.connect(og).connect(this.sfx);
+    o.start(t);
+    o.stop(t + len + 0.05);
+  }
+
+  /** Space: thrown out of the white hole: a bright rising blast and a sparkle. */
+  whiteHoleSpit(): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.loop = true;
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.Q.value = 0.8;
+    bp.frequency.setValueAtTime(300, t);
+    bp.frequency.exponentialRampToValueAtTime(4000, t + 0.5);
+    bp.frequency.exponentialRampToValueAtTime(900, t + 1.6);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.7, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 1.7);
+    src.connect(bp).connect(g).connect(this.sfx);
+    src.start(t, Math.random());
+    src.stop(t + 1.75);
+    const o = ctx.createOscillator();
+    o.type = "triangle";
+    o.frequency.setValueAtTime(180, t);
+    o.frequency.exponentialRampToValueAtTime(1600, t + 0.45);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.25, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+    o.connect(og).connect(this.sfx);
+    o.start(t);
+    o.stop(t + 0.75);
+    [1568, 2093, 2637, 3136].forEach((f, i) => setTimeout(() => this.beep(f, 0.12, 0.06), 150 + i * 60));
+  }
+
   /** Boost pad: a rising whoosh. */
   boost(): void {
     if (!this.ctx) return;

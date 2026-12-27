@@ -145,6 +145,8 @@ export class Vehicle {
   private carryPath: ((t: number, pos: Vector3, rot: Quaternion) => void) | null = null;
   private carryTime = 0;
   private carryLength = 0;
+  /** Speed (m/s) it drives on at when the carry ends, straight ahead (0: stopped) */
+  private carryExit = 0;
   private readonly carryPos = new Vector3();
   private readonly carryRot = new Quaternion();
   /** Highest speed allowed (m/s) and share of the throttle that gets through: the food weapon */
@@ -353,12 +355,17 @@ export class Vehicle {
     return this.carryPath !== null;
   }
 
-  /** Hit by Tornado: carried along `path` for `seconds`, then put down where it ends, stopped. */
-  carry(seconds: number, path: (t: number, pos: Vector3, rot: Quaternion) => void): void {
+  /**
+   * Hit by Tornado (or swallowed by the black hole): carried along `path` for
+   * `seconds`, then put down where it ends, stopped, or going straight on at
+   * `exitSpeed` m/s.
+   */
+  carry(seconds: number, path: (t: number, pos: Vector3, rot: Quaternion) => void, exitSpeed = 0): void {
     if (!this.carryPath) this.body.setMotionType(PhysicsMotionType.ANIMATED);
     this.carryPath = path;
     this.carryTime = 0;
     this.carryLength = seconds;
+    this.carryExit = exitSpeed;
   }
 
   /** Ends a carry (at once if it is still going): the car is put down where its path ends. */
@@ -368,7 +375,7 @@ export class Vehicle {
     this.carryPath = null;
     path(this.carryLength, this.carryPos, this.carryRot);
     this.body.setMotionType(PhysicsMotionType.DYNAMIC);
-    this.teleport(this.carryPos, this.carryRot);
+    this.teleport(this.carryPos, this.carryRot, this.carryExit > 0 ? Vector3.Forward().applyRotationQuaternion(this.carryRot).scaleInPlace(this.carryExit) : undefined);
   }
 
   /** Hit by Backwards: rolls back along the road at `speed` (m/s) for `seconds`. */
