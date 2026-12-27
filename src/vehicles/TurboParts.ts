@@ -125,8 +125,8 @@ export function buildTurboParts(c: WorkContext): TurboFlame[] {
       // Lathe shells are built round y: scaled (x wide, z high), then laid along z.
       const R = d * 0.53;
       const shell = Matrix.Scaling(1.06, 1, 0.94).multiply(alongZ);
-      c.part(piece(lathe("turboNacelle", (s) => R * (s < 0.12 ? 1 : Math.cos(((s - 0.12) / 0.88) * Math.PI * 0.5) ** 0.7), 0, len), shell), c.skin);
-      const Rf = R * 1.8;
+      c.part(piece(lathe("turboNacelle", (s) => R * (s < 0.5 ? 1 : Math.cos(((s - 0.5) / 0.5) * Math.PI * 0.5) ** 0.55), 0, len), shell), c.skin);
+      const Rf = R * 1.3;
       const swell = (s: number) => Rf * Math.sin(Math.min(1, s / 0.22) * Math.PI * 0.5) * (s < 0.3 ? 1 : Math.cos(((s - 0.3) / 0.7) * Math.PI * 0.5) ** 0.8);
       c.part(piece(lathe("turboSwell", swell, 0.05, len * 1.25), Matrix.Scaling(1, 1, 0.3).multiply(alongZ).multiply(Matrix.Translation(0, -fairing.sunk - 0.012, 0))), c.skin);
       // A steel casing ring at the front, as in the photo, before the gold takes over.
@@ -163,6 +163,61 @@ export function buildTurboParts(c: WorkContext): TurboFlame[] {
     const sd = 0.3;
     const sideSunk = sd * 0.12;
     turbine(new Vector3(side * (Math.abs(sp.x) + sideSunk), sp.y, sp.z + 0.2), sd, 0.4, side * 0.12, 0, { sunk: sideSunk }, -side * Math.PI * 0.5);
+  }
+
+  // Hood: a dark air scoop between the turbines, in front of them, a
+  // trapezoid narrowing towards the nose, with slats and a gold flame in it.
+  {
+    const S = 256;
+    const ventTex = new DynamicTexture(`turboScoop_${id}`, { width: S, height: S }, scene, true);
+    const vx = ventTex.getContext() as CanvasRenderingContext2D;
+    // Texture u runs across the car, v from the rear edge (0) to the front (1).
+    const depth = vx.createLinearGradient(0, 0, 0, S);
+    depth.addColorStop(0, "#020203");
+    depth.addColorStop(0.6, "#0c0d10");
+    depth.addColorStop(1, "#16181c");
+    vx.fillStyle = depth;
+    vx.fillRect(0, 0, S, S);
+    // Slats across the opening.
+    for (let k = 1; k < 7; k++) {
+      const y = (k / 7) * S;
+      vx.fillStyle = "#24272d";
+      vx.fillRect(0, y - 3, S, 4);
+      vx.fillStyle = "#000";
+      vx.fillRect(0, y + 1, S, 3);
+    }
+    // A gold flame, as on the photo, rising from the front towards the windscreen.
+    vx.strokeStyle = "#e8bf4a";
+    vx.lineCap = "round";
+    for (const [w, x0, bend] of [[9, 0.5, 0], [6, 0.42, -0.12], [6, 0.58, 0.12], [4, 0.35, -0.2], [4, 0.65, 0.2]] as const) {
+      vx.lineWidth = w;
+      vx.beginPath();
+      vx.moveTo(S * 0.5, S * 0.92);
+      vx.bezierCurveTo(S * (0.5 + bend * 0.3), S * 0.6, S * (x0 + bend * 0.6), S * 0.4, S * x0, S * 0.1);
+      vx.stroke();
+    }
+    // Gold edge round the opening.
+    vx.lineWidth = 6;
+    vx.strokeRect(3, 3, S - 6, S - 6);
+    ventTex.update();
+    c.own(ventTex);
+    const ventMat = c.mat(`turboScoop_${id}`, Color3.White(), 0.2, 0.55);
+    ventMat.albedoTexture = ventTex;
+    const t0 = 0.85;
+    const t1 = 0.91;
+    const hxRear = f.edgeX(0.83) * 0.5 - 0.22;
+    const rows: Vector3[][] = [];
+    for (let i = 0; i <= 6; i++) {
+      const t = t0 + ((t1 - t0) * i) / 6;
+      const half = hxRear * (1 - 0.25 * (i / 6));
+      const row: Vector3[] = [];
+      for (let j = 0; j <= 8; j++) {
+        const x = -half + (2 * half * j) / 8;
+        row.push(new Vector3(x, g + f.topAt(t, Math.abs(x) / f.edgeX(t)) + 0.007, f.zAt(t)));
+      }
+      rows.push(row);
+    }
+    c.part(MeshBuilder.CreateRibbon(`turboScoop_${id}`, { pathArray: rows, sideOrientation: Mesh.DOUBLESIDE }, scene), ventMat);
   }
 
   // Nose: a TS-X badge in the middle over the lower intake.
@@ -273,15 +328,36 @@ export function buildTurboParts(c: WorkContext): TurboFlame[] {
   const wt = 0.045;
   const wz = f.zAt(wt) - 0.02;
   const wy = g + f.top(wt) + 0.3;
-  const span = b.width * 0.98;
-  const main = MeshBuilder.CreateBox(`turboWing_${id}`, { width: span, height: 0.035, depth: 0.38 }, scene);
-  main.position.set(0, wy, wz);
-  main.rotation.x = -0.1;
-  c.part(main, c.skin);
-  const flap = MeshBuilder.CreateBox(`turboFlap_${id}`, { width: span * 0.98, height: 0.025, depth: 0.15 }, scene);
-  flap.position.set(0, wy + 0.06, wz - 0.2);
-  flap.rotation.x = -0.45;
-  c.part(flap, c.skin);
+  const span = b.width * 0.86;
+  // Curved airfoils (not flat boxes), so the paint shines on them as on the body.
+  const foil: [number, number][] = [[0.19, 0], [0.16, 0.022], [0.09, 0.032], [0, 0.028], [-0.1, 0.018], [-0.19, 0.006], [-0.19, 0], [-0.1, -0.008], [0, -0.012], [0.1, -0.012], [0.16, -0.008]];
+  // The wing faces the open sky and looks lighter than the curved body in
+  // the same paint: its own paint, a little darker, that follows repaints.
+  const wingPaint = c.mat(`turboWingPaint_${id}`, Color3.Black(), c.skin.metallic ?? 0.45, c.skin.roughness ?? 0.34);
+  wingPaint.clearCoat.isEnabled = true;
+  wingPaint.clearCoat.intensity = 1;
+  wingPaint.clearCoat.roughness = 0.04;
+  wingPaint.backFaceCulling = false;
+  wingPaint.twoSidedLighting = true;
+  const followPaint = () => {
+    c.skin.albedoColor.scaleToRef(0.72, wingPaint.albedoColor);
+    wingPaint.metallic = c.skin.metallic;
+    wingPaint.roughness = c.skin.roughness;
+  };
+  followPaint();
+  c.animate(followPaint);
+  const airfoil = (name: string, w: number, scale: number, tilt: number, y: number, z: number) => {
+    const m = MeshBuilder.ExtrudeShape(`${name}_${id}`, {
+      shape: foil.map(([fz, fy]) => new Vector3(-fz * scale, fy * scale, 0)),
+      path: [new Vector3(0, 0, -w / 2), new Vector3(0, 0, w / 2)],
+      closeShape: true,
+      cap: Mesh.CAP_ALL,
+    }, scene);
+    m.bakeTransformIntoVertices(Matrix.RotationY(Math.PI / 2).multiply(Matrix.RotationX(tilt)).multiply(Matrix.Translation(0, y, z)));
+    c.part(m, wingPaint);
+  };
+  airfoil("turboWing", span, 1, -0.1, wy, wz);
+  airfoil("turboFlap", span * 0.98, 0.42, -0.45, wy + 0.06, wz - 0.2);
   // End plate outline (z, y) round the wing: low at the front, tall and swept at the back.
   const plate: [number, number][] = [[0.22, -0.05], [0.19, 0.04], [-0.08, 0.16], [-0.27, 0.15], [-0.28, -0.08], [0.02, -0.11]];
   for (const side of [1, -1]) {
