@@ -215,6 +215,8 @@ function goldCar(): CarDef {
       // cover the tyres), with the hood low between them; a taller nose.
       // A low, flat rear deck right over the tail lights (the rear photo).
       top: [[0, 0.74], [0.025, 0.8], [0.1, 0.84], [0.25, 0.88], [0.36, 0.92], [0.45, 0.9], [0.6, 0.79], [0.75, 0.69], [0.88, 0.6], [0.96, 0.52], [1, 0.44]],
+      // Tighter, rounder sides over the wheels.
+      flare: 0.055,
       fenderRise: 0.27,
       // Only the front fenders rise high: no humps over the rear wheels.
       fenderRear: 0.15,
@@ -222,7 +224,8 @@ function goldCar(): CarDef {
       wing: "none",
     },
     // Metallic, but lighter than the catalogue Gold, so it stays gold in the shade too.
-    paintFinish: { metallic: 0.75, roughness: 0.26 },
+    // Satin: a soft sheen, not a plastic gloss.
+    paintFinish: { metallic: 0.8, roughness: 0.34 },
     turbo: true,
   };
 }

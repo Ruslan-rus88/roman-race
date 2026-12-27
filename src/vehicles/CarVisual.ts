@@ -3,7 +3,7 @@ import type { CarDef } from "./CarDefinitions";
 import { findPaint } from "./Paints";
 import type { Vehicle } from "../physics/Vehicle";
 import { BodyFrame, buildBodyMesh, buildCabinMesh, buildRearLamp, buildSurfacePatch, endFaceZ, sideXAt } from "./CarBody";
-import { brakeDiscTexture, cabinTexture, grilleTexture, liveryTexture, plateTexture, signTexture, tireTexture, ventTexture } from "./CarTextures";
+import { brakeDiscTexture, cabinTexture, carbonTexture, grilleTexture, liveryTexture, plateTexture, signTexture, tireTexture, ventTexture } from "./CarTextures";
 import { HEAD_PATCH, LAMP_RED, NOSE_BAR, TAIL_LAYOUT, carLights, headlightTextures, taillightTextures } from "./CarLights";
 import { factoryGlass } from "./Glass";
 import { rimFor } from "./Rims";
@@ -460,6 +460,15 @@ export class CarVisual {
     this.cabinMat.environmentIntensity = 1.25;
     this.applyLivery();
     const dark = pbr(scene, `trim_${id}`, new Color3(0.022, 0.023, 0.026), 0.3, 0.4);
+    if (def.turbo) {
+      // Gold Car: the black parts (splitter, bumper, diffuser, skirts, wing plates) are matte carbon.
+      const carbon = carbonTexture(scene);
+      this.ownTextures.push(carbon);
+      dark.albedoColor = Color3.White();
+      dark.albedoTexture = carbon;
+      dark.metallic = 0.15;
+      dark.roughness = 0.6;
+    }
     const accent = pbr(scene, `accent_${id}`, def.colors.accent, 0.3, 0.3, true);
     const chrome = pbr(scene, `chrome_${id}`, new Color3(0.8, 0.8, 0.82), 1, 0.18);
     const grille = pbr(scene, `grille_${id}`, Color3.White(), 0.2, 0.5);
