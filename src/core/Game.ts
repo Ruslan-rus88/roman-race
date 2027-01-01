@@ -13,7 +13,8 @@ import { RaceSession, type RaceConfig, type RaceMode } from "../game/RaceSession
 import { getTrack, TRACKS, type TimeOfDay, type Weather } from "../tracks/TrackDefinitions";
 import { DIFFICULTIES } from "../game/Difficulty";
 import { CarVisual } from "../vehicles/CarVisual";
-import { getCar } from "../vehicles/CarDefinitions";
+import { getCar, type CarDef } from "../vehicles/CarDefinitions";
+import { isBuiltId, type CarBuild } from "../vehicles/CarBuild";
 import { CAMERA_NAMES, OrbitShowcase } from "../graphics/Cameras";
 import type { GhostData } from "../game/Ghost";
 import { ReplayPlayer } from "../game/Replay";
@@ -97,6 +98,12 @@ export class Game {
   /** Turntable under the showcase car: it turns while the Garage is open */
   private showcaseSpin: TransformNode | null = null;
   private showcaseYaw = 0;
+  /** The side of the car the Workshop shows (rad from its front; null: it keeps turning) */
+  private showcaseFace: number | null = null;
+  /** Place of the showcase car on the screen (see OrbitShowcase) */
+  private showcaseFrame = { aside: 0, raised: 0, distance: 1 };
+  /** A car is being built: the progress must not be replaced under it */
+  private inWorkshop = false;
   private inGarage = false;
   /** The showcase car is a locked one: shown as a black silhouette */
   private showcaseLocked = false;
@@ -131,16 +138,16 @@ export class Game {
     this.save = new SaveManager(store, isMobileDevice());
     this.account = new Account(store, this.save, isMobileDevice());
     // The account's progress may arrive from the server: not in the middle of a race.
-    this.account.canReplace = () => this.state === "menu" || this.state === "boot";
+    this.account.canReplace = () => (this.state === "menu" && !this.inWorkshop) || this.state === "boot";
     this.account.onReplaced = () => this.progressReplaced();
     const pr = this.save.data.progress;
     const g = this.save.data.garage;
-    if (!g.owned.includes(g.selected)) g.selected = g.owned[0];
+    this.save.fixSelected();
     this.setup = {
       mode: "race",
       trackKey: TRACKS[0].key,
       carId: g.selected,
-      paint: g.paint[g.selected] ?? getCar(g.selected).colors.paint,
+      paint: this.save.paintOf(g.selected),
       difficulty: pr.lastDifficulty,
       laps: pr.lastLaps,
       opponents: pr.lastOpponents,
@@ -325,13 +332,12 @@ export class Game {
     this.state = prevState === "boot" ? "menu" : prevState;
   }
 
-  private createShowcase(): void {
+  private createShowcase(def = getCar(this.setup.carId)): void {
     if (!this.world) return;
     // Keep the camera where it was when only the car changes (garage slides).
     const orbitAngle = this.showcase?.angle ?? 0;
     this.disposeShowcase();
     const grid = this.world.track.grid[0];
-    const def = getCar(this.setup.carId);
     this.showcaseNode = new TransformNode("showcase", this.world.scene);
     this.showcaseNode.position = grid.pos.add(new Vector3(0, def.cogHeight + 0.012, 0));
     this.showcaseNode.rotationQuaternion = grid.rot.clone();
@@ -354,6 +360,7 @@ export class Game {
     this.showcase = new OrbitShowcase(this.world.camera.camera);
     this.showcase.angle = orbitAngle;
     this.showcase.speed = this.inGarage ? 0 : 0.12;
+    Object.assign(this.showcase, this.showcaseFrame);
     this.world.scene.activeCamera = this.world.camera.camera;
   }
 
@@ -372,7 +379,7 @@ export class Game {
    * what the player has on that car.
    */
   private previewCar(carId: string, paint?: string, locked = false, glass?: string, glow?: string | null, rim?: string): void {
-    const p = paint ?? this.save.data.garage.paint[carId] ?? getCar(carId).colors.paint;
+    const p = paint ?? this.save.paintOf(carId);
     this.showcaseLocked = locked;
     this.showcaseLook = { carId, glass: glass ?? this.save.glassOf(carId), glow: glow === undefined ? this.save.glowOf(carId) : glow, rim: rim ?? this.save.rimOf(carId) };
     if (carId !== this.setup.carId || !this.showcaseCar) {
@@ -387,6 +394,15 @@ export class Game {
       this.showcaseCar.setRim(this.showcaseLook.rim);
       this.showcaseCar.setSilhouette(locked);
     }
+  }
+
+  /** Shows a car that is being built (not saved yet) on the turntable. */
+  private previewBuild(def: CarDef, look: CarBuild["look"]): void {
+    this.showcaseLocked = false;
+    this.setup.carId = def.id;
+    this.setup.paint = look.paint;
+    this.showcaseLook = { carId: def.id, glass: look.glass, glow: look.glow, rim: look.rim };
+    this.createShowcase(def);
   }
 
   // ---------------------------------------------------------------- Screens
@@ -408,6 +424,7 @@ export class Game {
       trial: () => this.showSetup("timetrial"),
       multiplayer: () => this.showMultiplayer(),
       garage: () => this.showGarage(),
+      workshop: () => this.showGarage(this.save.data.garage.selected, true),
       records: () => this.menus.showRecords(() => this.showMenu()),
       settings: () => this.showSettings(() => this.showMenu()),
       credits: () => this.menus.showCredits(() => this.showMenu()),
@@ -419,13 +436,13 @@ export class Game {
   private progressReplaced(): void {
     const d = this.save.data;
     const g = d.garage;
-    if (!g.owned.includes(g.selected)) g.selected = g.owned[0];
+    this.save.fixSelected();
     this.setup.difficulty = d.progress.lastDifficulty;
     this.setup.laps = d.progress.lastLaps;
     this.setup.opponents = d.progress.lastOpponents;
     if (this.state !== "menu") {
       this.setup.carId = g.selected;
-      this.setup.paint = g.paint[g.selected] ?? getCar(g.selected).colors.paint;
+      this.setup.paint = this.save.paintOf(g.selected);
       return;
     }
     this.previewCar(g.selected);
@@ -498,9 +515,14 @@ export class Game {
     }, ROOM_LIST_REFRESH_MS);
   }
 
-  /** The car this player races online: their pick in an All cars room, else the Garage's. */
+  /**
+   * The car this player races online: their pick in an All cars room, else the
+   * Garage's. A car they built can't go online yet: then one of the others.
+   */
   private onlineCarId(): string {
-    return this.net?.room?.cars === "all" && this.onlineCar ? this.onlineCar : this.save.data.garage.selected;
+    const { selected, owned } = this.save.data.garage;
+    if (this.onlineCar && (this.net?.room?.cars === "all" || (isBuiltId(selected) && owned.includes(this.onlineCar)))) return this.onlineCar;
+    return isBuiltId(selected) ? owned[0] : selected;
   }
 
   /** The player as the others see them: their car, as it is painted, and their weapon. */
@@ -581,7 +603,7 @@ export class Game {
       changeSetup: (setup) => net.setup(setup),
       changeCar: (carId) => {
         // In an All cars room the pick stays online; in an Own cars room it is the Garage's car.
-        if (net.room?.cars === "all") this.onlineCar = carId;
+        if (net.room?.cars === "all" || isBuiltId(this.save.data.garage.selected)) this.onlineCar = carId;
         else {
           this.save.data.garage.selected = carId;
           this.save.save();
@@ -676,18 +698,53 @@ export class Game {
     this.menus.showCustomMaps((m) => this.showSetup(m.id), () => this.showMenu());
   }
 
-  /** The Garage, opened on `carId` (default: the car of the race setup). */
-  private showGarage(carId = this.setup.carId): void {
+  /** The Garage, opened on `carId` (default: the car of the race setup); `workshop`: on the cars the player built. */
+  private showGarage(carId = this.setup.carId, workshop = false): void {
     // The car turns on the turntable; the camera holds still.
     this.inGarage = true;
     if (this.showcase) this.showcase.speed = 0;
-    this.menus.showGarage(carId, (id, look, locked) => this.previewCar(id, look.paint, locked, look.glass, look.glow, look.rim), () => {
-      this.inGarage = false;
-      if (this.showcase) this.showcase.speed = 0.12;
-      const g = this.save.data.garage;
-      this.previewCar(g.selected);
-      this.showMenu();
+    this.menus.showGarage(carId, {
+      workshop,
+      preview: (id, look, locked) => this.previewCar(id, look.paint, locked, look.glass, look.glow, look.rim),
+      previewBuild: (def, look) => this.previewBuild(def, look),
+      build: (id, copy) => this.showBuilder(id, copy),
+      back: () => {
+        this.inGarage = false;
+        if (this.showcase) this.showcase.speed = 0.12;
+        const g = this.save.data.garage;
+        this.previewCar(g.selected);
+        this.showMenu();
+      },
     });
+  }
+
+  /** The Workshop's builder: on a car the player built, a copy of one (`copy`), or a new one (null). */
+  private showBuilder(id: string | null, copy = false): void {
+    this.inWorkshop = true;
+    this.menus.showBuilder({
+      id: copy ? null : id,
+      from: id ? this.save.data.garage.builds[id] : null,
+      preview: (def, look) => this.previewBuild(def, look),
+      face: (angle) => (this.showcaseFace = angle),
+      turn: (by) => (this.showcaseFace = (this.showcaseFace ?? this.facing()) + by),
+      frame: (aside, raised, distance) => {
+        this.showcaseFrame = { aside, raised, distance };
+        if (this.showcase) Object.assign(this.showcase, this.showcaseFrame);
+      },
+      done: (saved) => {
+        this.inWorkshop = false;
+        this.showcaseFace = null;
+        this.showcaseFrame = { aside: 0, raised: 0, distance: 1 };
+        if (this.showcase) Object.assign(this.showcase, this.showcaseFrame);
+        this.showGarage(saved ?? id ?? undefined, true);
+      },
+    });
+  }
+
+  /** Which side of the showcase car the camera sees (rad from its front) */
+  private facing(): number {
+    if (!this.showcase || !this.showcaseNode?.rotationQuaternion) return 0;
+    return this.showcaseNode.rotationQuaternion.toEulerAngles().y + this.showcaseYaw - this.showcase.angle;
   }
 
   private showCareer(): void {
@@ -785,7 +842,7 @@ export class Game {
     const st = this.save.data.settings;
     return {
       carId,
-      paint: g.paint[carId] ?? getCar(carId).colors.paint,
+      paint: this.save.paintOf(carId),
       glass: this.save.glassOf(carId),
       underglow: this.save.glowOf(carId),
       rim: this.save.rimOf(carId),
@@ -800,7 +857,7 @@ export class Game {
   private async startRace(c: SetupChoice, activity: Activity): Promise<void> {
     const g = this.save.data.garage;
     g.selected = c.carId;
-    g.paint[c.carId] = c.paint;
+    this.save.setPaint(c.carId, c.paint);
     const pr = this.save.data.progress;
     pr.lastDifficulty = c.difficulty;
     pr.lastLaps = c.laps;
@@ -1323,7 +1380,12 @@ export class Game {
       if (this.hud && this.session) this.hud.update(this.session, dt, this.engine.getFps());
     } else if (this.showcase && this.showcaseNode) {
       if (this.inGarage && this.showcaseSpin) {
-        this.showcaseYaw = (this.showcaseYaw + dt * 0.5) % (Math.PI * 2);
+        if (this.showcaseFace === null) this.showcaseYaw = (this.showcaseYaw + dt * 0.5) % (Math.PI * 2);
+        else {
+          // Turn the short way round to the side that is asked for.
+          const off = this.showcaseFace - this.facing();
+          this.showcaseYaw += Math.atan2(Math.sin(off), Math.cos(off)) * (1 - Math.exp(-dt * 6));
+        }
         this.showcaseSpin.rotation.y = this.showcaseYaw;
       }
       this.showcase.update(this.showcaseNode.position, dt, w.terrain.heightAt);

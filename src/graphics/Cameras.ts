@@ -136,6 +136,10 @@ export class OrbitShowcase {
   angle = 0;
   /** Orbit speed (rad/s); 0 holds the camera still */
   speed = 0.12;
+  /** How far the car stands off the middle of the screen (beside a panel): -1 left .. 1 right, 1 up; and how far back the camera is */
+  aside = 0;
+  raised = 0;
+  distance = 1;
   constructor(
     readonly camera: FreeCamera,
     readonly radius = 7.5,
@@ -144,13 +148,17 @@ export class OrbitShowcase {
 
   update(center: Vector3, dt: number, groundAt?: (x: number, z: number) => number): void {
     this.angle += dt * this.speed;
-    const x = center.x + Math.sin(this.angle) * this.radius;
-    const z = center.z + Math.cos(this.angle) * this.radius;
+    const radius = this.radius * this.distance;
+    const x = center.x + Math.sin(this.angle) * radius;
+    const z = center.z + Math.cos(this.angle) * radius;
     let y = center.y + this.height + Math.sin(this.angle * 0.7) * 0.4;
     if (groundAt) y = Math.max(y, groundAt(x, z) + 0.8);
     this.camera.position.set(x, y, z);
     this.camera.upVector = Vector3.Up();
-    this.camera.setTarget(center.add(new Vector3(0, 0.4, 0)));
     this.camera.fov = 0.8;
+    // Look past the car, so that it moves off the middle of the screen.
+    const halfHeight = radius * Math.tan(0.4);
+    const off = this.aside * halfHeight * this.camera.getEngine().getAspectRatio(this.camera);
+    this.camera.setTarget(center.add(new Vector3(Math.cos(this.angle) * off, 0.4 - this.raised * halfHeight, -Math.sin(this.angle) * off)));
   }
 }

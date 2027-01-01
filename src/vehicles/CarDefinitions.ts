@@ -1323,6 +1323,17 @@ const CLASS_ORDER: CarClass[] = ["D", "C", "B", "A", "S"];
 export const CARS_BY_LEVEL = (): CarDef[] => [...CARS].sort((a, b) => a.unlockLevel - b.unlockLevel);
 export const classIndex = (c: CarClass) => CLASS_ORDER.indexOf(c);
 
+/** Finds the cars the player has built (the save manager knows them) */
+let builtCar: (id: string) => CarDef | undefined = () => undefined;
+export function useBuiltCars(find: typeof builtCar): void {
+  builtCar = find;
+}
+
+/** The car with this id, one of the game's or one the player built; undefined if there is none (any more). */
+export function findCar(id: string): CarDef | undefined {
+  return CARS.find((c) => c.id === id) ?? builtCar(id);
+}
+
 export function getCar(id: string): CarDef {
-  return CARS.find((c) => c.id === id) ?? CARS[0];
+  return findCar(id) ?? CARS[0];
 }

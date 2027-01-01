@@ -5,7 +5,9 @@ const BINDINGS_REVISION = 3;
 import type { SteerResponseId } from "../input/Filters";
 import type { UpgradeLevels } from "../vehicles/Upgrades";
 import { isWeaponId, type WeaponId } from "../game/WeaponDefs";
-import { CARS, getCar } from "../vehicles/CarDefinitions";
+import { CARS, CARS_BY_LEVEL, getCar, useBuiltCars, type CarDef } from "../vehicles/CarDefinitions";
+import { assembleCar } from "../vehicles/AssembleCar";
+import { cleanBuild, isBuiltId, missingItems, newBuildId, type CarBuild, type ShopItem } from "../vehicles/CarBuild";
 import { isPaintUnlocked, paintPrice } from "../vehicles/Paints";
 import { findGlow, glowPrice, isGlowUnlocked } from "../vehicles/Underglow";
 import { GLASS_PRICE, factoryGlass, findGlass, isGlassUnlocked } from "../vehicles/Glass";
@@ -67,6 +69,12 @@ export interface EventResult {
   best: number;
 }
 
+/** A car the player built, and when it was last changed (ms) */
+export type SavedBuild = CarBuild & { at: number };
+
+/** Most cars a player can have in the Workshop */
+export const MAX_BUILDS = 20;
+
 /** A championship in progress. */
 export interface ChampionshipState {
   id: string;
@@ -110,6 +118,12 @@ export interface SaveData {
     wheels: Record<string, string[]>;
     /** Rim colour on each car (missing = factory) */
     rim: Record<string, string>;
+    /** Cars the player built, by id (CarBuild.ts). Their colours are in the build itself. */
+    builds: Record<string, SavedBuild>;
+    /** Parts and special colours bought for built cars, good for all of them ("engine:v8", see ShopItem) */
+    parts: string[];
+    /** Ids of scrapped builds: another device that still has one must not bring it back */
+    scrapped: string[];
   };
   progress: {
     unlockedTracks: string[];
@@ -188,7 +202,7 @@ export function newSave(isMobile = false): SaveData {
     updatedAt: now,
     profile: { name: "Driver", level: 1, xp: 0, credits: 5000, races: 0, wins: 0 },
     // The starter cars, and every other car of level 1 (Gold Car, for now).
-    garage: { owned: [...new Set(["gladius", "fiora", ...FREE_SPECIALS, ...CARS.filter((c) => !c.buyOnly && c.unlockLevel <= 1).map((c) => c.id)])], selected: "gladius", paint: {}, upgrades: {}, colors: {}, glows: {}, glow: {}, tints: {}, glass: {}, wheels: {}, rim: {} },
+    garage: { owned: [...new Set(["gladius", "fiora", ...FREE_SPECIALS, ...CARS.filter((c) => !c.buyOnly && c.unlockLevel <= 1).map((c) => c.id)])], selected: "gladius", paint: {}, upgrades: {}, colors: {}, glows: {}, glow: {}, tints: {}, glass: {}, wheels: {}, rim: {}, builds: {}, parts: [], scrapped: [] },
     progress: {
       unlockedTracks: ["coastal", "hills", "desert", "alpine", "antarctic", "volcano", "ocean", "forest", "pyramids", "space", "unicorns"],
       lastDifficulty: "amateur",
@@ -218,6 +232,19 @@ interface Envelope {
   data: SaveData;
 }
 
+const texts = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string"))] : []);
+
+/** The built cars of a save, each one put right so that it can be assembled. */
+function cleanBuilds(raw: unknown): Record<string, SavedBuild> {
+  const out: Record<string, SavedBuild> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [id, b] of Object.entries(raw)) {
+    const at = Number((b as SavedBuild | null)?.at);
+    if (isBuiltId(id)) out[id] = { ...cleanBuild(b), at: Number.isFinite(at) ? at : 0 };
+  }
+  return out;
+}
+
 /** Upgrades older save formats. Add a case per version bump. */
 export function migrate(raw: Record<string, unknown>, isMobile: boolean): SaveData {
   const base = newSave(isMobile);
@@ -229,7 +256,7 @@ export function migrate(raw: Record<string, unknown>, isMobile: boolean): SaveDa
     ...base,
     ...data,
     profile: { ...base.profile, ...(data.profile ?? {}) },
-    garage: { ...base.garage, ...(data.garage ?? {}), upgrades: { ...(data.garage?.upgrades ?? {}) }, colors: { ...(data.garage?.colors ?? {}) }, glows: { ...(data.garage?.glows ?? {}) }, glow: { ...(data.garage?.glow ?? {}) }, tints: { ...(data.garage?.tints ?? {}) }, glass: { ...(data.garage?.glass ?? {}) }, wheels: { ...(data.garage?.wheels ?? {}) }, rim: { ...(data.garage?.rim ?? {}) } },
+    garage: { ...base.garage, ...(data.garage ?? {}), upgrades: { ...(data.garage?.upgrades ?? {}) }, colors: { ...(data.garage?.colors ?? {}) }, glows: { ...(data.garage?.glows ?? {}) }, glow: { ...(data.garage?.glow ?? {}) }, tints: { ...(data.garage?.tints ?? {}) }, glass: { ...(data.garage?.glass ?? {}) }, wheels: { ...(data.garage?.wheels ?? {}) }, rim: { ...(data.garage?.rim ?? {}) }, builds: cleanBuilds(data.garage?.builds), parts: texts(data.garage?.parts), scrapped: texts(data.garage?.scrapped) },
     progress: { ...base.progress, ...(data.progress ?? {}), career: { ...(data.progress?.career ?? {}) } },
     records: { ...(data.records ?? {}) },
     settings: { ...base.settings, ...(data.settings ?? {}), playerName: cleanName(data.settings?.playerName), customAssists: { ...base.settings.customAssists, ...(data.settings?.customAssists ?? {}) } },
@@ -266,6 +293,7 @@ export class SaveManager {
     private readonly isMobile = false,
   ) {
     this.data = this.load();
+    useBuiltCars((id) => this.builtCar(id));
   }
 
   private read(key: string): SaveData | null {
@@ -392,6 +420,96 @@ export class SaveManager {
     return newRecord;
   }
 
+  /** Built cars as the game drives them (a build is replaced, never changed, when it is edited) */
+  private readonly assembled = new WeakMap<CarBuild, CarDef>();
+
+  private builtCar(id: string): CarDef | undefined {
+    const build = isBuiltId(id) ? this.data.garage.builds[id] : undefined;
+    if (!build) return undefined;
+    let def = this.assembled.get(build);
+    if (!def) this.assembled.set(build, (def = assembleCar(build, id)));
+    return def;
+  }
+
+  /** What a build still needs before it can be driven. */
+  missing(build: CarBuild): ShopItem[] {
+    return missingItems(build, this.data.garage.parts, this.data.profile.level);
+  }
+
+  /** The player can race this car: one they own, or one they built with every part bought. */
+  owns(carId: string): boolean {
+    const g = this.data.garage;
+    if (!isBuiltId(carId)) return g.owned.includes(carId);
+    return !!g.builds[carId] && !this.missing(g.builds[carId]).length;
+  }
+
+  /** The cars of the Workshop, finished or not, oldest first. */
+  builtCars(): CarDef[] {
+    return Object.keys(this.data.garage.builds).sort().map(getCar);
+  }
+
+  /** Every car the player can race: the ones they own by level, then the ones they built. */
+  cars(): CarDef[] {
+    return [...CARS_BY_LEVEL(), ...this.builtCars()].filter((c) => this.owns(c.id));
+  }
+
+  /** The car picked in the Garage; another one if that is gone or not finished. */
+  fixSelected(): string {
+    const g = this.data.garage;
+    if (!this.owns(g.selected)) g.selected = g.owned[0];
+    return g.selected;
+  }
+
+  /** A built car racing in the championship under way: it can't be changed or scrapped until that is over. */
+  isBusy(carId: string): boolean {
+    return this.data.progress.championship?.carId === carId;
+  }
+
+  /** Stores a build (a new one without an id) and returns its id. Null if the Workshop is full or the car is busy. */
+  saveBuild(build: CarBuild, id?: string): string | null {
+    const g = this.data.garage;
+    const old = id !== undefined && id in g.builds;
+    if (old ? this.isBusy(id) : Object.keys(g.builds).length >= MAX_BUILDS) return null;
+    const key = old ? id : newBuildId();
+    g.builds[key] = { ...cleanBuild(build), at: Date.now() };
+    this.fixSelected();
+    this.save();
+    return key;
+  }
+
+  /** Takes a built car apart: it and its upgrades are gone, the parts stay the player's. */
+  scrapBuild(id: string): boolean {
+    const g = this.data.garage;
+    if (!(id in g.builds) || this.isBusy(id)) return false;
+    delete g.builds[id];
+    delete g.upgrades[id];
+    g.scrapped = [...g.scrapped, id].slice(-200);
+    this.fixSelected();
+    this.save();
+    return true;
+  }
+
+  /** Buys parts and colours for built cars. False (and nothing bought) if one needs a level or the credits are short. */
+  buyItems(items: ShopItem[]): boolean {
+    const g = this.data.garage;
+    const wanted = items.filter((i) => !g.parts.includes(i.key));
+    if (wanted.some((i) => i.level !== undefined)) return false;
+    if (!this.spend(wanted.reduce((a, i) => a + (i.price ?? 0), 0))) return false;
+    g.parts.push(...wanted.map((i) => i.key));
+    this.save();
+    return true;
+  }
+
+  /** The paint on a car. */
+  paintOf(carId: string): string {
+    return (isBuiltId(carId) ? undefined : this.data.garage.paint[carId]) ?? getCar(carId).colors.paint;
+  }
+
+  /** Puts a paint on a car (a built car's is part of its build). */
+  setPaint(carId: string, hex: string): void {
+    if (!isBuiltId(carId)) this.data.garage.paint[carId] = hex;
+  }
+
   /** Spends credits if there are enough. */
   spend(amount: number): boolean {
     if (this.data.profile.credits < amount) return false;
@@ -436,6 +554,7 @@ export class SaveManager {
 
   /** The underglow switched on for a car, or null. */
   glowOf(carId: string): string | null {
+    if (isBuiltId(carId)) return this.data.garage.builds[carId]?.look.glow ?? null;
     const id = this.data.garage.glow[carId];
     return id && findGlow(id) && isGlowUnlocked(this.data.garage.glows[carId], id) ? id : null;
   }
@@ -457,6 +576,7 @@ export class SaveManager {
   /** The window tint on a car (its factory tint unless another was bought and put on). */
   glassOf(carId: string): string {
     const car = getCar(carId);
+    if (isBuiltId(carId)) return this.data.garage.builds[carId]?.look.glass ?? factoryGlass(car);
     const id = this.data.garage.glass[carId];
     return id && findGlass(id) && isGlassUnlocked(car, this.data.garage.tints[carId], id) ? id : factoryGlass(car);
   }
@@ -476,6 +596,7 @@ export class SaveManager {
 
   /** The rim colour on a car (its factory rims unless others were bought and put on). */
   rimOf(carId: string): string {
+    if (isBuiltId(carId)) return this.data.garage.builds[carId]?.look.rim ?? FACTORY_RIM;
     const id = this.data.garage.rim[carId];
     return id && isRimKnown(id) && isRimUnlocked(this.data.garage.wheels[carId], id) ? id : FACTORY_RIM;
   }

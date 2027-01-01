@@ -29,6 +29,8 @@ export interface BodyPart extends PartBase {
   rideHeight: number;
   /** Engine behind the driver */
   mid: boolean;
+  /** Weight of the shell, kg per m² of ground it covers (73 steel; less: aluminium, carbon) */
+  shell?: number;
   top: Keys;
   plan: Keys;
   flare: number;
@@ -93,7 +95,7 @@ export interface StylePart<T> extends PartBase {
   style: T;
 }
 
-const bodyFrom = (car: string, id: string, name: string, more: Partial<PartBase> = {}): BodyPart => {
+const bodyFrom = (car: string, id: string, name: string, more: Partial<BodyPart> = {}): BodyPart => {
   const c = getCar(car);
   const b = c.body;
   return {
@@ -128,8 +130,8 @@ const BODIES: BodyPart[] = [
   bodyFrom("praetor", "rally", "Rally", { price: 8000 }),
   bodyFrom("centurion", "muscle", "Muscle", { price: 8000 }),
   bodyFrom("vesta", "saloon", "Saloon", { price: 7000 }),
-  bodyFrom("lupa", "supercar", "Supercar", { price: 20000 }),
-  bodyFrom("vulcano", "hyper", "Hypercar", { level: 15 }),
+  bodyFrom("lupa", "supercar", "Supercar", { price: 20000, shell: 58 }),
+  bodyFrom("vulcano", "hyper", "Hypercar", { level: 15, shell: 47 }),
   {
     id: "truck", name: "Pickup truck", price: 9000, length: 5.1, width: 1.94, wheelbase: 3.05, rideHeight: 0.24, mid: false,
     top: [[0, 0.86], [0.02, 1.0], [0.08, 1.04], [0.35, 1.04], [0.6, 1.04], [0.85, 1.02], [0.95, 0.98], [1, 0.84]],
@@ -149,7 +151,7 @@ const BODIES: BodyPart[] = [
     flare: 0.07, fenderRise: 0.09, tumblehome: 0.17, zone: { start: 0.18, end: 0.64 },
   },
   {
-    id: "wedge", name: "Wedge", price: 15000, length: 4.4, width: 1.9, wheelbase: 2.6, rideHeight: 0.1, mid: true,
+    id: "wedge", name: "Wedge", price: 15000, shell: 64, length: 4.4, width: 1.9, wheelbase: 2.6, rideHeight: 0.1, mid: true,
     top: [[0, 0.72], [0.03, 0.92], [0.15, 0.95], [0.35, 0.93], [0.5, 0.85], [0.7, 0.68], [0.88, 0.53], [1, 0.38]],
     plan: [[0, 0.9], [0.04, 0.98], [0.3, 1], [0.7, 0.97], [0.93, 0.92], [1, 0.8]],
     flare: 0.03, fenderRise: 0.05, tumblehome: 0.16, zone: { start: 0.28, end: 0.76 },

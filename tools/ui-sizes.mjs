@@ -124,6 +124,19 @@ for (const [name, opts] of Object.entries(SIZES).filter(([n]) => !only.length ||
   await look("lobby-guest");
   await run(() => window.romanRace.showSettings(() => window.romanRace.showMenu()));
   await look("settings");
+  await run(() => window.romanRace.showGarage(undefined, true));
+  await look("workshop-empty");
+  await run(() => {
+    const g = window.romanRace;
+    g.save.data.garage.selected = g.save.saveBuild({ name: "Long name here 1", parts: { engine: "v8", nose: "shark" } });
+    g.showGarage(g.save.data.garage.selected, true);
+  });
+  await look("workshop-car");
+  await run(() => window.romanRace.showBuilder(window.romanRace.save.builtCars()[0].id));
+  for (const t of ["Body", "Wheels", "Extras"]) {
+    await click(`.bd-tab:has-text("${t}")`);
+    await look(`builder-${t.toLowerCase()}`);
+  }
   await run(() => window.romanRace.showCareer());
   await look("career");
   await run(() => window.romanRace.showChampionships());

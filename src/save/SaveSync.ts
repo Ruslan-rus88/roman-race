@@ -35,7 +35,7 @@ const pick = (s: Partial<SyncedSettings>): Partial<SyncedSettings> => {
 /** True if the player has done anything with this save (a fresh one is not worth keeping). */
 export function hasProgress(d: SaveData): boolean {
   const p = d.profile;
-  return p.races > 0 || p.xp > 0 || p.credits !== 5000 || Object.keys(d.progress.career).length > 0 || Object.keys(d.records).length > 0;
+  return p.races > 0 || p.xp > 0 || p.credits !== 5000 || Object.keys(d.garage.builds).length > 0 || Object.keys(d.progress.career).length > 0 || Object.keys(d.records).length > 0;
 }
 
 /** The progress of a save as text, without its dates: equal for equal progress. */
@@ -102,6 +102,13 @@ export function mergeSaves(local: SaveData, other: SaveData): SaveData {
   for (const k of union(Object.keys(lead.records), Object.keys(rest.records))) records[k] = mergeRecord(lead.records[k], rest.records[k]);
 
   const owned = union(lg.owned, rg.owned);
+  // Built cars of both; one that was changed on both: the later change. A scrapped one stays scrapped.
+  const scrapped = union(rg.scrapped, lg.scrapped);
+  const builds: SaveData["garage"]["builds"] = {};
+  for (const id of union(Object.keys(lg.builds), Object.keys(rg.builds))) {
+    if (scrapped.includes(id)) delete upgrades[id];
+    else builds[id] = [lg.builds[id], rg.builds[id]].filter(Boolean).reduce((a, b) => (b.at > a.at ? b : a));
+  }
   const merged: SaveData = structuredClone({
     ...lead,
     createdAt: lead.createdAt < rest.createdAt ? lead.createdAt : rest.createdAt,
@@ -115,7 +122,7 @@ export function mergeSaves(local: SaveData, other: SaveData): SaveData {
     },
     garage: {
       owned,
-      selected: owned.includes(lg.selected) ? lg.selected : owned[0],
+      selected: owned.includes(lg.selected) || lg.selected in builds ? lg.selected : owned[0],
       // What is put on a car: the leader's choice, else the other's.
       paint: { ...rg.paint, ...lg.paint },
       glow: { ...rg.glow, ...lg.glow },
@@ -126,6 +133,9 @@ export function mergeSaves(local: SaveData, other: SaveData): SaveData {
       glows: unionPerKey(lg.glows, rg.glows),
       tints: unionPerKey(lg.tints, rg.tints),
       wheels: unionPerKey(lg.wheels, rg.wheels),
+      builds,
+      parts: union(lg.parts, rg.parts),
+      scrapped,
     },
     progress: {
       ...lead.progress,

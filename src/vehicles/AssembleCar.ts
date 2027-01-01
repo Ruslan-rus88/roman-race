@@ -1,6 +1,6 @@
 import type { BodyShape, CarDef } from "./CarDefinitions";
 import type { CarBuild } from "./CarBuild";
-import { findPart, type PartOf, type PartSlot } from "./CarParts";
+import { PART_SLOTS, findPart, type PartBase, type PartOf, type PartSlot } from "./CarParts";
 import { classOfLap, referenceLap, straightRun } from "./Performance";
 import { smoothCurve } from "../core/MathUtil";
 import { GRAVITY } from "../physics/Aero";
@@ -30,6 +30,8 @@ const NOSE_BLEND = [0.66, 0.9] as const;
 /** The lowest the front and the rear bumper may get (m): the rear one must have room for the tail lights */
 const MIN_NOSE = 0.24;
 const MIN_TAIL = 0.32;
+/** How far a fender may rise above the hood to clear the wheel (m) */
+const MAX_BULGE = 0.17;
 
 /** A part of the car for the scales: kg, height above the ground (m), place (0 rear axle .. 1 front axle) */
 type Weight = [kg: number, height: number, place: number];
@@ -64,11 +66,16 @@ export function assembleCar(build: CarBuild, id: string): CarDef {
   };
   const plan = blend("plan");
   const lineTop = blend("top").map(([x, h]): [number, number] => [x, Math.max(h, body.rideHeight + 0.1 + (x < 0.5 ? MIN_TAIL : MIN_NOSE))]);
-  // Tall wheels lift the body until they fit under the fenders.
+  // Over a tall wheel the fender bulges out of a low body; when that is not
+  // enough, the body is lifted until the wheel fits.
   const line = smoothCurve(lineTop);
   const axle = wheelbase / 2 / length;
-  const fenderH = Math.min(line(0.5 + axle) + body.fenderRise, line(0.5 - axle) + body.fenderRise * 0.7);
-  const lift = Math.max(z.ride / 100, 2 * r + 0.19 - fenderH);
+  const [deckF, deckR] = [line(0.5 + axle), line(0.5 - axle)];
+  const need = 2 * r + 0.19 - Math.max(0, z.ride / 100);
+  const bulge = (usual: number, deck: number) => Math.max(usual, Math.min(MAX_BULGE, need - deck));
+  const fenderRise = bulge(body.fenderRise, deckF);
+  const rearRise = bulge(body.fenderRise * 0.7, deckR);
+  const lift = Math.max(z.ride / 100, 2 * r + 0.19 - Math.min(deckF + fenderRise, deckR + rearRise));
   const top = lineTop.map(([x, h]): [number, number] => [x, h + lift]);
   const deck = Math.max(...top.map((k) => k[1]));
   const rise = cabin.rise * (z.glass / 100);
@@ -80,7 +87,7 @@ export function assembleCar(build: CarBuild, id: string): CarDef {
   const shape: BodyShape = {
     length, width, top, plan,
     rideHeight: body.rideHeight + lift,
-    flare: body.flare, fenderRise: body.fenderRise, tumblehome: body.tumblehome,
+    flare: body.flare, fenderRise, fenderRear: rearRise / fenderRise, tumblehome: body.tumblehome,
     cabin: { start, end, roofStart: inCabin(cabin.roofStart), roofEnd: inCabin(cabin.roofEnd), roofHeight, width: cabin.width },
     wing: wing.wing,
     hoodVents: part("hood").vents,
@@ -90,13 +97,14 @@ export function assembleCar(build: CarBuild, id: string): CarDef {
 
   // ---- Weight: what every part weighs and where it sits
   const electric = !!eng.engine.electric;
+  const up = lift + body.rideHeight - 0.13; // how much higher than an ordinary car it all sits
   const weights: Weight[] = [
-    [73 * length * width, 0.5 + lift, 0.5], // shell, doors, floor
-    [190, 0.42 + lift, 0.45], // seats, tank, wiring
+    [(body.shell ?? 73) * length * width, 0.5 + up, 0.5], // shell, doors, floor
+    [190, 0.42 + up, 0.45], // seats, tank, wiring
     [60 + 130 * rise, deck + rise * 0.6, lerp(0.5, 0.35, body.mid ? 0 : 1)], // glass and roof
-    [80, 0.5 + lift, 0.5], // driver
-    [eng.kg + (electric ? 0 : 60), (electric ? 0.3 : 0.38) + lift * 0.7, electric ? 0.5 : body.mid ? 0.16 : 0.9],
-    [drive.kg, 0.3 + lift * 0.3, drive.drive === "FWD" ? 0.95 : drive.drive === "RWD" ? 0.2 : 0.5],
+    [80, 0.5 + up, 0.5], // driver
+    [eng.kg + (electric ? 0 : 60), (electric ? 0.3 : 0.38) + up * 0.7, electric ? 0.5 : body.mid ? 0.16 : 0.9],
+    [drive.kg, 0.3 + up * 0.3, drive.drive === "FWD" ? 0.95 : drive.drive === "RWD" ? 0.2 : 0.5],
     [4 * (6 + 900 * r * r * tireW), r, 0.5], // wheels
     [wing.kg, deck + 0.25, -0.25],
   ];
@@ -118,8 +126,8 @@ export function assembleCar(build: CarBuild, id: string): CarDef {
   const rearLateral = clamp((drive.drive === "RWD" ? 0.97 : 0.99) + 0.12 * long, 0.94, 1.03);
 
   // ---- Air
-  const cdA = 0.295 * width * (roofHeight - 0.1) + nose.cdA + tail.cdA + wing.cdA + tires.cdA + 0.3 * (tireW - 0.2) + 0.25 * Math.max(0, lift);
-  const clA = Math.max(0, 0.1 + wing.clA + (body.mid ? 0.25 : 0) - 1.2 * Math.max(0, lift));
+  const cdA = 0.295 * width * (roofHeight - 0.1) + nose.cdA + tail.cdA + wing.cdA + tires.cdA + 0.3 * (tireW - 0.2) + 0.25 * Math.max(0, up);
+  const clA = Math.max(0, 0.1 + wing.clA + (body.mid ? 0.25 : 0) - 1.2 * Math.max(0, up));
 
   // ---- Set-up that follows from the above
   const hz = tires.race ? 2.45 : 1.7;
@@ -143,7 +151,7 @@ export function assembleCar(build: CarBuild, id: string): CarDef {
   const def: CarDef = {
     id,
     name: build.name,
-    tagline: "",
+    tagline: `${body.name} · ${eng.name}`,
     carClass: "D",
     custom: true,
     playerOnly: true,
@@ -170,7 +178,7 @@ export function assembleCar(build: CarBuild, id: string): CarDef {
     raceNumber: look.number,
     stats: { topSpeedKmh: 0, zeroTo100: 0 },
     cylinders: eng.cylinders,
-    price: 0,
+    price: PART_SLOTS.reduce((a, s) => a + ((part(s) as PartBase).price ?? 0), 0), // what its parts cost
     unlockLevel: 1,
   };
   def.stats = straightRun(def);

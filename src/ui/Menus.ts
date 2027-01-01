@@ -1,18 +1,21 @@
-import { CARS_BY_LEVEL, classIndex, getCar, type CarClass, type CarDef } from "../vehicles/CarDefinitions";
+import { CARS_BY_LEVEL, classIndex, findCar, getCar, type CarClass, type CarDef } from "../vehicles/CarDefinitions";
+import { assembleCar } from "../vehicles/AssembleCar";
+import { isBuiltId, newBuild } from "../vehicles/CarBuild";
+import { builderScreen, type BuilderOptions } from "./Builder";
 import { TRACKS, getTrack, ownLight, type TimeOfDay, type Weather } from "../tracks/TrackDefinitions";
 import { WEATHER_NAMES } from "../graphics/Weather";
 import { DIFFICULTIES, DIFFICULTY_ORDER, type DifficultyId } from "../game/Difficulty";
 import type { RaceMode, RaceResult } from "../game/RaceSession";
 import type { ChampionshipState, SaveManager, Settings } from "../save/SaveManager";
-import { xpForLevel } from "../save/SaveManager";
+import { MAX_BUILDS, xpForLevel } from "../save/SaveManager";
 import { button, el, escapeHtml, formatTime } from "./dom";
+import { carCard, rating, specSheet } from "./CarCard";
 import { stageX } from "./Rotate";
 import type { CarRule, RaceSetup, RoomInfo, RoomOptions, RoomSummary } from "../net/NetClient";
 import { credentialProblem, MIN_PASSWORD, type Account, type LoginChoice, type SyncStatus } from "../net/Account";
 import { BIND_ACTIONS, clearBinding, defaultBindings, keyLabel, rebind } from "../input/Bindings";
 import { WEAPONS, weaponFor, weaponsFor, type WeaponId } from "../game/WeaponDefs";
 import { CUSTOM_MAPS, getCustomMap, type CustomMapDef, type CustomMapId } from "../game/CustomMaps";
-import { peakPowerKw } from "../physics/Drivetrain";
 import { FULL_UPGRADES, MAX_UPGRADE_LEVEL, UPGRADES, applyUpgrades, performanceIndex, starRating, upgradeCost } from "../vehicles/Upgrades";
 import { PAINT_PRICES, findPaint, isPaintUnlocked, paintPrice, paintsFor, type PaintTier } from "../vehicles/Paints";
 import { GLASS_PRICE, factoryGlass, glassSwatch, glassesFor, isGlassUnlocked } from "../vehicles/Glass";
@@ -118,6 +121,20 @@ const SYNC_LONG: Record<SyncStatus, string> = {
   offline: "The server can't be reached. Your progress is kept on this device and is sent when the connection is back.",
   expired: "You were logged out on the server. Log in again: nothing played here is lost.",
 };
+
+/** The Workshop's last slide: an empty place to build a car on */
+const NEW_CAR = "my_new";
+
+/** The Garage and the Workshop: what the game does for them */
+export interface GarageActions {
+  /** Open on the cars the player built */
+  workshop: boolean;
+  preview: (carId: string, look: { paint: string; glass?: string; glow?: string | null; rim?: string }, locked: boolean) => void;
+  previewBuild: BuilderOptions["preview"];
+  /** Opens the builder: on a built car, a copy of it, or a new car (null) */
+  build: (id: string | null, copy?: boolean) => void;
+  back: () => void;
+}
 
 const TIME_NAMES: Record<TimeOfDay, string> = { morning: "Morning", noon: "Noon", sunset: "Sunset", night: "Night" };
 
@@ -226,6 +243,7 @@ export class Menus {
     trial: () => void;
     multiplayer: () => void;
     garage: () => void;
+    workshop: () => void;
     records: () => void;
     settings: () => void;
     credits: () => void;
@@ -266,6 +284,8 @@ export class Menus {
       refresh();
     } else version.textContent = "v1.0 · Progress saved in this browser";
     const col = s.querySelector(".menu-col")!;
+    const pair = el("div", "menu-pair");
+    pair.append(button("Garage", actions.garage, "btn"), button("Workshop", actions.workshop, "btn"));
     col.append(
       button("Career", actions.career, "btn primary"),
       button("Quick Race", actions.race, "btn"),
@@ -273,7 +293,7 @@ export class Menus {
       button("Championship", actions.championship, "btn"),
       button("Time Trial", actions.trial, "btn"),
       button("Multiplayer", actions.multiplayer, "btn"),
-      button("Garage", actions.garage, "btn"),
+      pair,
       button("Records", actions.records, "btn"),
       button("Settings", actions.settings, "btn"),
       button("Credits", actions.credits, "btn ghost"),
@@ -477,6 +497,7 @@ export class Menus {
     const step = (d: number) => {
       if (cars.length > 1) pickCar((index + d + cars.length) % cars.length);
     };
+    if (!all && isBuiltId(garage.selected)) s.querySelector(".lobby-rules")!.textContent += " · cars from the Workshop can't race online yet";
     const openLoadout = () =>
       this.dialog(weapons ? "Your car and weapon" : "Your car", () => [
         ...(weapons ? [this.weaponSection(cars[index].id, () => {
@@ -703,13 +724,12 @@ export class Menus {
 
   /** Cars for a dialog: class, name, stars and PI (`full`: with every upgrade, as in an All cars room) */
   private carSection(cars: CarDef[], current: string, full: boolean, pick: (id: string) => void, title?: string): ChoiceSection {
-    const owned = this.save.data.garage.owned;
     return {
       title,
       className: "cars",
       items: cars.map((car) => {
         const def = applyUpgrades(car, full ? FULL_UPGRADES : this.save.data.garage.upgrades[car.id]);
-        return { id: car.id, label: car.name, badge: `<span class="cls cls-${car.carClass}">${car.carClass}</span>`, sub: `${"★".repeat(starRating(def))} · PI ${performanceIndex(def)}${owned.includes(car.id) ? "" : " · 🔓 open here"}` };
+        return { id: car.id, label: car.name, badge: `<span class="cls cls-${car.carClass}">${car.carClass}</span>`, sub: `${"★".repeat(starRating(def))} · PI ${performanceIndex(def)}${this.save.owns(car.id) ? (car.custom ? " · 🔧" : "") : " · 🔓 open here"}` };
       }),
       current,
       pick,
@@ -835,9 +855,9 @@ export class Menus {
   // ------------------------------------------------------------------ Race setup
   showSetup(kind: SetupKind, initial: SetupChoice, onChange: (c: SetupChoice) => void, onStart: (c: SetupChoice) => void, onBack: () => void): void {
     const c: SetupChoice = { ...initial, mode: kind === "timetrial" ? "timetrial" : initial.mode === "timetrial" ? "race" : initial.mode };
-    if (!this.save.data.garage.owned.includes(c.carId)) c.carId = this.save.data.garage.owned[0];
+    if (!this.save.owns(c.carId)) c.carId = this.save.data.garage.owned[0];
     // Only paints unlocked for the car (the Garage may have left a color being tried on).
-    if (!isPaintUnlocked(getCar(c.carId), this.save.data.garage.colors[c.carId], c.paint)) c.paint = this.save.data.garage.paint[c.carId] ?? getCar(c.carId).colors.paint;
+    if (!isPaintUnlocked(getCar(c.carId), this.save.data.garage.colors[c.carId], c.paint)) c.paint = this.save.paintOf(c.carId);
     const quick = kind !== "timetrial";
     const map = getCustomMap(kind);
     const trackList = map ? TRACKS.filter((t) => t.environment.id === map.environment) : TRACKS;
@@ -859,7 +879,7 @@ export class Menus {
         <section class="panel car-panel">
           <h3>Car</h3><div class="car-pick"></div>
           <div class="car-card"></div>
-          <h3>Paint</h3><div class="swatches"></div><div class="hint">Unlock more colors in the Garage.</div>
+          <h3>Paint</h3><div class="swatches"></div><div class="hint paint-hint"></div>
           ${quick ? `<div class="weapon-box"></div>` : ""}
         </section>
       </div>
@@ -891,19 +911,19 @@ export class Menus {
         if (!solo) this.stepper(q(".opp"), () => c.opponents, (v) => (c.opponents = v), c.mode === "elimination" ? 2 : 1, 7, refresh);
       }
       this.stepper(q(".laps"), () => c.laps, (v) => (c.laps = v), 1, 10, refresh);
-      const owned = this.save.data.garage.owned;
-      const cars = CARS_BY_LEVEL().filter((car) => owned.includes(car.id));
+      const cars = this.save.cars();
       this.carButton(q(".car-pick"), c.carId, () =>
         this.dialog("Car", () => [this.carSection(cars, c.carId, false, (v) => {
           c.carId = v;
-          c.paint = this.save.data.garage.paint[v] ?? getCar(v).colors.paint;
+          c.paint = this.save.paintOf(v);
           refresh();
         })], { closeOnPick: true }),
       );
       q(".car-card").innerHTML = carCard(this.upgraded(c.carId)) + `<div class="hint">More cars and upgrades in the Garage.</div>`;
+      q(".paint-hint").textContent = isBuiltId(c.carId) ? "Change its colors in the Workshop." : "Unlock more colors in the Garage.";
       this.swatches(q(".swatches"), getCar(c.carId), () => c.paint, (color) => {
         c.paint = color;
-        this.save.data.garage.paint[c.carId] = color;
+        this.save.setPaint(c.carId, color);
         refresh();
       });
       onChange({ ...c });
@@ -936,15 +956,14 @@ export class Menus {
    * Garage: a slide show of every car on the turntable (the 3D car turns
    * behind this screen). Locked cars are a black shape without any details.
    * Details, Upgrades, Paint, Glass and Underglow open a side drawer so the
-   * car stays in view.
+   * car stays in view. Its other half, the Workshop, shows the cars the
+   * player built in the same way, with a last slide to build a new one.
    */
-  showGarage(
-    initialCarId: string,
-    preview: (carId: string, look: { paint: string; glass?: string; glow?: string | null; rim?: string }, locked: boolean) => void,
-    onBack: () => void,
-  ): void {
+  showGarage(initialCarId: string, o: GarageActions): void {
     const g = this.save.data.garage;
-    const cars = CARS_BY_LEVEL();
+    let workshop = o.workshop;
+    const list = (): CarDef[] => (workshop ? [...this.save.builtCars(), assembleCar(newBuild("Build your own car"), NEW_CAR)] : CARS_BY_LEVEL());
+    let cars = list();
     let index = Math.max(0, cars.findIndex((c) => c.id === initialCarId));
     let drawer: "details" | "upgrades" | "paint" | "glass" | "rim" | "glow" | null = null;
     /** Paint, window tint and underglow tried on before they are bought (null: none) */
@@ -956,7 +975,7 @@ export class Menus {
     const stopTrying = () => (tryPaint = tryGlass = tryGlow = tryRim = null);
     const s = el("div", "screen garage-show");
     s.innerHTML = `
-      <div class="gs-head"><div class="gs-back"></div><h2>Garage</h2><div class="credits"></div></div>
+      <div class="gs-head"><div class="gs-back"></div><div class="gs-halls" role="tablist"></div><div class="credits"></div></div>
       <div class="gs-stage"></div>
       <div class="gs-info">
         <div class="gs-title"></div>
@@ -968,11 +987,13 @@ export class Menus {
     const locked = (car: CarDef) => !g.owned.includes(car.id) && this.save.data.profile.level < car.unlockLevel;
     /** Shown as a black silhouette with no details: locked, or a secret car not bought yet */
     const hidden = (car: CarDef) => locked(car) || (!!car.secret && !g.owned.includes(car.id));
-    const savedPaint = (car: CarDef) => g.paint[car.id] ?? car.colors.paint;
-    const canOpen = (kind: NonNullable<typeof drawer>, car: CarDef) => (kind === "details" ? !hidden(car) : g.owned.includes(car.id));
+    const savedPaint = (car: CarDef) => this.save.paintOf(car.id);
+    const canOpen = (kind: NonNullable<typeof drawer>, car: CarDef) =>
+      workshop ? car.id !== NEW_CAR && (kind === "details" || kind === "upgrades") : kind === "details" ? !hidden(car) : g.owned.includes(car.id);
     const show3d = () => {
       const car = cars[index];
-      preview(car.id, { paint: tryPaint ?? savedPaint(car), glass: tryGlass ?? undefined, glow: tryGlow ?? undefined, rim: tryRim ?? undefined }, hidden(car));
+      if (car.id === NEW_CAR) return o.previewBuild(car, newBuild().look);
+      o.preview(car.id, { paint: tryPaint ?? savedPaint(car), glass: tryGlass ?? undefined, glow: tryGlow ?? undefined, rim: tryRim ?? undefined }, hidden(car));
     };
     const go = (step: number) => {
       index = (index + step + cars.length) % cars.length;
@@ -991,7 +1012,17 @@ export class Menus {
     };
     const back = () => {
       this.save.save();
-      onBack();
+      o.back();
+    };
+    const enter = (hall: boolean) => {
+      if (workshop === hall) return;
+      workshop = hall;
+      drawer = null;
+      stopTrying();
+      cars = list();
+      index = Math.max(0, cars.findIndex((c) => c.id === g.selected));
+      show3d();
+      refresh();
     };
 
     const refresh = () => {
@@ -1002,6 +1033,8 @@ export class Menus {
       const isLocked = locked(car);
       const isHidden = hidden(car);
       q(".credits").textContent = `${p.credits.toLocaleString()} ¢ · Level ${p.level}`;
+      halls.forEach((b, i) => b.setAttribute("aria-selected", String(workshop === (i === 1))));
+      s.classList.toggle("one-car", cars.length < 2);
 
       // Name, class, star rating, state
       const state = owned
@@ -1015,6 +1048,7 @@ export class Menus {
 
       // Buttons: Details · Upgrades · Paint · buy / select
       const actions = q(".gs-actions");
+      if (workshop) this.workshopCar(q(".gs-title"), car, def);
       actions.innerHTML = "";
       const tab = (kind: NonNullable<typeof drawer>, label: string) => {
         const b = button(label, () => open(kind), "btn gs-tab" + (drawer === kind ? " on" : ""));
@@ -1022,8 +1056,37 @@ export class Menus {
         if (b.disabled) b.title = isHidden ? "Locked car" : "Buy the car first";
         return b;
       };
-      actions.append(tab("details", "Details"), tab("upgrades", "Upgrades"), tab("paint", "Paint"), tab("glass", "Glass"), tab("rim", "Rims"), tab("glow", "Underglow"));
-      if (!owned) {
+      const select = () => {
+        g.selected = car.id;
+        this.save.save();
+        refresh();
+      };
+      if (car.id === NEW_CAR) {
+        const b = button("🔧 Start building", () => o.build(null), "btn primary");
+        b.disabled = cars.length > MAX_BUILDS;
+        if (b.disabled) b.title = "The Workshop is full: scrap a car first.";
+        actions.appendChild(b);
+      } else if (workshop) {
+        const busy = this.save.isBusy(car.id);
+        const edit = button("🔧 Edit", () => o.build(car.id), "btn");
+        const scrap = button("Scrap", () => {
+          if (!confirm(`Take ${car.name} apart? Its upgrades are lost, its parts stay yours.`) || !this.save.scrapBuild(car.id)) return;
+          cars = list();
+          index = Math.min(index, cars.length - 1);
+          drawer = null;
+          show3d();
+          refresh();
+        }, "btn danger");
+        const copy = button("Copy", () => o.build(car.id, true), "btn");
+        edit.disabled = scrap.disabled = busy;
+        if (busy) edit.title = scrap.title = "It is racing in a championship: finish or retire first.";
+        copy.disabled = cars.length > MAX_BUILDS;
+        actions.append(edit, tab("details", "Details"), tab("upgrades", "Upgrades"), copy, scrap);
+        if (g.selected !== car.id && this.save.owns(car.id)) actions.appendChild(button("Select", select, "btn primary"));
+      } else actions.append(tab("details", "Details"), tab("upgrades", "Upgrades"), tab("paint", "Paint"), tab("glass", "Glass"), tab("rim", "Rims"), tab("glow", "Underglow"));
+      if (workshop) {
+        // No buying here: the parts are bought in the builder.
+      } else if (!owned) {
         const affordable = p.credits >= car.price;
         const b = button(isLocked ? `🔒 Level ${car.unlockLevel}` : `Buy · ${car.price.toLocaleString()} ¢`, () => {
           if (isLocked || !this.save.spend(car.price)) return;
@@ -1037,18 +1100,14 @@ export class Menus {
         if (!isLocked && !affordable) b.title = `You need ${(car.price - p.credits).toLocaleString()} ¢ more.`;
         actions.appendChild(b);
       } else if (g.selected !== car.id) {
-        actions.appendChild(button("Select", () => {
-          g.selected = car.id;
-          this.save.save();
-          refresh();
-        }, "btn primary"));
+        actions.appendChild(button("Select", select, "btn primary"));
       }
 
       // One dot per car
       const dots = q(".gs-dots");
       dots.innerHTML = "";
       cars.forEach((c, i) => {
-        const d = el("button", "gs-dot" + (i === index ? " on" : "") + (g.owned.includes(c.id) ? " owned" : hidden(c) ? " locked" : ""));
+        const d = el("button", "gs-dot" + (i === index ? " on" : "") + (this.save.owns(c.id) ? " owned" : hidden(c) ? " locked" : ""));
         d.type = "button";
         d.setAttribute("aria-label", hidden(c) ? (c.secret ? "Secret car" : "Locked car") : c.name);
         d.addEventListener("click", () => go(i - index));
@@ -1110,15 +1169,47 @@ export class Menus {
       e.preventDefault();
     };
 
+    const halls = [button("Garage", () => enter(false), "gs-hall"), button("Workshop", () => enter(true), "gs-hall")];
+    halls.forEach((b) => b.setAttribute("role", "tab"));
+
     this.show(s);
     // Buttons are made after show(): one click sound for all of them.
     s.addEventListener("click", (e) => (e.target as Element).closest("button:not(:disabled)") && this.sound());
+    q(".gs-halls").append(...halls);
     q(".gs-back").appendChild(button("‹ Back", back, "btn ghost"));
     stage.append(button("‹", () => go(-1), "gs-arrow prev"), button("›", () => go(1), "gs-arrow next"));
     window.addEventListener("keydown", onKey);
     this.onHide = () => window.removeEventListener("keydown", onKey);
     show3d();
     refresh();
+  }
+
+  /** Name, class, stars and state of a car of the Workshop */
+  private workshopCar(box: HTMLElement, car: CarDef, upgraded: CarDef): void {
+    if (car.id === NEW_CAR) {
+      box.innerHTML = `<div class="gs-name">${escapeHtml(car.name)}</div>
+        <div class="gs-tag">Pick the body, engine, wheels, lights and everything else. What you build is how it drives: power, weight and balance come from the parts.</div>`;
+      return;
+    }
+    const missing = this.save.missing(this.save.data.garage.builds[car.id]).length;
+    const state = this.save.isBusy(car.id)
+      ? `<span class="gs-state price">In a championship</span>`
+      : missing
+        ? `<span class="gs-state price">🔧 Not finished: ${missing} part${missing > 1 ? "s" : ""} missing</span>`
+        : `<span class="gs-state ok">${this.save.data.garage.selected === car.id ? "✓ Your car" : "Ready to race"}</span>`;
+    box.innerHTML = `<div class="gs-name"><span class="cls cls-${car.carClass}">${car.carClass}</span>${escapeHtml(car.name)}</div>
+      <div class="gs-rating">${rating(starRating(upgraded))}<span class="pi">PI ${performanceIndex(upgraded)}</span></div>
+      <div class="gs-tag">${escapeHtml(car.tagline)}</div>${state}`;
+  }
+
+  /** The Workshop's builder: see Builder.ts. */
+  showBuilder(o: Omit<BuilderOptions, "save">): void {
+    const { node, start, stop } = builderScreen({ ...o, save: this.save });
+    this.show(node);
+    // Its buttons are made as it goes: one click sound for all of them.
+    node.addEventListener("click", (e) => (e.target as Element).closest("button:not(:disabled)") && this.sound());
+    this.onHide = stop;
+    start();
   }
 
   private upgradeRows(box: HTMLElement, car: CarDef, refresh: () => void): void {
@@ -1333,7 +1424,7 @@ export class Menus {
 
   /** List of owned cars allowed in an event (class ≤ maxClass). */
   private carPicker(container: HTMLElement, maxClass: CarClass, current: () => string, set: (id: string) => void): boolean {
-    const eligible = CARS_BY_LEVEL().filter((c) => this.save.data.garage.owned.includes(c.id) && classIndex(c.carClass) <= classIndex(maxClass));
+    const eligible = this.save.cars().filter((c) => classIndex(c.carClass) <= classIndex(maxClass));
     container.innerHTML = "";
     if (!eligible.length) {
       container.innerHTML = `<p class="hint">You own no car of class ${maxClass} or below. Visit the Garage.</p>`;
@@ -1604,7 +1695,7 @@ export class Menus {
     const rows = TRACKS.map((t) => {
       const r = this.save.data.records[t.key];
       return `<tr><td>${escapeHtml(t.name)} <small>${escapeHtml(t.layout)}</small></td><td>${r?.bestLap ? formatTime(r.bestLap) : "-"}</td>
-        <td>${r?.bestRace ? formatTime(r.bestRace) : "-"}</td><td>${r ? escapeHtml(getCar(r.carId).name) : "-"}</td></tr>`;
+        <td>${r?.bestRace ? formatTime(r.bestRace) : "-"}</td><td>${r ? escapeHtml(findCar(r.carId)?.name ?? "Scrapped car") : "-"}</td></tr>`;
     }).join("");
     const p = this.save.data.profile;
     s.innerHTML = `<h2>Records</h2>
@@ -2033,55 +2124,4 @@ function standingsTable(state: ChampionshipState, rows: number, meName: string):
   return `<table class="results-table"><thead><tr><th>#</th><th>Driver</th><th>Points</th></tr></thead><tbody>${shown
     .map(([n, p]) => `<tr class="${n === "You" ? "me" : ""}"><td>${order.findIndex(([x]) => x === n) + 1}</td><td>${escapeHtml(n === "You" ? meName : n)}</td><td>${p}</td></tr>`)
     .join("")}</tbody></table><div class="hint">Points: ${CHAMPIONSHIP_POINTS.join(" · ")}</div>`;
-}
-
-function statBar(label: string, value: number, text: string): string {
-  return `<div class="stat"><span>${label}</span><div class="bar"><div style="width:${Math.round(Math.max(0.05, Math.min(1, value)) * 100)}%"></div></div><b>${text}</b></div>`;
-}
-
-/**
- * Five stars (the gold part is clipped to the rating); the star cars above 5
- * show as many stars as they have, up to 10.
- */
-function rating(r: number): string {
-  const n = Math.max(5, Math.ceil(r - 1e-6));
-  const row = "★".repeat(n);
-  return `<span class="rating" role="img" aria-label="${Math.round(r * 10) / 10} stars"><span>${row}</span><span class="rating-on" style="width:${(r / n) * 100}%">${row}</span></span>`;
-}
-
-/** Garage "Details": the full specification sheet. */
-function specSheet(base: CarDef, car: CarDef, upgraded: boolean): string {
-  const hp = Math.round(peakPowerKw(car.engine) * 1.341);
-  let torque = 0;
-  let torqueRpm = 0;
-  for (const [rpm, t] of car.engine.torqueCurve) if (t > torque) [torque, torqueRpm] = [t, rpm];
-  const rows: [string, string][] = [
-    ["Drive", car.drive === "FWD" ? "Front-wheel drive" : car.drive === "RWD" ? "Rear-wheel drive" : "All-wheel drive"],
-    ["Engine", car.engine.electric ? "Electric motor" : `${car.cylinders} cylinders`],
-    ["Torque", `${Math.round(torque)} Nm at ${torqueRpm.toLocaleString()} rpm`],
-    ["Redline", `${car.engine.redlineRpm.toLocaleString()} rpm`],
-    ["Gearbox", `${car.gearbox.ratios.length}-speed, ${Math.round(car.gearbox.shiftTime * 1000)} ms shifts`],
-    ["Power to weight", `${Math.round(hp / (car.mass / 1000))} hp per tonne`],
-    ["Balance (front/rear)", `${Math.round(car.frontWeight * 100)} / ${Math.round((1 - car.frontWeight) * 100)}`],
-    ["Drag", `${car.aero.cdA.toFixed(2)} m²`],
-    ["Brakes", `${Math.round(car.brakes.torque).toLocaleString()} Nm per wheel, ${Math.round(car.brakes.frontBias * 100)}% front`],
-    ["Length × width", `${car.body.length.toFixed(2)} × ${car.body.width.toFixed(2)} m`],
-    ["Wheelbase", `${car.wheelbase.toFixed(2)} m`],
-    ["Price", base.price ? `${base.price.toLocaleString()} ¢` : "Free"],
-  ];
-  return `${carCard(car)}
-    <table class="spec-table">${rows.map(([k, v]) => `<tr><th>${k}</th><td>${escapeHtml(v)}</td></tr>`).join("")}</table>
-    ${upgraded ? `<p class="hint">Figures include your upgrades.</p>` : ""}`;
-}
-
-function carCard(car: CarDef): string {
-  const kw = peakPowerKw(car.engine);
-  return `<div class="car-name">${escapeHtml(car.name)} <span class="pi">PI ${performanceIndex(car)}</span></div>
-    <div class="car-tag">Class ${car.carClass} · ${car.drive}${car.engine.electric ? " · Electric" : ""} — ${escapeHtml(car.tagline)}</div>
-    ${statBar("Power", kw / 600, `${Math.round(kw * 1.341)} hp`)}
-    ${statBar("Top speed", car.stats.topSpeedKmh / 350, `${car.stats.topSpeedKmh} km/h`)}
-    ${statBar("0-100 km/h", (9 - car.stats.zeroTo100) / 6.5, `${car.stats.zeroTo100.toFixed(1)} s`)}
-    ${statBar("Grip", (car.tires.mu - 0.9) / 0.45, `${car.tires.mu.toFixed(2)} μ`)}
-    ${statBar("Downforce", car.aero.clA / 2, `${car.aero.clA.toFixed(2)}`)}
-    ${statBar("Weight", car.mass / 1900, `${Math.round(car.mass)} kg`)}`;
 }
