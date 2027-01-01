@@ -11,6 +11,7 @@ import { findGlow, glowColorAt, type GlowDef } from "./Underglow";
 import { batWingMesh, buildBigWing, buildKitParts, buildPopups, cannon, finMesh, sharkFace } from "./KitParts";
 import { buildBed, buildCockpit } from "./OpenParts";
 import { buildPartyParts } from "./PartyParts";
+import { buildBladeParts } from "./BladeParts";
 import { buildTankParts } from "./TankParts";
 import { buildTurboParts } from "./TurboParts";
 import { buildSweptHeadlights } from "./SweptLights";
@@ -250,6 +251,20 @@ function wheelSpokes(scene: Scene, style: RimStyle, rimR: number, faceX: number,
         const mid = hubR + (edge - hubR) * 0.45;
         parts.push(spoke(scene, hubR - 0.012, mid, a, a + 0.12, hubX, at(mid), 0.05, 0.05, 0.034));
         parts.push(spoke(scene, mid - 0.01, edge, a + 0.12, a + 0.55, at(mid), faceX, 0.05, 0.012, 0.03));
+      }
+      break;
+    }
+    case "web": {
+      // Five pairs of slim Y-spokes, webbed together near the hub (Vampa).
+      const split = hubR + (edge - hubR) * 0.5;
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2;
+        for (const d of [-1, 1]) {
+          const mid = a + d * 0.2;
+          parts.push(spoke(scene, hubR - 0.012, split, a + d * 0.3, mid, hubX, at(split), 0.03, 0.024, 0.03));
+          for (const e of [-1, 1]) parts.push(spoke(scene, split - 0.01, edge, mid + e * 0.02, mid + e * 0.15, at(split), faceX, 0.016, 0.02, 0.024));
+        }
+        parts.push(spoke(scene, hubR - 0.012, hubR + 0.05, a, a, hubX - 0.004, at(hubR + 0.05) - 0.004, 0.06, 0.07, 0.02));
       }
       break;
     }
@@ -509,7 +524,7 @@ export class CarVisual {
     // ---- Lights (follow the body surface), side intakes, door handles
     for (const side of [1, -1] as const) {
       const lp = lights.headPatch ?? HEAD_PATCH;
-      const lamp = part(buildSurfacePatch(scene, f, `headlight_${id}`, lp.t0, lp.t1, lp.s0, lp.s1, side, 0.005, 14, 10, true), head);
+      const lamp = part(buildSurfacePatch(scene, f, `headlight_${id}`, lp.t0, lp.t1, lp.s0, lp.s1, side, def.blade ? 0.016 : 0.005, 14, 10, true), head);
       if (side === 1) {
         const t = headlightTextures(scene, lights.head, lamp.metadata.lengthU, lamp.metadata.lengthV, !def.custom);
         if (def.custom) this.ownTextures.push(t.albedo, t.emissive);
@@ -519,8 +534,8 @@ export class CarVisual {
       if (b.hoodVents) part(buildSurfacePatch(scene, f, `vent_${id}`, b.cabin.end + 0.05, b.cabin.end + 0.13, 12.3, 13.5, side, 0.004, 4, 3), vent);
       // Air intake ahead of the rear wheel.
       const it0 = f.tRear + archHalf + 0.025;
-      if (sporty) part(buildSurfacePatch(scene, f, `sideIntake_${id}`, it0, it0 + 0.085, 4.8, 6.7, side, 0.004, 4, 3), vent);
-      if (sleek) continue;
+      if (sporty && !def.blade) part(buildSurfacePatch(scene, f, `sideIntake_${id}`, it0, it0 + 0.085, 4.8, 6.7, side, 0.004, 4, 3), vent);
+      if (sleek || def.blade) continue;
       // Flush door handle.
       const ht = b.cabin.start + (b.cabin.end - b.cabin.start) * 0.42;
       const hp = f.surface(ht, 7.4);
@@ -587,23 +602,25 @@ export class CarVisual {
     }
     const plateF = MeshBuilder.CreateBox(`plateF_${id}`, { width: 0.46, height: 0.1, depth: 0.012 }, scene);
     plateF.position.set(0, f.groundY + intakeH + 0.005, fz(intakeH) + 0.012);
-    if (sleek || def.turbo || kit.front === "shark") plateF.dispose();
+    if (sleek || def.turbo || def.blade || kit.front === "shark") plateF.dispose();
     else part(plateF, plate);
+    /** Carbon weave of Gold Car's splitter and of everything black on Vampa */
+    let carbon = dark;
     if (sporty) {
-      // Gold Car: a wide carbon splitter sticking well out in front.
-      const big = def.turbo ? 1 : 0;
+      // Gold Car and Vampa: a wide carbon splitter sticking well out in front.
+      const big = def.turbo || def.blade ? 1 : 0;
       const splitter = MeshBuilder.CreateBox(`splitter_${id}`, { width: frontW * (0.96 + big * 0.12), height: 0.025, depth: 0.16 + big * 0.12 }, scene);
       splitter.position.set(0, f.groundY + fb + 0.012, fz(fb + 0.03) - 0.02 + big * 0.06);
-      if (def.turbo) {
-        // Matte carbon weave (only the splitter).
-        const carbon = pbr(scene, `carbon_${id}`, Color3.White(), 0.15, 0.6);
+      if (big) {
+        // Matte carbon weave; satin on Vampa.
+        carbon = pbr(scene, `carbon_${id}`, Color3.White(), 0.15, def.blade ? 0.38 : 0.6);
         const ct = carbonTexture(scene);
         this.ownTextures.push(ct);
         carbon.albedoTexture = ct;
         part(splitter, carbon);
       } else part(splitter, dark);
     }
-    for (const side of sporty ? [1, -1] : []) {
+    for (const side of sporty && !def.blade ? [1, -1] : []) {
       const ct = 0.955;
       const canard = MeshBuilder.CreateBox(`canard_${id}`, { width: 0.11, height: 0.012, depth: 0.09 }, scene);
       canard.position.set(side * (f.halfWidth(ct) + 0.02), f.groundY + f.bottom(ct) + 0.13, f.zAt(ct));
@@ -618,14 +635,14 @@ export class CarVisual {
     const plateR = MeshBuilder.CreateBox(`plateR_${id}`, { width: 0.46, height: 0.1, depth: 0.012 }, scene);
     plateR.position.set(0, f.groundY + plateH, endFaceZ(f, plateH, -1) - 0.012);
     plateR.rotation.y = Math.PI;
-    if (special === "bat" || def.turbo || kit.jets) plateR.dispose(); // the turbine sits there
+    if (special === "bat" || def.turbo || def.blade || kit.jets) plateR.dispose(); // the turbine sits there
     else part(plateR, plate);
     const rearW = f.halfWidth(0.01) * 2;
     const diffZ = endFaceZ(f, rb + 0.04, -1) + 0.07;
-    // Gold Car: a big carbon diffuser low under the turbines, with six tall fins.
-    const turbo = def.turbo ? 1 : 0;
+    // Gold Car (and Vampa): a big carbon diffuser low under the turbines, with six tall fins.
+    const turbo = def.turbo || def.blade ? 1 : 0;
     if (sporty) {
-      const diff = MeshBuilder.CreateBox(`diffuser_${id}`, { width: rearW * (0.86 + turbo * 0.1), height: 0.08 + turbo * 0.02, depth: 0.22 + turbo * 0.1 }, scene);
+      const diff = MeshBuilder.CreateBox(`diffuser_${id}`, { width: rearW * (def.blade ? 0.78 : 0.86 + turbo * 0.1), height: 0.08 + turbo * 0.02, depth: 0.22 + turbo * 0.1 }, scene);
       diff.position.set(0, f.groundY + rb + 0.02 - turbo * 0.04, diffZ - turbo * 0.04);
       part(diff, dark);
     }
@@ -672,7 +689,8 @@ export class CarVisual {
       skirt.position.set(side * sx, f.groundY + b.rideHeight + 0.025, (zs0 + zs1) / 2);
       const line = MeshBuilder.CreateBox(`skirtLine_${id}`, { width: 0.008, height: 0.016, depth: (zs1 - zs0) * 0.9 }, scene);
       line.position.set(side * (sx + 0.027), f.groundY + b.rideHeight + 0.03, (zs0 + zs1) / 2);
-      if (work) {
+      if (work || def.blade) {
+        // (Vampa has side pods instead.)
         skirt.dispose();
         line.dispose();
       } else {
@@ -693,7 +711,7 @@ export class CarVisual {
       part(stalk, dark);
     }
     // Shark-fin antenna at the back of the roof.
-    if (!sleek && !b.cabin.open) {
+    if (!sleek && !b.cabin.open && !def.blade) {
       const c = b.cabin;
       const fin = MeshBuilder.CreateCylinder(`antenna_${id}`, { diameterTop: 0.01, diameterBottom: 0.05, height: 0.07, tessellation: 6 }, scene);
       fin.scaling.z = 2.6;
@@ -760,6 +778,7 @@ export class CarVisual {
     if (special === "sport") this.muzzlePos = cannon(ctx, 0.76, "SPORT");
     if (this.openGlass) buildCockpit(ctx, this.openGlass);
     if (b.wing === "tower" || b.wing === "double") buildBigWing(ctx, b.wing);
+    if (def.blade) this.flameMounts.push(...buildBladeParts(ctx, carbon));
     if (kit.bed) buildBed(ctx, kit.bed);
     if (lights.head === "popup") buildPopups(ctx);
     if (def.kit) {
@@ -797,7 +816,7 @@ export class CarVisual {
     // meshes (built for a right-hand wheel) and instances for the other
     // three: 5 draw calls for all four wheels.
     const r = def.wheelRadius;
-    const rimR = r * (special === "monster" ? 0.52 : work ? 0.6 : 0.76);
+    const rimR = r * (special === "monster" ? 0.52 : work ? 0.6 : def.blade ? 0.81 : 0.76);
     if (special === "tractor") this.wheelScale[2] = this.wheelScale[3] = TRACTOR_REAR;
     if (special === "roller") this.wheelScale[0] = this.wheelScale[1] = ROLLER_DRUM;
     const wheelW = def.wheelWidth;
@@ -877,7 +896,7 @@ export class CarVisual {
     const discSrc = MeshBuilder.CreateCylinder(`disc_${id}`, { diameter: rimR * 1.72, height: 0.028, tessellation: 24 }, scene);
     discSrc.bakeTransformIntoVertices(Matrix.RotationZ(Math.PI / 2));
     // The caliper does not spin: it hangs on the steering knuckle.
-    const caliperSrc = MeshBuilder.CreateBox(`caliper_${id}`, { width: 0.06, height: 0.16, depth: 0.1 }, scene);
+    const caliperSrc = MeshBuilder.CreateBox(`caliper_${id}`, { width: 0.06, height: def.blade ? 0.21 : 0.16, depth: def.blade ? 0.12 : 0.1 }, scene);
     const sources: [Mesh, PBRMaterial][] = [
       [tireSrc, tireMat],
       [rimSrc, rimMat],
@@ -1556,7 +1575,8 @@ export class CarVisual {
     m.metallic = 0.25;
     m.roughness = 0.12;
     old?.dispose();
-    const fin = this.def.turbo ? this.finish() : undefined;
+    // (Vampa's engine cover is part of the cabin, so it needs the body's finish in every colour.)
+    const fin = this.def.turbo ? this.finish() : this.def.blade ? { metallic: 0.45, roughness: 0.34, ...this.finish() } : undefined;
     const src = m.albedoTexture as DynamicTexture | null;
     if (!fin?.metallic || !src) return;
     const { width: w, height: h } = src.getSize();

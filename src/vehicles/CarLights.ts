@@ -63,6 +63,7 @@ export const CAR_LIGHTS: Record<string, LightStyle> = {
   // Long headlights swept back along the fenders, as in Gold Car's photos.
   gold: { head: "swept", tail: "arrow", headPatch: SWEPT_PATCH },
   fulmen: { head: "chevron", tail: "bar", tailColor: GOLD },
+  vampa: { head: "claw", tail: "claw", tailColor: LAMP_RED },
   tempesta: { head: "arrow", tail: "lines", tailColor: ICE },
   cometa: { head: "pixel", tail: "pixel", tailColor: BLUE },
   fenice: { head: "fang", tail: "wing", tailColor: ORANGE },

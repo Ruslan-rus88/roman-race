@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SAVE_KEY, SaveManager, checksum, newSave, type KeyValueStore } from "../src/save/SaveManager";
 import { CARS, getCar } from "../src/vehicles/CarDefinitions";
 import { PAINTS, PAINT_PRICES, isPaintUnlocked, paintPrice, paintsFor } from "../src/vehicles/Paints";
+import { referenceLap } from "../src/vehicles/Performance";
 import { applyUpgrades, starRating } from "../src/vehicles/Upgrades";
 import { GLOWS, GLOW_PRICES, glowColorAt } from "../src/vehicles/Underglow";
 import { GLASS_PRICE, GLASSES, factoryGlass } from "../src/vehicles/Glass";
@@ -214,6 +215,17 @@ describe("star rating", () => {
     }
     // Giove is the fastest car of all.
     expect(Math.max(...CARS.map((c) => c.stats.topSpeedKmh))).toBe(getCar("giove").stats.topSpeedKmh);
+  });
+
+  it("opens Vampa (6.5 stars) at level 1, with a pace between Fulmen and Tempesta", () => {
+    const vampa = getCar("vampa");
+    expect(vampa.id).toBe("vampa");
+    expect(starRating(vampa)).toBe(6.5);
+    expect(vampa.unlockLevel).toBe(1);
+    expect(vampa.playerOnly).toBe(true);
+    const laps = ["fulmen", "vampa", "tempesta"].map((id) => referenceLap(getCar(id)));
+    expect(laps[1]).toBeLessThan(laps[0]);
+    expect(laps[2]).toBeLessThan(laps[1]);
   });
 
   it("gives Ocean 2⅓ stars, a 150 ¢ price and its door lettering; upgrades add to its stars", () => {

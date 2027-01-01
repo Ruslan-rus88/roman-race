@@ -3,6 +3,7 @@ import type { BodyFrame } from "./CarBody";
 import { SEC } from "./CarBody";
 import type { CarDef } from "./CarDefinitions";
 import { factoryGlass, findGlass } from "./Glass";
+import { paintBladeCanopy, paintBladeSides } from "./BladePaint";
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -250,6 +251,7 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
       ctx.moveTo(X(doorRear), y0);
       ctx.lineTo(X(doorRear) + (left ? 1 : -1) * 0, y1);
       ctx.stroke();
+      if (def.blade) continue; // no handles on its doors
       // Handle
       const hv = vSideTop - 0.035;
       ctx.fillStyle = "rgba(10,10,10,0.75)";
@@ -264,9 +266,11 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
     }
     ctx.stroke();
     // Fuel filler cap on the right rear quarter.
-    ctx.beginPath();
-    ctx.ellipse(X(frame.tRear + archHalf + 0.03), Y(vSideTop - 0.03), 9, 9 * sy, 0, 0, Math.PI * 2);
-    ctx.stroke();
+    if (!def.blade) {
+      ctx.beginPath();
+      ctx.ellipse(X(frame.tRear + archHalf + 0.03), Y(vSideTop - 0.03), 9, 9 * sy, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else paintBladeSides(ctx, W, H, frame, o.paint);
 
     // ---- Race number roundels on the doors, a sponsor below them, small
     // sponsor on the rear quarter and the model name on the front fender.
@@ -395,6 +399,10 @@ export function cabinTexture(scene: Scene, def: CarDef, vRight: number[], paint:
     glass.addColorStop(0.5, g.mid);
     glass.addColorStop(1, g.edge);
     const vRoof = vRight[3];
+    if (def.blade) {
+      paintBladeCanopy(ctx, W, H, vRoof, glass, paint);
+      return;
+    }
     const poly = (pts: [number, number][], color: string | CanvasGradient, mirror = true) => {
       for (const left of mirror ? [false, true] : [false]) {
         ctx.beginPath();

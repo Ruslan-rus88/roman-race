@@ -26,6 +26,8 @@ export interface BodyShape {
   fenderRear?: number;
   /** Inward lean of the upper sides (fraction of the half width) */
   tumblehome: number;
+  /** Waist: how far the lower sides are pulled in between the wheels (fraction of the half width; none when not set) */
+  tuck?: number;
   /** Glass house: where it starts/ends, where the flat roof starts/ends, roof height (m), width factor */
   cabin: {
     start: number; end: number; roofStart: number; roofEnd: number; roofHeight: number; width: number;
@@ -132,6 +134,8 @@ export interface CarDef {
   buyOnly?: boolean;
   /** Gold Car: glowing jet turbines (hood, sides, tail), a gold wing and TURBOSPEED lettering on the doors */
   turbo?: boolean;
+  /** Vampa: jet canopy, tail fins, aero blades and black side pods (BladeParts.ts, BladePaint.ts) */
+  blade?: boolean;
   /** Finish of the factory paint when it is not a catalogue paint (Gold Car's light metallic gold) */
   paintFinish?: { metallic: number; roughness: number };
   /** Built by the player from parts (AssembleCar.ts) */
@@ -260,6 +264,45 @@ function goldCar(): CarDef {
     // Metallic, but lighter than the catalogue Gold, so it stays gold in the shade too.
     paintFinish: { metallic: 0.75, roughness: 0.26 },
     turbo: true,
+  };
+}
+
+/**
+ * Vampa, from the user's photo: a low orange wedge with a fighter-jet canopy,
+ * black fins sweeping up past the tail, a scoop on the roof, a pulled-in
+ * waist with black side pods and an orange blade behind each front wheel.
+ * Open from level 1 for now, as the user asked.
+ */
+function vampa(): CarDef {
+  const base = hypercar({
+    id: "vampa", name: "Vampa", stars: 6.5, unlockLevel: 1, price: 250000,
+    tagline: "Six and a half stars: a blaze of orange with a fighter-jet canopy, black fins and blades that slice the air. Glued to the road in fast corners.",
+    peakNm: 815, topKmh: 370, zeroTo100: 2.2, mu: 1.32, mass: 1390,
+    colors: { paint: "#ff7a1c", accent: "#141414", rim: "#17181a", caliper: "#ff7a1c" }, livery: "none", raceNumber: 25,
+  });
+  return {
+    ...base,
+    aero: { cdA: 0.84, clA: 1.75, frontBalance: 0.43 },
+    body: {
+      ...base.body,
+      length: 4.2,
+      width: 2.04,
+      rideHeight: 0.09,
+      // Low nose between high front fenders; the deck runs out flat to the tail.
+      top: [[0, 0.74], [0.03, 0.8], [0.12, 0.84], [0.25, 0.86], [0.42, 0.85], [0.6, 0.77], [0.72, 0.69], [0.85, 0.57], [0.94, 0.47], [1, 0.37]],
+      plan: [[0, 0.84], [0.05, 0.94], [0.2, 1], [0.5, 0.96], [0.8, 0.99], [0.92, 0.94], [0.97, 0.85], [1, 0.68]],
+      fenderRise: 0.22,
+      fenderRear: 0.32,
+      tumblehome: 0.07,
+      tuck: 0.14,
+      // The canopy's tail is the engine cover: it runs down to the rear deck.
+      cabin: { start: 0.1, end: 0.765, roofStart: 0.47, roofEnd: 0.53, roofHeight: 1.13, width: 0.72 },
+      // Its own fins, exhausts and blades (BladeParts).
+      wing: "none",
+      exhausts: 0,
+    },
+    paintFinish: { metallic: 0.35, roughness: 0.24 },
+    blade: true,
   };
 }
 
@@ -1313,6 +1356,7 @@ export const CARS: CarDef[] = [
     peakNm: 750, topKmh: 360, zeroTo100: 2.3, mu: 1.3, mass: 1420,
     colors: { paint: "#f5c400", accent: "#141414", rim: "#1c1c1e", caliper: "#141414" }, livery: "slash",
   }),
+  vampa(),
   hypercar({
     id: "tempesta", name: "Tempesta", stars: 7, unlockLevel: 30, price: 300000,
     tagline: "Seven stars: a storm on wheels, grey as thunderclouds with ice-blue lightning.",

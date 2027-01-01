@@ -202,6 +202,12 @@ export class BodyFrame {
     return Math.min(this.halfWidth(t) * 0.88, this.def.track / 2 - this.def.wheelWidth / 2 - 0.04);
   }
 
+  /** How far the lower sides are pulled in at t (0..1 of the car's tuck): only between the wheels. */
+  private waist(t: number): number {
+    const r = this.archR / this.length;
+    return smooth(this.tRear + r, this.tRear + r + 0.07, t) * (1 - smooth(this.tFront - r - 0.07, this.tFront - r, t));
+  }
+
   section(t: number): P2[] {
     const b = this.def.body;
     const w = this.halfWidth(t);
@@ -225,6 +231,11 @@ export class BodyFrame {
     for (let k = 0; k <= 4; k++) {
       const f = k / 4;
       pts.push({ x: w * (0.992 + 0.008 * Math.sin(f * Math.PI)) * (1 - b.tumblehome * f * f), h: lerp(low, sideTopH, f) });
+    }
+    if (b.tuck) {
+      // Sill and lower side move in; the upper side hangs over them.
+      const tuck = b.tuck * this.waist(t);
+      [1, 1, 0.95, 0.7, 0.12].forEach((k, i) => (pts[3 + i].x *= 1 - tuck * k));
     }
     // Rounded shoulder (quarter ellipse) to the top edge.
     for (const a of [30, 60, 90]) {
