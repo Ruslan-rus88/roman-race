@@ -6,7 +6,7 @@ import { BodyFrame, buildBodyMesh, buildCabinMesh, buildRearLamp, buildSurfacePa
 import { brakeDiscTexture, cabinTexture, carbonTexture, grilleTexture, liveryTexture, plateTexture, signTexture, tireTexture, ventTexture } from "./CarTextures";
 import { HEAD_PATCH, LAMP_RED, NOSE_BAR, TAIL_LAYOUT, carLights, headlightTextures, taillightTextures } from "./CarLights";
 import { factoryGlass } from "./Glass";
-import { rimFor } from "./Rims";
+import { rimFor, rimStyleOf, type RimStyle } from "./Rims";
 import { findGlow, glowColorAt, type GlowDef } from "./Underglow";
 import { buildPartyParts } from "./PartyParts";
 import { buildTankParts } from "./TankParts";
@@ -150,31 +150,6 @@ interface Underglow {
   tubeMat: StandardMaterial;
   stop: (() => void) | null;
 }
-
-/** Rim designs (see wheelRim). */
-type RimStyle = "split" | "mesh" | "five" | "turbine" | "blade" | "cross";
-const RIM_STYLES: Record<string, RimStyle> = {
-  gladius: "split",
-  aurelia: "mesh",
-  praetor: "five",
-  fiora: "turbine",
-  centurion: "five",
-  vesta: "mesh",
-  lupa: "split",
-  vulcano: "blade",
-  titan: "five",
-  squalo: "turbine",
-  pipistrello: "blade",
-  grsport: "five",
-  trattore: "five",
-  muletto: "turbine",
-  betoniera: "turbine",
-  rullo: "five",
-  pompiere: "blade",
-  erbro: "cross",
-  tank: "five",
-  gold: "split",
-};
 
 /**
  * A spoke on a wheel face (the wheel axis is x): a tapered block from radius
@@ -465,7 +440,7 @@ export class CarVisual {
     const grille = pbr(scene, `grille_${id}`, Color3.White(), 0.2, 0.5);
     grille.albedoTexture = tex.grille;
     // Lamps: the lens shape is in the texture (alpha-tested), see CarLights.
-    const lights = carLights(def.id);
+    const lights = def.lights ?? carLights(def.id);
     const lampMat = (name: string, metallic: number, roughness: number) => {
       const m = pbr(scene, name, Color3.White(), metallic, roughness, true);
       m.emissiveColor = new Color3(1, 1, 1);
@@ -854,7 +829,7 @@ export class CarVisual {
     const step = MeshBuilder.CreateTorus("lipStep", { diameter: rimR * 2 - 0.05, thickness: 0.012, tessellation: 36 }, scene);
     step.bakeTransformIntoVertices(Matrix.RotationZ(Math.PI / 2).multiply(Matrix.Translation(faceX - 0.012, 0, 0)));
     rimParts.push(step);
-    const style = RIM_STYLES[def.id] ?? "split";
+    const style = rimStyleOf(def);
     const hubX = faceX - (style === "turbine" ? 0.03 : style === "mesh" ? 0.045 : 0.06);
     rimParts.push(...wheelSpokes(scene, style, rimR, faceX, hubX));
     const hub = MeshBuilder.CreateCylinder("hub", { diameter: 0.17, height: 0.04, tessellation: 20 }, scene);

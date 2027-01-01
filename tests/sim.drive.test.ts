@@ -2,6 +2,10 @@
  * Headless driving simulation (no rendering): real Havok physics, real track
  * geometry and the real AI. Measures lap times and how cleanly the AI drives.
  * Slow, so it only runs with SIM=1:   SIM=1 npm test -- tests/sim.drive.test.ts
+ *
+ * SIM_BUILDS=40 drives that many random built cars (AssembleCar.ts) instead.
+ * SIM_PART=0/4 takes every fourth car, to run several parts at the same time;
+ * SIM_OUT names the report file of each.
  */
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
@@ -17,6 +21,8 @@ import { PRESETS } from "../src/graphics/Quality";
 import { Vehicle } from "../src/physics/Vehicle";
 import { AIDriver, type RaceCarState } from "../src/ai/AIDriver";
 import { CARS } from "../src/vehicles/CarDefinitions";
+import { assembleCar } from "../src/vehicles/AssembleCar";
+import { randomBuilds } from "./builds";
 import { DIFFICULTIES } from "../src/game/Difficulty";
 import { lookRotation } from "../src/core/MathUtil";
 import { forestLayout } from "../src/tracks/ForestLayout";
@@ -46,7 +52,9 @@ describe.skipIf(!RUN)("driving simulation", () => {
     const wasmBinary = fs.readFileSync(path.resolve("node_modules/@babylonjs/havok/lib/esm/HavokPhysics.wasm"));
     const hk = await HavokPhysics({ wasmBinary } as never);
     const tracks = process.env.SIM_TRACK ? TRACKS.filter((t) => t.key === process.env.SIM_TRACK) : TRACKS;
-    const cars = process.env.SIM_CAR ? CARS.filter((c) => c.id === process.env.SIM_CAR) : CARS;
+    const [partNo, parts] = (process.env.SIM_PART ?? "0/1").split("/").map(Number);
+    const all = process.env.SIM_BUILDS ? randomBuilds(Number(process.env.SIM_BUILDS)).map((b, i) => assembleCar(b, `build${i}`)) : CARS;
+    const cars = all.filter((c, i) => (!process.env.SIM_CAR || c.id === process.env.SIM_CAR) && i % parts === partNo);
     const pace = Number(process.env.SIM_PACE ?? 1);
 
     for (const track of tracks) {
@@ -139,7 +147,7 @@ describe.skipIf(!RUN)("driving simulation", () => {
       engine.dispose();
     }
     fs.mkdirSync(".playwright", { recursive: true });
-    fs.writeFileSync(".playwright/sim-report.txt", report.join("\n") + "\n");
+    fs.writeFileSync(process.env.SIM_OUT ?? ".playwright/sim-report.txt", report.join("\n") + "\n");
     if (trace.length) fs.writeFileSync(".playwright/sim-trace.txt", trace.join("\n") + "\n");
     expect(report.length).toBeGreaterThan(0);
   });

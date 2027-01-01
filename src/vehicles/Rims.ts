@@ -64,3 +64,33 @@ export function rimSwatch(r: RimDef): string {
   const shine = r.metallic > 0.7 ? `linear-gradient(135deg, rgba(255,255,255,${0.75 - r.roughness}), rgba(255,255,255,0) 45%, rgba(0,0,0,0.35)), ` : "";
   return `${shine}${r.hex}`;
 }
+
+/** Rim designs (drawn by wheelSpokes in CarVisual). */
+export type RimStyle = "split" | "mesh" | "five" | "turbine" | "blade" | "cross";
+const RIM_STYLES: Record<string, RimStyle> = {
+  gladius: "split",
+  aurelia: "mesh",
+  praetor: "five",
+  fiora: "turbine",
+  centurion: "five",
+  vesta: "mesh",
+  lupa: "split",
+  vulcano: "blade",
+  titan: "five",
+  squalo: "turbine",
+  pipistrello: "blade",
+  grsport: "five",
+  trattore: "five",
+  muletto: "turbine",
+  betoniera: "turbine",
+  rullo: "five",
+  pompiere: "blade",
+  erbro: "cross",
+  tank: "five",
+  gold: "split",
+};
+
+/** The rim design of a car: a built car's own, else the one listed for it. */
+export function rimStyleOf(car: CarDef): RimStyle {
+  return car.rimStyle ?? RIM_STYLES[car.id] ?? "split";
+}

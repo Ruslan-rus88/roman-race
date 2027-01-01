@@ -1,4 +1,5 @@
 import { getCar, type CarDef } from "./CarDefinitions";
+import { lapIndex } from "./Performance";
 
 export type UpgradeId = "engine" | "tires" | "brakes" | "suspension" | "weight" | "aero";
 export type UpgradeLevels = Partial<Record<UpgradeId, number>>;
@@ -59,9 +60,12 @@ export function applyUpgrades(def: CarDef, levels: UpgradeLevels | undefined): C
 
 /**
  * Performance index (100–999) for comparing cars: power-to-weight, grip and
- * downforce. Used to label cars and to cap career events.
+ * downforce. Used to label cars and to cap career events. Cars built by the
+ * player are rated by a worked-out lap instead: their parts can be far out of
+ * balance (a V12 on thin tires), which this simple sum does not see.
  */
 export function performanceIndex(def: CarDef): number {
+  if (def.custom) return lapIndex(def);
   let peak = 0;
   for (const [rpm, t] of def.engine.torqueCurve) peak = Math.max(peak, (t * rpm * 2 * Math.PI) / 60000);
   const pw = peak / def.mass; // kW/kg

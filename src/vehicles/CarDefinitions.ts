@@ -1,4 +1,6 @@
 import type { EngineSpec, GearboxSpec } from "../physics/Drivetrain";
+import type { LightStyle } from "./CarLights";
+import type { RimStyle } from "./Rims";
 
 export type Drive = "FWD" | "RWD" | "AWD";
 export type CarClass = "D" | "C" | "B" | "A" | "S";
@@ -106,6 +108,11 @@ export interface CarDef {
   turbo?: boolean;
   /** Finish of the factory paint when it is not a catalogue paint (Gold Car's light metallic gold) */
   paintFinish?: { metallic: number; roughness: number };
+  /** Built by the player from parts (AssembleCar.ts) */
+  custom?: boolean;
+  /** Lights and rim design of a built car (the others are listed by id in CarLights.ts and Rims.ts) */
+  lights?: LightStyle;
+  rimStyle?: RimStyle;
 }
 
 interface HypercarSpec {
