@@ -2,11 +2,28 @@
 // Types only: the server runs this file with Node's type stripping, the game
 // imports it with `import type`.
 
+/**
+ * A car the player built themselves (the game's CarBuild): part codes, sizes
+ * and colours. The server only checks its shape, so new parts need no new server.
+ */
+export interface NetBuild {
+  /** Its id in its owner's garage */
+  id: string;
+  v: number;
+  name: string;
+  parts: Record<string, string>;
+  sizes: Record<string, number>;
+  look: Record<string, string | number | null>;
+}
+
 /** A player as the others see them: name and car */
 export interface PlayerInfo {
   id: string;
   name: string;
+  /** One of the game's cars (with `build`: for games too old to show that one) */
   carId: string;
+  /** They race this car, which they built, instead of `carId` */
+  build?: NetBuild;
   paint: string;
   glass?: string;
   underglow?: string | null;

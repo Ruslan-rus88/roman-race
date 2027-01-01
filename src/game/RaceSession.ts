@@ -1,4 +1,5 @@
 import { PhysicsMotionType, PhysicsPrestepType, Quaternion, TransformNode, Vector3 } from "@babylonjs/core";
+import { netCar, netCarId } from "../net/NetCar";
 import { INTERP_DELAY, RemoteDriver } from "../net/RemoteDriver";
 import type { CarSnapshot, PlayerInfo } from "../net/NetClient";
 import { ReplayRecorder } from "./Replay";
@@ -376,7 +377,7 @@ export class RaceSession {
     }
     if (config.online?.weapons) {
       for (const p of config.online.grid) {
-        const kind = weaponFor(p.weapon ?? "fire", p.carId);
+        const kind = weaponFor(p.weapon ?? "fire", netCarId(p));
         if (p.id === config.online.you || this.remoteWeapons.has(kind)) continue;
         const w = new Weapons(world.scene, kind, world.quality, world.particleTexture, ONLINE_EFFECT_TIME);
         w.onHitBy = (car, source) => {
@@ -408,7 +409,7 @@ export class RaceSession {
           this.player = this.addCar(slot, "player", config.playerName || "You", true, playerDef(), config.paint, playerLook);
           return;
         }
-        const car = this.addCar(slot, `net_${p.id}`, p.name, false, getCar(p.carId), p.paint, { glass: p.glass, glow: p.underglow, rim: p.rim });
+        const car = this.addCar(slot, `net_${p.id}`, p.name, false, netCar(p), p.paint, { glass: p.glass, glow: p.underglow, rim: p.rim });
         car.remote = new RemoteDriver(p.id);
         // Moved to where its driver says it is; it still pushes the cars it touches.
         car.vehicle.body.setMotionType(PhysicsMotionType.ANIMATED);

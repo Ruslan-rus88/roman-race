@@ -5,6 +5,10 @@ everyone in a room at once, and passes each player's car state to the others
 (about 20 times a second). It runs no physics: each player's game simulates
 their own car and shows the others from what they send.
 
+A car that a player built in the Workshop travels as its part codes
+(`PlayerInfo.build`). The server checks only that it is a small list of codes, so
+new parts in the game need no new server.
+
 Messages are defined in [protocol.ts](protocol.ts), which the game imports too.
 
 ## Run it locally

@@ -13,8 +13,8 @@ import { RaceSession, type RaceConfig, type RaceMode } from "../game/RaceSession
 import { getTrack, TRACKS, type TimeOfDay, type Weather } from "../tracks/TrackDefinitions";
 import { DIFFICULTIES } from "../game/Difficulty";
 import { CarVisual } from "../vehicles/CarVisual";
-import { getCar, type CarDef } from "../vehicles/CarDefinitions";
-import { isBuiltId, type CarBuild } from "../vehicles/CarBuild";
+import { findCar, getCar, type CarDef } from "../vehicles/CarDefinitions";
+import { type CarBuild } from "../vehicles/CarBuild";
 import { CAMERA_NAMES, OrbitShowcase } from "../graphics/Cameras";
 import type { GhostData } from "../game/Ghost";
 import { ReplayPlayer } from "../game/Replay";
@@ -28,6 +28,7 @@ import { COIN_KINDS } from "../game/Pickups";
 import { weaponFor, type WeaponId } from "../game/WeaponDefs";
 import { keyLabel } from "../input/Bindings";
 import { FULL_UPGRADES } from "../vehicles/Upgrades";
+import { myNetCarId, netBuild } from "../net/NetCar";
 import { NetClient, serverUrl, type PlayerInfo, type PlayerJoin, type RaceSetup, type RoomInfo } from "../net/NetClient";
 import type { LobbyScreen, OnlineScreen } from "../ui/Menus";
 import { Account } from "../net/Account";
@@ -516,20 +517,20 @@ export class Game {
   }
 
   /**
-   * The car this player races online: their pick in an All cars room, else the
-   * Garage's. A car they built can't go online yet: then one of the others.
+   * The car this player races online (one of the game's or one they built):
+   * their pick in an All cars room, else the Garage's.
    */
   private onlineCarId(): string {
-    const { selected, owned } = this.save.data.garage;
-    if (this.onlineCar && (this.net?.room?.cars === "all" || (isBuiltId(selected) && owned.includes(this.onlineCar)))) return this.onlineCar;
-    return isBuiltId(selected) ? owned[0] : selected;
+    return this.onlineCar && this.net?.room?.cars === "all" && findCar(this.onlineCar) ? this.onlineCar : this.save.data.garage.selected;
   }
 
   /** The player as the others see them: their car, as it is painted, and their weapon. */
   private onlinePlayer(name: string): PlayerJoin {
     const carId = this.onlineCarId();
     const c = this.baseConfig(carId);
-    return { name, carId, paint: c.paint, glass: c.glass, underglow: c.underglow, rim: c.rim, weapon: weaponFor(this.save.data.settings.weapon, carId) };
+    const { builds, owned } = this.save.data.garage;
+    const build = builds[carId];
+    return { name, ...(build ? { carId: owned[0], build: netBuild(carId, build) } : { carId }), paint: c.paint, glass: c.glass, underglow: c.underglow, rim: c.rim, weapon: weaponFor(this.save.data.settings.weapon, carId) };
   }
 
   /**
@@ -603,7 +604,7 @@ export class Game {
       changeSetup: (setup) => net.setup(setup),
       changeCar: (carId) => {
         // In an All cars room the pick stays online; in an Own cars room it is the Garage's car.
-        if (net.room?.cars === "all" || isBuiltId(this.save.data.garage.selected)) this.onlineCar = carId;
+        if (net.room?.cars === "all") this.onlineCar = carId;
         else {
           this.save.data.garage.selected = carId;
           this.save.save();
@@ -655,8 +656,9 @@ export class Game {
     if (!net || !me) return;
     this.lobby = null;
     this.onlineScreen = null;
+    const carId = myNetCarId(me);
     const config: RaceConfig = {
-      ...this.baseConfig(me.carId),
+      ...this.baseConfig(carId),
       mode: "race",
       track: getTrack(setup.trackKey),
       difficulty: DIFFICULTIES[this.setup.difficulty],
@@ -665,7 +667,7 @@ export class Game {
       timeOfDay: setup.timeOfDay,
       weather: setup.weather,
       online: { you: net.id, grid, clock: () => net.raceTime(), weapons: net.room?.weapons !== false },
-      weapon: net.room?.weapons === false ? undefined : weaponFor(me.weapon ?? "fire", me.carId),
+      weapon: net.room?.weapons === false ? undefined : weaponFor(me.weapon ?? "fire", carId),
     };
     // All cars room: every car at full power.
     if (net.room?.cars === "all") config.upgrades = FULL_UPGRADES;

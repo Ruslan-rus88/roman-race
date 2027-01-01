@@ -11,6 +11,7 @@ import { MAX_BUILDS, xpForLevel } from "../save/SaveManager";
 import { button, el, escapeHtml, formatTime } from "./dom";
 import { carCard, rating, specSheet } from "./CarCard";
 import { stageX } from "./Rotate";
+import { netCarId, netCarName } from "../net/NetCar";
 import type { CarRule, RaceSetup, RoomInfo, RoomOptions, RoomSummary } from "../net/NetClient";
 import { credentialProblem, MIN_PASSWORD, type Account, type LoginChoice, type SyncStatus } from "../net/Account";
 import { BIND_ACTIONS, clearBinding, defaultBindings, keyLabel, rebind } from "../input/Bindings";
@@ -475,13 +476,13 @@ export class Menus {
     const garage = this.save.data.garage;
     const loadout = s.querySelector<HTMLElement>(".lobby-loadout")!;
     const info = s.querySelector<HTMLElement>(".lobby-car-info")!;
-    const cars = CARS_BY_LEVEL().filter((c) => all || garage.owned.includes(c.id));
+    const cars = [...CARS_BY_LEVEL(), ...this.save.builtCars()].filter((c) => all || this.save.owns(c.id));
     let index = Math.max(0, cars.findIndex((c) => c.id === o.carId));
     const showCar = () => {
       const car = cars[index];
       const def = applyUpgrades(car, all ? FULL_UPGRADES : garage.upgrades[car.id]);
-      const owned = garage.owned.includes(car.id);
-      info.innerHTML = `<div class="gs-name"><span class="cls cls-${car.carClass}">${car.carClass}</span>${escapeHtml(car.name)}</div>
+      const owned = this.save.owns(car.id);
+      info.innerHTML = `<div class="gs-name"><span class="cls cls-${car.carClass}">${car.carClass}</span>${escapeHtml(car.name)}${car.custom ? " 🔧" : ""}</div>
         <div class="gs-rating">${rating(starRating(def))}<span class="pi">PI ${performanceIndex(def)}${all ? " · full power" : ""}</span></div>
         <div class="gs-state ${owned ? "ok" : "price"}">${owned ? "Your car" : "🔓 Open in this room"} · ${index + 1} / ${cars.length}</div>`;
       // One button: the car and its weapon; it opens the dialog to change them.
@@ -497,7 +498,6 @@ export class Menus {
     const step = (d: number) => {
       if (cars.length > 1) pickCar((index + d + cars.length) % cars.length);
     };
-    if (!all && isBuiltId(garage.selected)) s.querySelector(".lobby-rules")!.textContent += " · cars from the Workshop can't race online yet";
     const openLoadout = () =>
       this.dialog(weapons ? "Your car and weapon" : "Your car", () => [
         ...(weapons ? [this.weaponSection(cars[index].id, () => {
@@ -584,7 +584,7 @@ export class Menus {
           const mark = p.id === room.hostId ? `<span class="lobby-ready host" title="Host: starts the race">★</span>` : p.ready ? `<span class="lobby-ready on" title="Ready">✓</span>` : `<span class="lobby-ready" title="Not ready yet">…</span>`;
           return `<li${p.ready ? ` class="ready"` : ""}><span class="lobby-swatch" style="background:${paint}"></span>${mark}
             <span class="lobby-name">${escapeHtml(p.name)}${tags ? ` <small>(${tags})</small>` : ""}</span>
-            <span class="lobby-car">${escapeHtml(getCar(p.carId).name)}${weapons ? weaponIcon(p.weapon, p.carId) : ""}</span></li>`;
+            <span class="lobby-car"><span class="lobby-car-name">${escapeHtml(netCarName(p))}</span>${p.build ? `<span title="Built in the Workshop"> 🔧</span>` : ""}${weapons ? weaponIcon(p.weapon, netCarId(p)) : ""}</span></li>`;
         })
         .join("");
       renderSetup();

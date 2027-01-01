@@ -17,7 +17,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
-import type { CarRule, CarSnapshot, ClientMsg, NetWeapon, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo, RoomSummary, ServerMsg } from "./protocol.ts";
+import type { CarRule, CarSnapshot, ClientMsg, NetBuild, NetWeapon, PlayerInfo, PlayerJoin, RaceSetup, RoomInfo, RoomSummary, ServerMsg } from "./protocol.ts";
 import { accountApi, memoryStore, postgresStore, type AccountLimits, type AccountStore } from "./accounts.ts";
 
 /** Web pages allowed to connect (a browser always says where it comes from; other programs can say anything) */
@@ -153,6 +153,9 @@ interface Room {
 const TIMES = new Set(["morning", "noon", "sunset", "night"]);
 const WEATHERS = new Set(["clear", "cloudy", "rain", "fog", "snow"]);
 
+/** Places for parts, sizes or colours a built car may have (the game has about half) */
+const MAX_BUILD_KEYS = 60;
+
 /** The weapons (the game's WEAPONS), and those only one car may take */
 export const NET_WEAPONS: readonly NetWeapon[] = ["fire", "wind", "food", "ice", "electro", "dabcha", "snow", "human", "backwards", "tornado", "rocket", "icecream"];
 export const CAR_WEAPONS: Partial<Record<NetWeapon, string>> = { ice: "grsport", snow: "grsport", rocket: "tank", icecream: "icecream" };
@@ -173,21 +176,49 @@ export const ROOM_NAMES = ["Circus Maximus", "Via Appia", "Colosseo", "Foro Roma
 
 const str = (v: unknown, max: number): string | undefined => (typeof v === "string" ? v.slice(0, max) : undefined);
 
+/** A list of codes or numbers: plain short keys, only values `ok` lets through, not too many. Null if anything is off. */
+function cleanMap<V>(raw: unknown, ok: (v: unknown) => v is V): Record<string, V> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const entries = Object.entries(raw);
+  if (entries.length > MAX_BUILD_KEYS || !entries.every(([k, v]) => /^[a-z]\w{0,23}$/i.test(k) && ok(v))) return null;
+  return Object.fromEntries(entries) as Record<string, V>;
+}
+const isCode = (v: unknown): v is string => typeof v === "string" && /^[\w#-]{1,32}$/.test(v);
+const isNumber = (v: unknown): v is number => typeof v === "number" && Math.abs(v) <= 1e6;
+
+/**
+ * A car a player built: passed on if it is a small list of codes, whatever
+ * they mean (each game replaces the parts it does not know). Anything else is
+ * dropped, and the player races the `carId` sent with it.
+ */
+export function cleanBuild(raw: unknown): NetBuild | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const o = raw as Record<string, unknown>;
+  const parts = cleanMap(o.parts, isCode);
+  const sizes = cleanMap(o.sizes, isNumber);
+  const look = cleanMap(o.look, (v): v is string | number | null => v === null || isCode(v) || isNumber(v));
+  if (!isCode(o.id) || !isNumber(o.v) || !parts || !sizes || !look) return undefined;
+  return { id: o.id, v: o.v, name: str(o.name, 16)?.trim() ?? "", parts, sizes, look };
+}
+
 function cleanPlayer(id: string, p: unknown): PlayerInfo | null {
   if (!p || typeof p !== "object") return null;
   const o = p as Record<string, unknown>;
   const carId = str(o.carId, 40);
   const paint = str(o.paint, 32);
   if (!carId || !paint || !/^#[0-9a-f]{3,8}$/i.test(paint)) return null;
+  const build = cleanBuild(o.build);
   return {
     id,
     name: str(o.name, 16)?.trim() || "Racer",
     carId,
+    ...(build ? { build } : {}),
     paint,
     glass: str(o.glass, 32),
     underglow: o.underglow === null ? null : str(o.underglow, 32),
     rim: str(o.rim, 32),
-    weapon: weaponOf(o.weapon, carId),
+    // The weapons of one car only are not for a built one.
+    weapon: weaponOf(o.weapon, build ? "" : carId),
     ready: false,
   };
 }

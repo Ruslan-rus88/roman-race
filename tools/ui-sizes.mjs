@@ -98,6 +98,8 @@ for (const [name, opts] of Object.entries(SIZES).filter(([n]) => !only.length ||
       players: [
         { id: "me", name: "Rus", carId, paint: "#c02020", weapon: "electro" },
         { id: "b", name: "Bravo", carId, paint: "#2050c0", weapon: "fire" },
+        // The longest names there are, and a car built in the Workshop.
+        { id: "c", name: "WWWWWWWWWWWWWWWW", carId, build: { id: "my_1", v: 1, name: "MMMMMMMMMMMMMMMM", parts: {}, sizes: {}, look: {} }, paint: "#20c050", weapon: "fire" },
       ],
       setup: null,
       cars: "all",

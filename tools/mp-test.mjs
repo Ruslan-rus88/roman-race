@@ -4,6 +4,7 @@
 // that each window shows the other player's car where it really is.
 // Screenshots go to .playwright/. Usage: node tools/mp-test.mjs [--swiftshader]
 // [--game https://…] (test a deployed game and the server it is built with, instead of local ones)
+// [--server wss://…] (the local game with a deployed server)
 import { createServer } from "vite";
 import { chromium } from "playwright-core";
 import fs from "node:fs";
@@ -31,8 +32,9 @@ let vite = null;
 let url;
 if (deployed) url = `${deployed.replace(/\/$/, "")}/?quality=low`;
 else {
-  mp = await startServer(0);
-  const mpUrl = `ws://127.0.0.1:${mp.server.address().port}`;
+  const serverArg = process.argv.indexOf("--server");
+  if (serverArg < 0) mp = await startServer(0);
+  const mpUrl = mp ? `ws://127.0.0.1:${mp.server.address().port}` : process.argv[serverArg + 1];
   vite = await createServer({ root, server: { port: 5198, strictPort: false, hmr: false, watch: null }, logLevel: "error" });
   await vite.listen();
   url = `${vite.resolvedUrls.local[0]}?quality=low&server=${encodeURIComponent(mpUrl)}`;
@@ -58,6 +60,14 @@ async function player(name) {
   // Each page records, against the shared race time, its own car and where it shows the other player's.
   await page.evaluate(() => {
     window.__hist = [];
+    window.__frames = [];
+    let last = performance.now();
+    const frame = (now) => {
+      if (window.romanRace.session?.phase === "racing") window.__frames.push(now - last);
+      last = now;
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
     setInterval(() => {
       const s = window.romanRace.session;
       if (!s || s.phase === "countdown") return;
@@ -87,6 +97,18 @@ const [a, b] = await Promise.all([player("alpha"), player("bravo")]);
 try {
   const password = "roma " + Math.random().toString(36).slice(2, 6);
   const roomName = "Alpha's Arena";
+  // Alpha races a car of their own from the Workshop: Bravo must see that one.
+  const built = await step("alpha builds a car and picks it in the Garage", () =>
+    a.page.evaluate(() => {
+      const { save } = window.romanRace;
+      const look = { paint: "#1f5fae", accent: "#ffc400", caliper: "#ffc400", rim: "silver", glass: "smoke", glow: null, tailColor: "#ff2a14", number: 21 };
+      const id = save.saveBuild({ v: 1, name: "Nonna <3", parts: { body: "city" }, sizes: {}, look });
+      if (!id || !save.owns(id)) throw new Error("the car can't be raced");
+      save.data.garage.selected = id;
+      save.save();
+      return id;
+    }),
+  );
   const code = await step("alpha creates a named All cars room with a password", async () => {
     await a.page.getByText("Multiplayer", { exact: true }).click();
     await a.page.fill('[data-k="name"]', "Alpha");
@@ -117,6 +139,8 @@ try {
     await row.getByRole("button", { name: "Join" }).click();
     await b.page.waitForSelector(".lobby");
     await a.page.waitForFunction(() => document.querySelectorAll(".lobby-players li").length === 2);
+    const seen = await b.page.locator(".lobby-players li", { hasText: "Alpha" }).textContent();
+    if (!seen.includes("Nonna <3") || !seen.includes("🔧")) throw new Error(`bravo does not see alpha's built car: ${seen}`);
   });
   await step("host picks 1 lap, guest sees it", async () => {
     await a.page.selectOption('[data-k="laps"]', "1");
@@ -153,7 +177,7 @@ try {
     await b.page.click(".ready-btn");
     await a.page.waitForFunction(() => !document.querySelector(".lobby .btn.primary:not(.ready-btn)").disabled, null, { timeout: 5000 });
     if (!(await a.page.isVisible(".lobby-ready.on"))) throw new Error("alpha does not see bravo ready");
-    if (!(await b.page.textContent(".ready-btn")).includes("✓")) throw new Error("bravo's button does not show ready");
+    await b.page.waitForFunction(() => document.querySelector(".ready-btn").textContent.includes("✓"), null, { timeout: 3000 });
   });
   await a.shot("lobby");
   await b.shot("lobby");
@@ -163,6 +187,13 @@ try {
     const [ka, kb] = await Promise.all([a, b].map((p) => p.page.evaluate(() => window.romanRace.session.weapons?.kind)));
     const car = await a.page.evaluate(() => window.romanRace.session.cars.find((c) => c.remote)?.def.id);
     if (ka !== "fire" || kb !== "electro" || car !== locked.id) throw new Error(`weapons ${ka}/${kb}, bravo's car on alpha's screen: ${car}`);
+    // The car Alpha built: their own on their screen, put together from its codes on Bravo's. The same car.
+    const [mine, seen] = await Promise.all([
+      a.page.evaluate(() => window.romanRace.session.player.def),
+      b.page.evaluate(() => window.romanRace.session.cars.find((c) => c.remote)?.def),
+    ]);
+    if (mine.id !== built || !seen?.custom || seen.name !== "Nonna <3" || !seen.id.startsWith("net_")) throw new Error(`alpha races ${mine.id}, bravo sees ${seen?.id} ${seen?.name}`);
+    for (const k of ["body", "wheelbase", "track", "wheelRadius"]) if (JSON.stringify(mine[k]) !== JSON.stringify(seen[k])) throw new Error(`${k} differs: ${JSON.stringify(mine[k])} / ${JSON.stringify(seen[k])}`);
     // Full power in an All cars room.
     const up = await b.page.evaluate(() => window.romanRace.session.config.upgrades);
     if (!up || Object.values(up).some((l) => l !== 3) || Object.keys(up).length < 6) throw new Error(`bravo's upgrades: ${JSON.stringify(up)}`);
@@ -212,9 +243,13 @@ try {
     if (bad.length) console.log("  over 3 m at t =", bad.sort((u, v) => u - v).slice(0, 30).join(" "));
     worst = Math.max(worst, q(1)[0]);
   }
+  // Two games at once can be too much for the computer: over about 60 ms a frame the cars fall behind
+  // the race clock, and the distances say nothing about the game. The steps after this one still count.
+  const frames = await Promise.all([a, b].map((p) => p.page.evaluate(() => window.__frames.sort((x, y) => x - y)[window.__frames.length >> 1])));
+  console.log(`median frame: ${frames.map((f) => f.toFixed(0)).join(" / ")} ms`);
   await step("remote cars within 3 m of the truth", async () => {
-    if (worst > 3) throw new Error(`worst error ${worst.toFixed(2)} m`);
-  });
+    if (worst > 3) throw new Error(`worst error ${worst.toFixed(2)} m${Math.max(...frames) > 60 ? " (this computer is too slow right now: run it again)" : ""}`);
+  }).catch(() => (failed = true));
   await step("weapons: the car behind hits the one ahead, held 3 s on the target's own game", async () => {
     // Whoever has the other in range shoots (charged at once for the test).
     let shooter = null;
@@ -271,7 +306,7 @@ try {
     await a.page.getByText("Back to lobby", { exact: true }).click();
     await a.page.waitForSelector(".lobby");
   });
-  await step("a room with no weapons: no weapon picker, nobody races with a weapon", async () => {
+  await step("an Own cars room with no weapons: alpha's built car is in the picker, nobody races with a weapon", async () => {
     await b.page.getByText("Back to lobby", { exact: true }).click();
     await b.page.waitForSelector(".lobby");
     for (const p of [a, b]) {
@@ -279,6 +314,7 @@ try {
       await p.page.waitForSelector(".online-form");
     }
     await a.page.fill('[data-k="password"]', "");
+    await a.page.locator(".online-cars .opt", { hasText: "Own cars" }).click();
     await a.page.locator(".online-weapons .opt", { hasText: "No weapons" }).click();
     await a.page.getByText("Create room", { exact: true }).click();
     await a.page.waitForSelector(".lobby .room-code");
@@ -298,6 +334,17 @@ try {
       if (!(await p.page.textContent(".lobby-rules")).includes("No weapons")) throw new Error(`${p.name}: rules do not say No weapons`);
     }
     await a.page.waitForFunction(() => document.querySelectorAll(".lobby-players li").length === 2);
+    // Another car and back to the built one: the Garage's pick follows, and Bravo sees it.
+    const pick = () => a.page.evaluate(() => [window.romanRace.save.data.garage.selected, document.querySelector(".lobby-car-info").textContent, [...document.querySelectorAll(".gs-state")].pop()?.textContent]);
+    const before = await pick();
+    if (before[0] !== built || !before[1].includes("Nonna <3") || !before[1].includes("Your car")) throw new Error(`the picker does not start at the built car: ${before}`);
+    await a.page.click(".lobby-stage .gs-arrow.prev");
+    if ((await pick())[0] === built) throw new Error("the arrow did not change the car");
+    await b.page.waitForFunction(() => !document.querySelector(".lobby-players").textContent.includes("Nonna"), null, { timeout: 5000 });
+    await a.page.click(".lobby-stage .gs-arrow.next");
+    if ((await pick())[0] !== built) throw new Error("the arrow back did not bring the built car");
+    await b.page.waitForFunction(() => document.querySelector(".lobby-players").textContent.includes("Nonna <3"), null, { timeout: 5000 });
+    await Promise.all([a.shot("lobby-own"), b.shot("lobby-own")]);
     await a.page.selectOption('[data-k="laps"]', "1");
     // A new race undoes Ready: bravo presses it once the laps are set.
     await b.page.waitForFunction(() => /1 lap\b/.test(document.querySelector(".lobby-race")?.textContent ?? ""));
@@ -307,6 +354,8 @@ try {
     await Promise.all([a, b].map((p) => p.page.waitForFunction(() => window.romanRace.session?.phase === "racing", null, { timeout: 120000 })));
     const kinds = await Promise.all([a, b].map((p) => p.page.evaluate(() => [window.romanRace.session.weapons?.kind ?? null, getComputedStyle(document.querySelector(".hud-weapon")).display])));
     if (kinds.some(([k, d]) => k !== null || d !== "none")) throw new Error(`weapons in the race: ${JSON.stringify(kinds)}`);
+    const cars = [await a.page.evaluate(() => window.romanRace.session.player.def.id), await b.page.evaluate(() => window.romanRace.session.cars.find((c) => c.remote)?.def.name)];
+    if (cars[0] !== built || cars[1] !== "Nonna <3") throw new Error(`alpha races ${cars[0]}, bravo sees ${cars[1]}`);
   });
 } catch (e) {
   failed = true;

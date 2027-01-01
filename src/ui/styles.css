@@ -827,12 +827,14 @@ input[type="range"] { accent-color: var(--gold); }
 .lobby-players { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .lobby-players li { display: flex; align-items: center; gap: 10px; }
 .lobby-players small { color: var(--muted); }
-.lobby-name { flex: 1; }
-.lobby-car { color: var(--muted); font-size: 14px; }
+/* Long names end in "…"; the marks after the car's name always stay. */
+.lobby-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lobby-car { color: var(--muted); font-size: 14px; flex: 0 1 auto; max-width: 56%; display: flex; white-space: pre; }
+.lobby-car-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .lobby-ready { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: -4px; border-radius: 50%; font-size: 12px; font-weight: 800; color: var(--muted); border: 1px solid var(--line); vertical-align: middle; }
 .lobby-ready.on { color: #10240f; background: #7fdc6f; border-color: #7fdc6f; }
 .lobby-ready.host { color: var(--gold); border-color: transparent; font-size: 14px; }
-.lobby-wait { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+.lobby-wait { overflow-wrap: anywhere; color: var(--muted); font-size: 13px; margin: 8px 0 0; }
 .lobby-wait:empty { display: none; }
 .lobby-wait.go { color: #9fe891; }
 .btn.ready-btn.on { background: linear-gradient(180deg, #5fbf52, #2f7d28); border-color: #9fe891; }

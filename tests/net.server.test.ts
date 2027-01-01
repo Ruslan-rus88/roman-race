@@ -2,8 +2,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { AddressInfo } from "node:net";
 import WebSocket from "ws";
-import { CAR_WEAPONS, GO_DELAY_MS, MAX_PLAYERS, MAX_ROOM_NAME, NET_WEAPONS, ROOM_NAMES, cleanRoomName, cleanSnapshot, startServer, type Limits } from "../server/index";
+import { CAR_WEAPONS, GO_DELAY_MS, MAX_PLAYERS, MAX_ROOM_NAME, NET_WEAPONS, ROOM_NAMES, cleanBuild, cleanRoomName, cleanSnapshot, startServer, type Limits } from "../server/index";
 import { WEAPONS } from "../src/game/WeaponDefs";
+import { netBuild } from "../src/net/NetCar";
+import { newBuild } from "../src/vehicles/CarBuild";
+import { GLASSES } from "../src/vehicles/Glass";
+import { RIMS } from "../src/vehicles/Rims";
+import { GLOWS } from "../src/vehicles/Underglow";
+import { randomBuilds } from "./builds";
 import type { CarSnapshot, ClientMsg, PlayerJoin, ServerMsg } from "../server/protocol";
 
 let stop: (() => Promise<void>) | null = null;
@@ -309,6 +315,50 @@ describe("cars and weapons in the lobby", () => {
     await b.next("room");
     a.send({ t: "start" });
     expect((await b.next("start")).grid.find((p) => p.id === a.id)?.carId).toBe("grsport");
+  });
+
+  it("passes a built car on to the room and the grid, unchanged; its driver gets no car's own weapon", async () => {
+    const url = await server();
+    const a = await client(url);
+    const b = await client(url);
+    const [build] = randomBuilds(1).map((x) => netBuild("my_abc1", x));
+    a.send({ t: "create", player: { ...player("Ann"), carId: "grsport", weapon: "ice", build } });
+    const room = (await a.next("room")).room;
+    expect(room.players[0]).toMatchObject({ carId: "grsport", build, weapon: "fire" });
+    b.send({ t: "join", code: room.code, player: player("Ben") });
+    expect((await b.next("room")).room.players[0].build).toEqual(build);
+    expect((await a.next("room")).room.players[1]).not.toHaveProperty("build");
+    a.send({ t: "setup", setup });
+    await b.next("room");
+    b.send({ t: "ready", ready: true });
+    await b.next("room");
+    a.send({ t: "start" });
+    expect((await b.next("start")).grid.find((p) => p.id === a.id)?.build).toEqual(build);
+
+    // Back to one of the game's cars.
+    a.send({ t: "player", player: player("Ann") });
+    await new Promise((r) => setTimeout(r, 100));
+    const last = b.inbox.filter((m) => m.t === "room").pop() as Extract<ServerMsg, { t: "room" }>;
+    expect(last.room.players[0]).not.toHaveProperty("build");
+  });
+
+  it("knows every part and colour as a code, and drops what is not a small list of codes", () => {
+    for (const b of randomBuilds(300)) {
+      b.look.glow = GLOWS[0].id;
+      const sent = JSON.parse(JSON.stringify(netBuild("my_abc1", b)));
+      expect(cleanBuild(sent)).toEqual(sent);
+      expect(JSON.stringify(sent).length).toBeLessThan(2000); // well under what a message may be (8 KB)
+    }
+    for (const list of [GLOWS, GLASSES, RIMS]) for (const { id } of list) expect(id).toMatch(/^[\w#-]{1,32}$/);
+    const good = netBuild("my_abc1", newBuild("Ok"));
+    const many = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`k${i}`, "x"]));
+    const bad: unknown[] = [
+      null, "x", [], {}, { ...good, id: undefined }, { ...good, id: "<b>" }, { ...good, parts: null }, { ...good, parts: ["a"] }, { ...good, parts: many },
+      { ...good, parts: { ...good.parts, body: "<img src=x>" } }, { ...good, parts: { ...good.parts, body: { deep: 1 } } }, { ...good, parts: { body: "x".repeat(500) } },
+      { ...good, sizes: { length: "9" } }, { ...good, sizes: { length: 1e300 } }, { ...good, look: { paint: "url(x)" } }, { ...good, parts: JSON.parse('{"__proto__":"x"}') },
+    ];
+    for (const b of bad) expect(cleanBuild(b), JSON.stringify(b)).toBeUndefined();
+    expect(cleanBuild({ ...good, name: "x".repeat(99), extra: "y".repeat(4000) })).toEqual({ ...good, name: "x".repeat(16) });
   });
 
   it("passes on only the player's own weapon; Dabcha goes to everyone", async () => {
