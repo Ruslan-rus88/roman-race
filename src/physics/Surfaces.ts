@@ -32,8 +32,12 @@ export const SURFACES: Record<SurfaceId, SurfaceDef> = {
   sandRoad: { grip: 0.55, crr: 0.5, roughness: 0.06, wetGrip: 1, particles: "dust", particleColor: [0.9, 0.76, 0.5], skids: false },
 };
 
-/** Effective friction of a surface: 0 = dry, 1 = fully wet. */
-export function surfaceGrip(id: SurfaceId, wetness: number): number {
+/**
+ * Effective friction of a surface: 0 = dry, 1 = fully wet. `loose` (0..1) is
+ * the share of the lost grip that off-road tires keep off the asphalt.
+ */
+export function surfaceGrip(id: SurfaceId, wetness: number, loose = 0): number {
   const s = SURFACES[id];
-  return s.grip * (1 + (s.wetGrip - 1) * Math.max(0, Math.min(1, wetness)));
+  const grip = s.grip * (1 + (s.wetGrip - 1) * Math.max(0, Math.min(1, wetness)));
+  return loose && id !== "asphalt" && id !== "curb" ? grip + (1 - grip) * loose : grip;
 }

@@ -46,7 +46,7 @@ try {
   await page.waitForSelector(".main-menu", { timeout: 120000 });
   await page.evaluate(() => {
     document.querySelectorAll(".banner-box").forEach((b) => b.remove());
-    window.romanRace.save.data.profile.credits = 60000;
+    window.romanRace.save.data.profile.credits = 90000;
   });
   await shot("0-menu");
   await btn("Workshop");
@@ -55,13 +55,18 @@ try {
   await shot("2-start");
   await card("Retro");
   await slide("Ground clearance", 8);
+  await card("Sport skirts");
   await shot("3-body");
   await tab("Front");
   await card("Round retro");
   await card("Twin round");
+  await card("Scoop");
   await shot("4-front");
   await tab("Rear");
   await shot("5-rear");
+  await tab("Cabin");
+  await card("Speedster");
+  await shot("5b-cabin");
   await tab("Engine");
   await card("V6");
   await card("Rear-wheel drive");
@@ -72,6 +77,7 @@ try {
   await shot("7-wheels");
   await tab("Extras");
   await card("GT wing");
+  await card("Tail fins");
   await shot("8-extras");
   await tab("Colors");
   await page.locator('.swatch[title^="Teal"]').click();

@@ -134,7 +134,11 @@ export function randomBuild(name: string, bought: readonly string[], level: numb
   const b = newBuild(name);
   const pick = <T>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)];
   const look = <T extends string | null>(kind: LookKind, ids: readonly T[]): T => pick(ids.filter((id) => isItemOpen(lookItem(kind, id), bought, level)));
-  for (const slot of PART_SLOTS) b.parts[slot] = pick((PARTS[slot] as PartBase[]).filter((p) => isPartOpen(slot, p, bought, level))).id;
+  for (const slot of PART_SLOTS) {
+    const open = (PARTS[slot] as PartBase[]).filter((p) => isPartOpen(slot, p, bought, level));
+    // Bolt-on parts: every other time none, or the car disappears under them.
+    b.parts[slot] = (open[0].id === "none" && rnd() < 0.5 ? open[0] : pick(open)).id;
+  }
   for (const id of SIZE_IDS) {
     // Around the usual size: the far ends of every slider at once make a wreck.
     const { min, max, start } = SIZES[id];

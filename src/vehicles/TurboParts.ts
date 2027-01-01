@@ -79,15 +79,9 @@ function fanTexture(c: WorkContext): DynamicTexture {
   return tex;
 }
 
-/**
- * Gold Car: glowing jet turbines, as in its photos. Two stick up out of the
- * hood in front of the windscreen, one sits behind each door in the side
- * intake (all three pairs face forward), and two fill the tail between the
- * lights; the booster fires flames out of those two.
- */
-export function buildTurboParts(c: WorkContext): TurboFlame[] {
-  const { scene, f, id } = c;
-  const g = f.groundY;
+/** Makes glowing jet turbines for a car (their fans spin together). */
+export function turbines(c: WorkContext) {
+  const { scene, id } = c;
   const fan = c.mat(`turboGlow_${id}`, Color3.Black(), 0, 0.5);
   const casing = c.mat(`turboCasing_${id}`, "#8a8e96", 1, 0.28);
   const tex = fanTexture(c);
@@ -140,6 +134,19 @@ export function buildTurboParts(c: WorkContext): TurboFlame[] {
     c.part(piece(MeshBuilder.CreateCylinder(`turboCone_${id}`, { diameterTop: 0, diameterBottom: d * 0.24, height: d * 0.2, tessellation: 16 }, scene), alongZ.multiply(Matrix.Translation(0, 0, d * 0.1))), c.dark);
   };
 
+  return turbine;
+}
+
+/**
+ * Gold Car: glowing jet turbines, as in its photos. Two stick up out of the
+ * hood in front of the windscreen, one sits behind each door in the side
+ * intake (all three pairs face forward), and two fill the tail between the
+ * lights; the booster fires flames out of those two.
+ */
+export function buildTurboParts(c: WorkContext): TurboFlame[] {
+  const { scene, f, id } = c;
+  const g = f.groundY;
+  const turbine = turbines(c);
   for (const side of [1, -1]) {
     // Hood: on both sides of the stripes, half sunk in, tilted with the hood.
     const th = 0.83;

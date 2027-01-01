@@ -66,7 +66,7 @@ export function rimSwatch(r: RimDef): string {
 }
 
 /** Rim designs (drawn by wheelSpokes in CarVisual). */
-export type RimStyle = "split" | "mesh" | "five" | "turbine" | "blade" | "cross";
+export type RimStyle = "split" | "mesh" | "five" | "turbine" | "blade" | "cross" | "star" | "wire" | "aero" | "steel" | "flake" | "saw";
 const RIM_STYLES: Record<string, RimStyle> = {
   gladius: "split",
   aurelia: "mesh",

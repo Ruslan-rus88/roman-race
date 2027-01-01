@@ -66,11 +66,16 @@ export class RaceCamera {
     const def = v.def;
 
     if (this.mode === "hood" || this.mode === "bumper") {
+      const middle = (def.wheelbase * (1 - def.frontWeight) - def.wheelbase * def.frontWeight) / 2;
+      const { cabin, length } = def.body;
+      const { hood, front } = def.kit ?? {};
+      // Over what stands on the hood; without a roof, in front of the windshield.
+      const over = hood === "blower" || hood === "cannon" || hood === "turbines" ? 0.5 : 0.22;
       const local =
         this.mode === "hood"
-          ? new Vector3(0, -def.cogHeight + Math.max(...def.body.top.map((k) => k[1])) + 0.22, 0.4)
-          : // Just ahead of the nose, so the car's own grille stays out of view.
-            new Vector3(0, -def.cogHeight + 0.5, (def.wheelbase * (1 - def.frontWeight) - def.wheelbase * def.frontWeight) / 2 + def.body.length / 2 + 0.06);
+          ? new Vector3(0, -def.cogHeight + Math.max(...def.body.top.map((k) => k[1])) + over, cabin.open ? middle + (cabin.end - 0.5) * length : 0.4)
+          : // Just ahead of the nose (and of what is on it), so the car's own grille stays out of view.
+            new Vector3(0, -def.cogHeight + 0.5, middle + length / 2 + (front === "plow" ? 0.62 : front === "bullbar" ? 0.2 : 0.06));
       const eye = Vector3.TransformCoordinates(local, m);
       const dir = lookBack ? fwd.negate() : fwd;
       this.camera.position.copyFrom(eye);

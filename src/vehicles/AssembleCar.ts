@@ -1,4 +1,6 @@
-import type { BodyShape, CarDef } from "./CarDefinitions";
+import type { BodyShape, CarDef, CarKit } from "./CarDefinitions";
+import { hasBedRoom } from "./CarBody";
+import { SWEPT_PATCH } from "./CarLights";
 import type { CarBuild } from "./CarBuild";
 import { PART_SLOTS, findPart, type PartBase, type PartOf, type PartSlot } from "./CarParts";
 import { classOfLap, referenceLap, straightRun } from "./Performance";
@@ -36,6 +38,9 @@ const MAX_BULGE = 0.17;
 /** A part of the car for the scales: kg, height above the ground (m), place (0 rear axle .. 1 front axle) */
 type Weight = [kg: number, height: number, place: number];
 
+/** Something can stand on the roof: there is one, or a roll cage. */
+export const hasRoof = (b: BodyShape): boolean => !b.cabin.open || b.cabin.open === "cage";
+
 /** The car a build makes. `id` tells it apart from other cars. */
 export function assembleCar(build: CarBuild, id: string): CarDef {
   const part = <S extends PartSlot>(slot: S): PartOf<S> => {
@@ -51,6 +56,11 @@ export function assembleCar(build: CarBuild, id: string): CarDef {
   const drive = part("drive");
   const tires = part("tires");
   const wing = part("wing");
+  const hood = part("hood");
+  const kit = part("kit");
+  const front = part("front");
+  const roof = part("roof");
+  const jets = part("jets");
   const z = build.sizes;
   const r = z.wheel / 200;
   const tireW = z.tireWidth / 100;
@@ -88,30 +98,51 @@ export function assembleCar(build: CarBuild, id: string): CarDef {
     length, width, top, plan,
     rideHeight: body.rideHeight + lift,
     flare: body.flare, fenderRise, fenderRear: rearRise / fenderRise, tumblehome: body.tumblehome,
-    cabin: { start, end, roofStart: inCabin(cabin.roofStart), roofEnd: inCabin(cabin.roofEnd), roofHeight, width: cabin.width },
+    cabin: { start, end, roofStart: inCabin(cabin.roofStart), roofEnd: inCabin(cabin.roofEnd), roofHeight, width: cabin.width, ...(cabin.open && { open: cabin.open }) },
     wing: wing.wing,
-    hoodVents: part("hood").vents,
+    hoodVents: hood.vents,
     exhausts: eng.engine.electric ? 0 : part("exhausts").pipes,
     livery: part("livery").style,
   };
+  const electric = !!eng.engine.electric;
+  // What is bolted on: only what has a place on this car (a closed rear end
+  // has no bed, an open car no roof rack, an electric one no exhausts).
+  const bed = hasBedRoom(shape) ? part("bed") : undefined;
+  const onRoof = hasRoof(shape) ? roof : undefined;
+  const onHood = electric && hood.kit === "blower" ? undefined : hood;
+  const bolted: CarKit = Object.fromEntries(
+    Object.entries({
+      bed: bed?.kit, roof: onRoof?.kit, hood: onHood?.kit, front: front.kit, sides: kit.kit, fins: part("fins").kit, jets: jets.kit,
+      pipes: electric ? undefined : part("exhausts").kit, mid: body.mid || undefined,
+    }).filter(([, v]) => v !== undefined),
+  );
+  const extra = [bed, onRoof, onHood, front, kit, part("fins"), jets];
+  const boost = (!electric && onHood?.boost) || 1;
+  const engine = boost === 1 ? eng.engine : { ...eng.engine, torqueCurve: eng.engine.torqueCurve.map(([rpm, nm]): [number, number] => [rpm, nm * boost]) };
 
   // ---- Weight: what every part weighs and where it sits
-  const electric = !!eng.engine.electric;
   const up = lift + body.rideHeight - 0.13; // how much higher than an ordinary car it all sits
   const weights: Weight[] = [
     [(body.shell ?? 73) * length * width, 0.5 + up, 0.5], // shell, doors, floor
     [190, 0.42 + up, 0.45], // seats, tank, wiring
-    [60 + 130 * rise, deck + rise * 0.6, lerp(0.5, 0.35, body.mid ? 0 : 1)], // glass and roof
+    [cabin.kg ?? 60 + 130 * rise, deck + rise * (cabin.open ? 0.2 : 0.6), lerp(0.5, 0.35, body.mid ? 0 : 1)], // glass and roof
     [80, 0.5 + up, 0.5], // driver
     [eng.kg + (electric ? 0 : 60), (electric ? 0.3 : 0.38) + up * 0.7, electric ? 0.5 : body.mid ? 0.16 : 0.9],
     [drive.kg, 0.3 + up * 0.3, drive.drive === "FWD" ? 0.95 : drive.drive === "RWD" ? 0.2 : 0.5],
     [4 * (6 + 900 * r * r * tireW), r, 0.5], // wheels
     [wing.kg, deck + 0.25, -0.25],
+    [bed?.kg ?? 0, deck - 0.1, 0],
+    [onRoof?.kg ?? 0, roofHeight + 0.1, 0.45],
+    [onHood?.kg ?? 0, deck, body.mid && onHood?.kit === "blower" ? 0.1 : 0.85],
+    [front.kg ?? 0, 0.45 + up, 1.25],
+    [kit.kg ?? 0, 0.25 + up, 0.5],
+    [part("fins").kg ?? 0, deck + 0.2, 0],
+    [jets.kg ?? 0, 0.6 + up, -0.2],
   ];
   const mass = Math.round(weights.reduce((a, w) => a + w[0], 0));
   const cogHeight = weights.reduce((a, w) => a + w[0] * w[1], 0) / mass;
   const frontWeight = clamp(weights.reduce((a, w) => a + w[0] * w[2], 0) / mass, 0.38, 0.64);
-  const track = width * (1 + 0.6 * body.flare) - tireW;
+  const track = width * (1 + 0.6 * body.flare) - tireW + (kit.kit === "wide" ? 0.09 : 0); // the wide body's flares cover wheels further out
 
   // ---- Grip. The physics engine alone hardly feels a tall or a heavy car, so
   // the parts that make one cost grip here.
@@ -126,8 +157,8 @@ export function assembleCar(build: CarBuild, id: string): CarDef {
   const rearLateral = clamp((drive.drive === "RWD" ? 0.97 : 0.99) + 0.12 * long, 0.94, 1.03);
 
   // ---- Air
-  const cdA = 0.295 * width * (roofHeight - 0.1) + nose.cdA + tail.cdA + wing.cdA + tires.cdA + 0.3 * (tireW - 0.2) + 0.25 * Math.max(0, up);
-  const clA = Math.max(0, 0.1 + wing.clA + (body.mid ? 0.25 : 0) - 1.2 * Math.max(0, up));
+  const cdA = 0.295 * width * (roofHeight - 0.1) + nose.cdA + tail.cdA + wing.cdA + tires.cdA + (cabin.cdA ?? 0) + extra.reduce((a, p) => a + (p?.cdA ?? 0), 0) + 0.3 * (tireW - 0.2) + 0.25 * Math.max(0, up);
+  const clA = Math.max(0, 0.1 + wing.clA + (kit.clA ?? 0) + (body.mid ? 0.25 : 0) - 1.2 * Math.max(0, up));
 
   // ---- Set-up that follows from the above
   const hz = tires.race ? 2.45 : 1.7;
@@ -142,7 +173,7 @@ export function assembleCar(build: CarBuild, id: string): CarDef {
   // Top gear runs out of revs a little above the speed the air allows.
   const gears = eng.gearbox.ratios;
   const efficiency = eng.gearbox.efficiency * drive.efficiency;
-  const watts = Math.max(...eng.engine.torqueCurve.map(([rpm, nm]) => (rpm * nm * 2 * Math.PI) / 60));
+  const watts = Math.max(...engine.torqueCurve.map(([rpm, nm]) => (rpm * nm * 2 * Math.PI) / 60));
   const airLimit = Math.cbrt((watts * efficiency) / (0.5 * 1.225 * cdA));
   const vMax = gears.length === 1 ? Math.min(airLimit, 64) : airLimit; // one gear: pull away well rather than reach 300
   const finalDrive = ((eng.engine.redlineRpm * 2 * Math.PI) / 60) * (r / (gears[gears.length - 1] * 1.06 * vMax));
@@ -166,15 +197,16 @@ export function assembleCar(build: CarBuild, id: string): CarDef {
       damperBump: damper * 0.84, damperRebound: damper * 1.16,
       antiRollFront: bar * barF, antiRollRear: bar * barR,
     },
-    tires: { mu, rearLateral },
-    aero: { cdA, clA, frontBalance: wing.id === "gt" ? 0.42 : 0.48 },
+    tires: { mu, rearLateral, ...(tires.loose && { loose: tires.loose, lugs: true }) },
+    aero: { cdA, clA, frontBalance: wing.clA > 0.5 ? 0.42 : 0.48 },
     brakes: { torque: (mass * r * GRAVITY * (tires.race ? 1.1 : 0.9)) / 2, frontBias: 0.49 + frontWeight * 0.23, handbrakeTorque: Math.max(2200, mass * 2) },
-    engine: eng.engine,
+    engine,
     gearbox: { ...eng.gearbox, finalDrive, efficiency },
     body: shape,
     colors: { paint: look.paint, accent: look.accent, rim: look.accent, caliper: look.caliper },
-    lights: { head: part("headlights").style, tail: part("taillights").style, tailColor: look.tailColor },
+    lights: { ...(part("headlights").style === "swept" && { headPatch: SWEPT_PATCH }), head: part("headlights").style, tail: part("taillights").style, tailColor: look.tailColor },
     rimStyle: part("rims").style,
+    ...(Object.keys(bolted).length && { kit: bolted }),
     raceNumber: look.number,
     stats: { topSpeedKmh: 0, zeroTo100: 0 },
     cylinders: eng.cylinders,

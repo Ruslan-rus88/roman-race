@@ -313,7 +313,7 @@ export class Vehicle {
 
   /** Highest yaw rate the tires can hold at this speed (a = mu·g → yaw = mu·g / v), rad/s. */
   private gripYawRate(): number {
-    const mu = this.def.tires.mu * CORNER_GRIP * this.gripScale * surfaceGrip(this.roadSurface, this.wetness);
+    const mu = this.def.tires.mu * CORNER_GRIP * this.gripScale * surfaceGrip(this.roadSurface, this.wetness, this.def.tires.loose);
     return (mu * 9.81) / Math.max(5, this.absSpeed);
   }
 
@@ -724,7 +724,7 @@ export class Vehicle {
       const brakeShare = w.front ? def.brakes.frontBias : 1 - def.brakes.frontBias;
       let brakeForce = (brake * def.brakes.torque * 2 * brakeShare) / def.wheelRadius;
       const mu =
-        loadSensitiveMu(def.tires.mu, fz, this.fzNominal) * surfaceGrip(w.surface, this.wetness) * this.gripScale;
+        loadSensitiveMu(def.tires.mu, fz, this.fzNominal) * surfaceGrip(w.surface, this.wetness, def.tires.loose) * this.gripScale;
       const grip = mu * fz;
       // ABS keeps the tire below its limit. Friction circle: grip used for
       // cornering is not available for braking, so the ABS leaves room for the

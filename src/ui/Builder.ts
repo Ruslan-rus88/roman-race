@@ -1,7 +1,8 @@
 import type { SaveManager } from "../save/SaveManager";
 import type { CarDef } from "../vehicles/CarDefinitions";
-import { assembleCar } from "../vehicles/AssembleCar";
-import { PARTS, SIZES, type BodyPart, type CabinPart, type DrivePart, type EndPart, type EnginePart, type PartBase, type PartSlot, type SizeId, type TirePart, type WingPart } from "../vehicles/CarParts";
+import { assembleCar, hasRoof } from "../vehicles/AssembleCar";
+import { hasBedRoom } from "../vehicles/CarBody";
+import { PARTS, SIZES, type BodyPart, type CabinPart, type DrivePart, type EndPart, type EnginePart, type HoodPart, type KitPart, type PartBase, type PartSlot, type SizeId, type TirePart, type WingPart } from "../vehicles/CarParts";
 import {
   ACCENTS, CALIPERS, MAX_BUILD_NAME, TAIL_COLORS, cleanBuild, isItemOpen, lookItem, newBuild, partKey, randomBuild, type CarBuild, type LookKind, type ShopItem,
 } from "../vehicles/CarBuild";
@@ -57,19 +58,20 @@ const SIDE = Math.PI / 2;
 const REAR = Math.PI - 0.55;
 
 const TABS: Tab[] = [
-  { id: "body", name: "Body", icon: "🚗", blocks: ["body", "size:length", "size:width", "size:ride"], face: 1.05 },
-  { id: "front", name: "Front", icon: "💡", blocks: ["nose", "headlights", "hood"], face: FRONT },
-  { id: "rear", name: "Rear", icon: "🚨", blocks: ["tail", "taillights", "tailColor", "exhausts"], face: REAR },
-  { id: "cabin", name: "Cabin", icon: "🪟", blocks: ["cabin", "size:glass", "glass"], face: 1.05 },
+  { id: "body", name: "Body", icon: "🚗", blocks: ["body", "kit", "size:length", "size:width", "size:ride"], face: 1.05 },
+  { id: "front", name: "Front", icon: "💡", blocks: ["nose", "headlights", "hood", "front"], face: FRONT },
+  { id: "rear", name: "Rear", icon: "🚨", blocks: ["tail", "bed", "taillights", "tailColor", "exhausts"], face: REAR },
+  { id: "cabin", name: "Cabin", icon: "🪟", blocks: ["cabin", "roof", "size:glass", "glass"], face: 1.05 },
   { id: "engine", name: "Engine", icon: "⚙️", blocks: ["engine", "drive"], face: null },
   { id: "wheels", name: "Wheels", icon: "◎", blocks: ["tires", "rims", "size:wheel", "size:tireWidth", "rim", "caliper"], face: SIDE - 0.25 },
-  { id: "extras", name: "Extras", icon: "🏁", blocks: ["wing", "livery", "number", "glow"], face: REAR - 0.35 },
+  { id: "extras", name: "Extras", icon: "🏁", blocks: ["wing", "fins", "jets", "livery", "number", "glow"], face: REAR - 0.35 },
   { id: "colors", name: "Colors", icon: "🎨", blocks: ["paint", "accent"], face: null },
 ];
 
 const TITLES: Record<PartSlot, string> = {
   body: "Body", nose: "Front bumper and hood", tail: "Rear bumper", cabin: "Roof", engine: "Engine", drive: "Drive", tires: "Tires", rims: "Rims", wing: "Wing",
-  headlights: "Headlights", taillights: "Tail lights", exhausts: "Exhausts", hood: "Hood", livery: "Livery",
+  headlights: "Headlights", taillights: "Tail lights", exhausts: "Exhausts", hood: "On the hood", livery: "Livery",
+  kit: "Body kit", front: "On the front bumper", bed: "Pickup bed", roof: "On the roof", fins: "Fins", jets: "Jets",
 };
 
 const hp = (d: CarDef) => Math.round(peakPowerKw(d.engine) * 1.341);
@@ -97,6 +99,7 @@ function facts(slot: PartSlot, p: PartBase): string {
     case "tail":
       return less((p as EndPart).cdA);
     case "cabin":
+      if ((p as CabinPart).open) return "no roof";
       return `${Math.round((p as CabinPart).rise * 100)} cm tall`;
     case "engine": {
       const e = p as EnginePart;
@@ -105,14 +108,39 @@ function facts(slot: PartSlot, p: PartBase): string {
     case "drive":
       return `${(p as DrivePart).kg} kg`;
     case "tires":
-      return `grip ${(p as TirePart).mu.toFixed(2)}`;
+      return `grip ${(p as TirePart).mu.toFixed(2)}${(p as TirePart).loose ? " · best off the road" : ""}`;
     case "wing": {
       const w = p as WingPart;
       return w.clA ? `+${w.clA.toFixed(2)} downforce` : "";
     }
+    case "jets":
+      return (p as KitPart<"jets">).kit ? "fires with the booster" : "";
+    case "hood": {
+      const h = p as HoodPart;
+      if (h.kit === "cannon") return "weapons fire from it";
+      return h.boost ? `+${Math.round((h.boost - 1) * 100)}% power` : "";
+    }
+    case "kit":
+    case "front":
+    case "bed":
+    case "roof":
+    case "fins": {
+      const k = p as KitPart<"sides">;
+      if (k.kit === "wide") return "wheels further apart";
+      if (k.clA) return `+${k.clA.toFixed(2)} downforce`;
+      return k.kg ? `${k.kg > 0 ? "+" : "−"}${Math.abs(k.kg)} kg` : "";
+    }
     default:
       return "";
   }
+}
+
+/** Why a kind of part cannot be seen on this car, if so. */
+function useless(slot: PartSlot, d: CarDef): string {
+  if (slot === "exhausts" && d.engine.electric) return "an electric car has none";
+  if (slot === "bed" && !hasBedRoom(d.body)) return "no room: the cabin reaches the tail";
+  if (slot === "roof" && !hasRoof(d.body)) return "this car has no roof";
+  return "";
 }
 
 /** How a car will feel, from its weight, length and height: the two things that matter most. */
@@ -140,15 +168,22 @@ function silhouette(d: CarDef, scale: number | null): string {
   const top = smoothCurve(b.top);
   const line = Array.from({ length: 25 }, (_, i) => `${x(i / 24)} ${y(top(i / 24))}`).join("L");
   const c = b.cabin;
+  const glass = [[c.start, top(c.start) - 0.05], [c.roofStart, c.roofHeight], [c.roofEnd, c.roofHeight], [c.end, top(c.end) - 0.05]];
+  // Without a roof: the windshield and a hoop; a cage is its outline.
+  const house = !c.open ? `<path class="glass" d="M${glass.map(([t, h]) => `${x(t)} ${y(h)}`).join("L")}Z"/>`
+    : c.open === "cage" ? `<path class="wing" d="M${glass.map(([t, h]) => `${x(t)} ${y(h)}`).join("L")}M${x(c.roofStart)} ${y(c.roofHeight)}V${y(top(c.roofStart))}"/>`
+      : `<path class="wing" d="M${x(c.roofEnd)} ${y(c.roofHeight)}L${x(c.end)} ${y(top(c.end) - 0.05)}M${x(c.roofStart)} ${y(c.roofHeight - 0.03)}V${y(top(c.roofStart) - 0.05)}"/><circle class="glass" cx="${x((c.roofStart + c.roofEnd) / 2)}" cy="${y(top(0.5) + 0.2)}" r="0.14"/>`;
   const wheel = (s: number) => {
     const at = `cx="${(len / 2 + s * d.wheelbase / 2).toFixed(2)}" cy="${y(d.wheelRadius)}"`;
     return `<circle class="tire" ${at} r="${d.wheelRadius}"/><circle class="hub" ${at} r="${(d.wheelRadius * 0.55).toFixed(2)}"/>`;
   };
   const deck = top(0.03);
   const wing = b.wing === "gt" ? `<path class="wing" d="M${x(0.06)} ${y(deck)}V${y(deck + 0.3)}M${x(0)} ${y(deck + 0.34)}L${x(0.1)} ${y(deck + 0.28)}"/>`
+    : b.wing === "tower" ? `<path class="wing" d="M${x(0.09)} ${y(deck)}L${x(0.02)} ${y(deck + 0.56)}M${x(-0.01)} ${y(deck + 0.58)}H${x(0.06)}"/>`
+    : b.wing === "double" ? `<path class="wing" d="M${x(0.05)} ${y(deck)}V${y(deck + 0.52)}M${x(0)} ${y(deck + 0.3)}L${x(0.09)} ${y(deck + 0.24)}M${x(-0.01)} ${y(deck + 0.56)}L${x(0.08)} ${y(deck + 0.5)}"/>`
     : b.wing === "ducktail" ? `<path class="wing" d="M${x(0)} ${y(deck + 0.14)}L${x(0.07)} ${y(deck)}"/>`
       : b.wing === "roof" ? `<path class="wing" d="M${x(c.roofStart - 0.05)} ${y(c.roofHeight + 0.03)}H${x(c.roofStart + 0.05)}"/>` : "";
-  return `<svg viewBox="0 0 ${len.toFixed(2)} ${H}" aria-hidden="true"><path class="glass" d="M${x(c.start)} ${y(top(c.start) - 0.05)}L${x(c.roofStart)} ${y(c.roofHeight)}L${x(c.roofEnd)} ${y(c.roofHeight)}L${x(c.end)} ${y(top(c.end) - 0.05)}Z"/>
+  return `<svg viewBox="0 0 ${len.toFixed(2)} ${H}" aria-hidden="true">${house}
     <path class="shell" d="M${x(0)} ${y(b.rideHeight)}L${line}L${x(1)} ${y(b.rideHeight)}Z"/>${wing}${wheel(-1)}${wheel(1)}</svg>`;
 }
 
@@ -280,10 +315,10 @@ export function builderScreen(o: BuilderOptions): { node: HTMLElement; start: ()
 
   /** Which parts change how the car looks from the side, and which how it drives */
   const DRAWN: PartSlot[] = ["body", "nose", "tail", "cabin", "wing"];
-  const FELT: PartSlot[] = ["body", "nose", "tail", "cabin", "engine", "drive", "tires", "wing"];
+  const FELT: PartSlot[] = ["body", "nose", "tail", "cabin", "engine", "drive", "tires", "wing", "kit", "hood", "front", "bed", "roof", "jets"];
 
   const partCards = (box: HTMLElement, slot: PartSlot) => {
-    box.appendChild(title(TITLES[slot], slot === "exhausts" && def.engine.electric ? "an electric car has none" : ""));
+    box.appendChild(title(TITLES[slot], useless(slot, def)));
     const grid = el("div", "bd-cards");
     for (const p of PARTS[slot] as PartBase[]) {
       const on = build.parts[slot] === p.id;

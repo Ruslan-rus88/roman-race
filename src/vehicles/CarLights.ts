@@ -11,8 +11,8 @@ import { DynamicTexture, Scene, Texture } from "@babylonjs/core";
 type Ctx = CanvasRenderingContext2D;
 type Pt = [number, number];
 
-export type HeadStyle = "blade" | "oval" | "twinRound" | "hex" | "almond" | "pixel" | "chevron" | "quad" | "arrow" | "fang" | "square" | "swept";
-export type TailStyle = "cShape" | "round" | "hex" | "lines" | "slats" | "pixel" | "wing" | "bar" | "arrow";
+export type HeadStyle = "blade" | "oval" | "twinRound" | "hex" | "almond" | "pixel" | "chevron" | "quad" | "arrow" | "fang" | "square" | "swept" | "round" | "slit" | "popup" | "claw";
+export type TailStyle = "cShape" | "round" | "hex" | "lines" | "slats" | "pixel" | "wing" | "bar" | "arrow" | "bigRound" | "cross" | "heart" | "claw";
 
 export interface LightStyle {
   head: HeadStyle;
@@ -32,6 +32,9 @@ const ORANGE = "#ff7a12";
 const PURPLE = "#b45cff";
 const GREEN = "#36f07a";
 const PINK = "#ff5fae";
+
+/** Body patch of the long headlights swept back along the fenders. */
+export const SWEPT_PATCH = { t0: 0.79, t1: 0.996, s0: 9.4, s1: 11.9 };
 
 /** The lights of each car (a car not listed gets the first design). */
 export const CAR_LIGHTS: Record<string, LightStyle> = {
@@ -58,7 +61,7 @@ export const CAR_LIGHTS: Record<string, LightStyle> = {
   freccia: { head: "blade", tail: "wing", tailColor: GREEN },
   icecream: { head: "oval", tail: "round", tailColor: PINK },
   // Long headlights swept back along the fenders, as in Gold Car's photos.
-  gold: { head: "swept", tail: "arrow", headPatch: { t0: 0.79, t1: 0.996, s0: 9.4, s1: 11.9 } },
+  gold: { head: "swept", tail: "arrow", headPatch: SWEPT_PATCH },
   fulmen: { head: "chevron", tail: "bar", tailColor: GOLD },
   tempesta: { head: "arrow", tail: "lines", tailColor: ICE },
   cometa: { head: "pixel", tail: "pixel", tailColor: BLUE },
@@ -92,6 +95,10 @@ export const TAIL_LAYOUT: Record<TailStyle, { height: number; inner: number; wra
   wing: { height: 0.16, inner: 0.4, wrap: 0.06, bar: false },
   bar: { height: 0.11, inner: 0.3, wrap: 0.05, bar: true },
   arrow: { height: 0.13, inner: 0.44, wrap: 0.05, bar: false },
+  bigRound: { height: 0.2, inner: 0.56, wrap: 0.02, bar: false },
+  cross: { height: 0.17, inner: 0.42, wrap: 0.03, bar: false },
+  heart: { height: 0.19, inner: 0.42, wrap: 0.025, bar: false },
+  claw: { height: 0.18, inner: 0.4, wrap: 0.05, bar: false },
 };
 
 // ---------------------------------------------------------------------------
@@ -300,6 +307,14 @@ function roundRect(c: Ctx, x: number, y: number, w: number, h: number, r: number
   c.closePath();
 }
 
+/** A heart of half width r, as a path. */
+const heart = (x: number, y: number, r: number) => (c: Ctx) => {
+  c.moveTo(x, y - r * 0.95);
+  c.bezierCurveTo(x - r * 1.5, y + r * 0.1, x - r * 0.9, y + r * 1.25, x, y + r * 0.45);
+  c.bezierCurveTo(x + r * 0.9, y + r * 1.25, x + r * 1.5, y + r * 0.1, x, y - r * 0.95);
+  c.closePath();
+};
+
 /** Polygon with rounded corners (radius r in m) added to the current path. */
 function roundPoly(c: Ctx, pts: Pt[], r: number): void {
   const n = pts.length;
@@ -468,6 +483,36 @@ const HEADS: Record<HeadStyle, Design> = {
       for (const fx of [0.42, 0.72]) for (const fy of [0.4, 0.66]) p.cube(...p.P(fx, fy), s);
     },
   },
+  // Classic: one big round lamp with a halo.
+  round: {
+    outline: (c, p) => circle(...p.P(0.62, 0.52), Math.min(p.L * 0.34, p.H * 0.44))(c),
+    draw: (p) => {
+      const r = Math.min(p.L * 0.34, p.H * 0.44);
+      const [x, y] = p.P(0.62, 0.52);
+      p.bowl(circle(x, y, r * 0.92), x, y, r);
+      p.ring(x, y, r * 0.8, 0.011);
+      p.lens(x, y, r * 0.5);
+    },
+  },
+  // Almost nothing: one thin bright line along the edge of the hood.
+  slit: {
+    outline: (c, p) => roundPoly(c, pts(p, [[0.02, 0.62], [0.5, 0.74], [0.99, 0.78], [0.99, 0.6], [0.5, 0.57]]), 0.008),
+    draw: (p) => p.led(pts(p, [[0.08, 0.63], [0.5, 0.66], [0.96, 0.69]]), 0.018),
+  },
+  // Pop-up lamps (the lamp itself is a real part on the hood): only a small running light in the nose.
+  popup: {
+    outline: (c, p) => roundRect(c, ...p.P(0.7, 0.2), p.L * 0.29, p.H * 0.16, 0.012),
+    draw: (p) => p.ledFill((c) => roundRect(c, ...p.P(0.74, 0.25), p.L * 0.21, p.H * 0.06, 0.006)),
+  },
+  // Three claw marks torn into the corner.
+  claw: {
+    outline: (c, p) => {
+      for (const k of [0, 1, 2]) roundPoly(c, pts(p, [[0.02 + k * 0.22, 0.95], [0.36 + k * 0.21, 0.72], [0.55 + k * 0.215, 0.08], [0.43 + k * 0.2, 0.42]]), 0.006);
+    },
+    draw: (p) => {
+      for (const k of [0, 1, 2]) p.led(pts(p, [[0.13 + k * 0.215, 0.83], [0.37 + k * 0.205, 0.6], [0.5 + k * 0.212, 0.24]]), 0.014);
+    },
+  },
   swept: {
     // Long and slim, swept back along the fender to a point: a bright LED
     // strip along the lower edge, a thin one along the top, two projectors in
@@ -608,6 +653,50 @@ const TAILS: Record<TailStyle, Design> = {
       p.led([[p.corner * 0.58, p.H * 0.82], [p.corner * 0.82, p.H * 0.42], [p.L - 0.04, p.H * 0.6]], 0.008);
     },
   },
+  // One big round lamp on each side.
+  bigRound: {
+    outline: (c, p) => circle(p.corner * 0.52, p.H / 2, Math.min(p.H * 0.48, p.corner * 0.48))(c),
+    draw: (p) => {
+      const r = Math.min(p.H * 0.48, p.corner * 0.48);
+      const [x, y] = [p.corner * 0.52, p.H / 2];
+      p.bowl(circle(x, y, r * 0.95), x, y, r);
+      p.ring(x, y, r * 0.78, 0.016);
+      p.ring(x, y, r * 0.5, 0.01);
+      p.dark(circle(x, y, r * 0.24), "#dcdcdc");
+    },
+  },
+  // Two crosses.
+  cross: {
+    outline: (c, p) => roundRect(c, 0, p.H * 0.04, p.L, p.H * 0.92, 0.02),
+    draw: (p) => {
+      const r = Math.min(p.H * 0.32, p.corner * 0.2);
+      for (const f of [0.28, 0.74]) {
+        const x = p.corner * f;
+        for (const d of [1, -1]) p.led([[x - r, p.H / 2 - d * r], [x + r, p.H / 2 + d * r]], 0.018);
+      }
+    },
+  },
+  // Two hearts.
+  heart: {
+    outline: (c, p) => {
+      for (const f of [0.27, 0.77]) heart(p.corner * f, p.H * 0.5, Math.min(p.H * 0.46, p.corner * 0.235))(c);
+    },
+    draw: (p) => {
+      const r = Math.min(p.H * 0.46, p.corner * 0.235);
+      for (const f of [0.27, 0.77]) p.ledFill(heart(p.corner * f, p.H * 0.5, r * 0.72));
+    },
+  },
+  // Three claw marks.
+  claw: {
+    outline: (c, p) => {
+      const w = p.corner * 0.24;
+      for (const k of [0, 1, 2]) roundPoly(c, [[k * w * 1.25, p.H * 0.96], [k * w * 1.25 + w * 0.75, p.H * 0.9], [k * w * 1.25 + w * 1.5, p.H * 0.03], [k * w * 1.25 + w * 0.72, p.H * 0.42]], 0.006);
+    },
+    draw: (p) => {
+      const w = p.corner * 0.24;
+      for (const k of [0, 1, 2]) p.led([[k * w * 1.25 + w * 0.36, p.H * 0.84], [k * w * 1.25 + w * 0.8, p.H * 0.56], [k * w * 1.25 + w * 1.24, p.H * 0.22]], 0.017);
+    },
+  },
   // Slim lamp, one strong LED line (joined across the car by the light bar).
   // Gold Car: a "Y" on its side: a thin LED bar out from the middle that
   // forks near the corner, one arm up and one down, in a smoked housing.
@@ -677,13 +766,13 @@ export interface LampTextures {
 
 const cache = new WeakMap<Scene, Map<string, LampTextures>>();
 
-function lampTextures(scene: Scene, key: string, W: number, Hpx: number, L: number, H: number, design: Design, kind: LampKind, corner?: number): LampTextures {
+function lampTextures(scene: Scene, key: string, W: number, Hpx: number, L: number, H: number, design: Design, kind: LampKind, corner?: number, share = true): LampTextures {
   let map = cache.get(scene);
   if (!map) {
     cache.set(scene, (map = new Map()));
     scene.onDisposeObservable.addOnce(() => cache.delete(scene));
   }
-  let t = map.get(key);
+  let t = share ? map.get(key) : undefined;
   if (!t) {
     const make = (lit: boolean) => {
       const tex = new DynamicTexture(`${key}_${lit ? "e" : "a"}`, { width: W, height: Hpx }, scene, true);
@@ -695,24 +784,28 @@ function lampTextures(scene: Scene, key: string, W: number, Hpx: number, L: numb
       return tex;
     };
     t = { albedo: make(false), emissive: make(true) };
-    map.set(key, t);
+    if (share) map.set(key, t);
   }
   return t;
 }
 
-/** Headlight textures for a lamp of L × H metres (shared by cars with the same design and size). */
-export function headlightTextures(scene: Scene, style: HeadStyle, L: number, H: number): LampTextures {
+/**
+ * Headlight textures for a lamp of L × H metres, shared by cars with the same
+ * design and size. `share` false: the car's own (built cars come in endless
+ * sizes), to be disposed with it.
+ */
+export function headlightTextures(scene: Scene, style: HeadStyle, L: number, H: number, share = true): LampTextures {
   const r = (v: number) => Math.round(v * 50) / 50;
   L = r(L);
   H = r(H);
-  return lampTextures(scene, `head_${style}_${L}_${H}`, 512, 256, L, H, HEADS[style], HEAD);
+  return lampTextures(scene, `head_${style}_${L}_${H}`, 512, 256, L, H, HEADS[style], HEAD, undefined, share);
 }
 
 /** Tail-light textures in `color`; `corner` is where the lamp turns round the corner (fraction of L). */
-export function taillightTextures(scene: Scene, style: TailStyle, L: number, H: number, corner: number, color = LAMP_RED): LampTextures {
+export function taillightTextures(scene: Scene, style: TailStyle, L: number, H: number, corner: number, color = LAMP_RED, share = true): LampTextures {
   const r = (v: number) => Math.round(v * 50) / 50;
   L = r(L);
   H = r(H);
   corner = Math.round(corner * 20) / 20;
-  return lampTextures(scene, `tail_${style}_${L}_${H}_${corner}_${color}`, 1024, 192, L, H, TAILS[style], tailKind(color), corner * L);
+  return lampTextures(scene, `tail_${style}_${L}_${H}_${corner}_${color}`, 1024, 192, L, H, TAILS[style], tailKind(color), corner * L, share);
 }

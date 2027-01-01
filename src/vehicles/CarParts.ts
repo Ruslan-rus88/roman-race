@@ -1,4 +1,4 @@
-import { getCar, type BodyShape, type Drive } from "./CarDefinitions";
+import { getCar, type BodyShape, type CarKit, type Drive, type OpenCabin } from "./CarDefinitions";
 import type { HeadStyle, TailStyle } from "./CarLights";
 import type { RimStyle } from "./Rims";
 import type { EngineSpec, GearboxSpec } from "../physics/Drivetrain";
@@ -59,6 +59,12 @@ export interface CabinPart extends PartBase {
   width: number;
   /** The roof runs all the way to the tail (estate car) */
   toTail?: boolean;
+  /** No roof at all */
+  open?: OpenCabin;
+  /** Weight (kg), when it is not that of glass and a roof of this height */
+  kg?: number;
+  /** Change of drag area (m²) */
+  cdA?: number;
 }
 
 export interface EnginePart extends PartBase {
@@ -82,6 +88,8 @@ export interface TirePart extends PartBase {
   cdA: number;
   /** Track setup: stiffer springs and dampers */
   race: boolean;
+  /** Off-road: how much of the grip lost on grass, sand, snow and ice it keeps (0..1), and the tread */
+  loose?: number;
 }
 
 export interface WingPart extends PartBase {
@@ -93,6 +101,20 @@ export interface WingPart extends PartBase {
 
 export interface StylePart<T> extends PartBase {
   style: T;
+}
+
+/** A part bolted onto the car (KitParts.ts draws it); `kit` is not set for "none" */
+export interface KitPart<K extends keyof CarKit> extends PartBase {
+  kit?: CarKit[K];
+  kg?: number;
+  cdA?: number;
+  clA?: number;
+}
+
+export interface HoodPart extends KitPart<"hood"> {
+  vents: boolean;
+  /** Engine torque × (petrol engines only) */
+  boost?: number;
 }
 
 const bodyFrom = (car: string, id: string, name: string, more: Partial<BodyPart> = {}): BodyPart => {
@@ -212,6 +234,10 @@ const CABINS: CabinPart[] = [
   { id: "bubble", name: "Bubble", price: 4000, start: 0.12, end: 1, roofStart: 0.5, roofEnd: 0.62, rise: 0.5, width: 0.8 },
   { id: "long", name: "Limousine", level: 12, start: 0, end: 1, roofStart: 0.13, roofEnd: 0.84, rise: 0.46, width: 0.86 },
   { id: "slit", name: "Low roof", level: 22, start: 0.05, end: 0.95, roofStart: 0.32, roofEnd: 0.62, rise: 0.2, width: 0.76 },
+  { id: "van", name: "Van", price: 3500, start: 0, end: 1.02, roofStart: 0.05, roofEnd: 0.8, rise: 0.78, width: 0.92, toTail: true },
+  { id: "cabrio", name: "Convertible", price: 4000, start: 0.1, end: 1, roofStart: 0.3, roofEnd: 0.76, rise: 0.38, width: 0.86, open: "cabrio", kg: 75, cdA: 0.05 },
+  { id: "speedster", name: "Speedster", price: 9000, start: 0.1, end: 1, roofStart: 0.4, roofEnd: 0.82, rise: 0.2, width: 0.84, open: "speedster", kg: 45, cdA: 0.035 },
+  { id: "cage", name: "Roll cage", price: 5000, start: 0.1, end: 1, roofStart: 0.3, roofEnd: 0.76, rise: 0.5, width: 0.86, open: "cage", kg: 60, cdA: 0.06 },
 ];
 
 const ENGINES: EnginePart[] = [
@@ -239,6 +265,7 @@ const TIRES: TirePart[] = [
   { id: "sport", name: "Sport", price: 6000, mu: 1.17, cdA: 0.02, race: false },
   { id: "semi", name: "Semi-slick", price: 22000, mu: 1.24, cdA: 0.05, race: true },
   { id: "slick", name: "Slick", level: 35, mu: 1.32, cdA: 0.08, race: true },
+  { id: "offroad", name: "Off-road", price: 7000, mu: 1.08, cdA: 0.05, race: false, loose: 0.4 },
 ];
 
 const WINGS: WingPart[] = [
@@ -246,32 +273,92 @@ const WINGS: WingPart[] = [
   { id: "ducktail", name: "Ducktail", wing: "ducktail", clA: 0.15, cdA: 0.02, kg: 4 },
   { id: "roof", name: "Roof spoiler", price: 2500, wing: "roof", clA: 0.18, cdA: 0.025, kg: 5 },
   { id: "gt", name: "GT wing", price: 9000, wing: "gt", clA: 0.8, cdA: 0.1, kg: 14 },
+  { id: "tower", name: "High wing", price: 7000, wing: "tower", clA: 0.6, cdA: 0.07, kg: 16 },
+  { id: "double", name: "Double wing", price: 14000, wing: "double", clA: 1.0, cdA: 0.135, kg: 24 },
 ];
 
 const style = <T extends string>(list: [T, string, Partial<PartBase>?][]): StylePart<T>[] => list.map(([s, name, more]) => ({ id: s, name, ...more, style: s }));
 
-const RIM_DESIGNS = style<RimStyle>([["five", "Five-spoke"], ["split", "Split spoke"], ["cross", "Cross", { price: 1500 }], ["mesh", "Mesh", { price: 2000 }], ["turbine", "Turbine", { price: 2000 }], ["blade", "Blade", { price: 3000 }]]);
+const RIM_DESIGNS = style<RimStyle>([["five", "Five-spoke"], ["split", "Split spoke"], ["cross", "Cross", { price: 1500 }], ["mesh", "Mesh", { price: 2000 }], ["turbine", "Turbine", { price: 2000 }], ["blade", "Blade", { price: 3000 }],
+  ["steel", "Steel"], ["star", "Star", { price: 2000 }], ["wire", "Wire", { price: 2500 }], ["aero", "Aero disc", { price: 2500 }], ["flake", "Snowflake", { price: 3000 }], ["saw", "Saw blade", { level: 27 }]]);
 
 const HEADLIGHTS = style<HeadStyle>([
   ["oval", "Oval"], ["blade", "Blade"], ["twinRound", "Twin round", { price: 1500 }], ["square", "Square", { price: 1500 }], ["almond", "Almond", { price: 1500 }], ["hex", "Hexagon", { price: 2000 }],
   ["chevron", "Chevron", { price: 2000 }], ["arrow", "Arrow", { price: 2000 }], ["quad", "Quad", { price: 3000 }], ["pixel", "Pixel", { price: 3000 }], ["fang", "Fang", { level: 21 }],
+  ["round", "Single round"], ["slit", "Slit", { price: 3000 }], ["popup", "Pop-up", { price: 3500 }], ["claw", "Claw marks", { price: 4000 }], ["swept", "Swept back", { level: 33 }],
 ]);
 
 const TAILLIGHTS = style<TailStyle>([
   ["round", "Round"], ["cShape", "C-shape"], ["slats", "Slats", { price: 1500 }], ["lines", "Lines", { price: 1500 }], ["hex", "Hexagon", { price: 2000 }], ["bar", "Light bar", { price: 3000 }], ["pixel", "Pixel", { price: 3000 }], ["wing", "Wing", { price: 3000 }],
+  ["bigRound", "Big round"], ["cross", "Crosses", { price: 2000 }], ["heart", "Hearts", { price: 2500 }], ["arrow", "Fork", { price: 3000 }], ["claw", "Claw marks", { price: 4000 }],
 ]);
 
-const LIVERIES = style<BodyShape["livery"]>([["stripes", "Stripes"], ["band", "Band"], ["slash", "Slash", { price: 1500 }], ["flames", "Flames", { price: 4000 }]]);
+const LIVERIES = style<BodyShape["livery"]>([["stripes", "Stripes"], ["band", "Band"], ["slash", "Slash", { price: 1500 }], ["flames", "Flames", { price: 4000 }],
+  ["none", "Plain, no number"], ["twotone", "Two-tone", { price: 1500 }], ["checker", "Checkers", { price: 2500 }], ["bolt", "Lightning", { price: 3000 }], ["camo", "Camouflage", { price: 3000 }], ["tiger", "Tiger", { level: 16 }]]);
 
-const HOODS: (PartBase & { vents: boolean })[] = [
+const HOODS: HoodPart[] = [
   { id: "plain", name: "Plain", vents: false },
   { id: "vents", name: "Vents", price: 1000, vents: true },
+  { id: "scoop", name: "Scoop", price: 3000, vents: false, kit: "scoop", kg: 4, cdA: 0.01, boost: 1.01 },
+  { id: "twin", name: "Twin scoops", price: 3500, vents: false, kit: "twin", kg: 5, cdA: 0.012, boost: 1.01 },
+  { id: "blower", name: "Blower", price: 15000, vents: false, kit: "blower", kg: 38, cdA: 0.045, boost: 1.06 },
+  { id: "turbines", name: "Turbines", level: 30, vents: false, kit: "turbines", kg: 30, cdA: 0.03 },
+  { id: "cannon", name: "Cannon", level: 40, vents: false, kit: "cannon", kg: 45, cdA: 0.03 },
 ];
 
-const EXHAUSTS: (PartBase & { pipes: BodyShape["exhausts"] })[] = [
+const EXHAUSTS: (PartBase & { pipes: BodyShape["exhausts"]; kit?: CarKit["pipes"] })[] = [
   { id: "hidden", name: "Hidden", pipes: 0 },
   { id: "two", name: "Two pipes", pipes: 2 },
   { id: "four", name: "Four pipes", price: 2000, pipes: 4 },
+  { id: "center", name: "Middle three", price: 3000, pipes: 0, kit: "center" },
+  { id: "side", name: "Side pipes", price: 4000, pipes: 0, kit: "side" },
+  { id: "stacks", name: "Stacks", price: 4000, pipes: 0, kit: "stacks" },
+];
+
+const KITS: KitPart<"sides">[] = [
+  { id: "none", name: "Standard" },
+  { id: "sport", name: "Sport skirts", price: 4000, kit: "sport", kg: 10, clA: 0.1, cdA: 0.01 },
+  { id: "offroad", name: "Off-road armor", price: 5000, kit: "offroad", kg: 35, cdA: 0.02 },
+  { id: "wide", name: "Wide body", price: 10000, kit: "wide", kg: 22, cdA: 0.03 },
+  { id: "race", name: "Race aero", price: 14000, kit: "race", kg: 22, clA: 0.3, cdA: 0.045 },
+];
+
+const FRONTS: KitPart<"front">[] = [
+  { id: "none", name: "Nothing" },
+  { id: "lamps", name: "Rally lamps", price: 1500, kit: "lamps", kg: 6, cdA: 0.01 },
+  { id: "bullbar", name: "Bull bar", price: 2500, kit: "bullbar", kg: 24, cdA: 0.02 },
+  { id: "shark", name: "Shark face", level: 20, kit: "shark", kg: 4 },
+  { id: "plow", name: "Plow", level: 28, kit: "plow", kg: 60, cdA: 0.06 },
+];
+
+const BEDS: KitPart<"bed">[] = [
+  { id: "none", name: "Closed" },
+  { id: "open", name: "Open bed", price: 3000, kit: "open", kg: -18, cdA: 0.02 },
+  { id: "rollbar", name: "Bed + roll bar", price: 4500, kit: "rollbar", kg: 4, cdA: 0.03 },
+  { id: "spare", name: "Bed + spare wheel", price: 4500, kit: "spare", kg: 8, cdA: 0.025 },
+];
+
+const ROOFS: KitPart<"roof">[] = [
+  { id: "none", name: "Nothing" },
+  { id: "rack", name: "Roof rack", price: 2000, kit: "rack", kg: 14, cdA: 0.02 },
+  { id: "taxi", name: "Taxi sign", price: 2000, kit: "taxi", kg: 3, cdA: 0.01 },
+  { id: "scoop", name: "Air scoop", price: 2500, kit: "scoop", kg: 4, cdA: 0.012 },
+  { id: "luggage", name: "Luggage", price: 3000, kit: "luggage", kg: 42, cdA: 0.05 },
+  { id: "lightbar", name: "Light bar", price: 3000, kit: "lightbar", kg: 7, cdA: 0.02 },
+  { id: "siren", name: "Flashing lights", level: 14, kit: "siren", kg: 5, cdA: 0.02 },
+];
+
+const FINS: KitPart<"fins">[] = [
+  { id: "none", name: "No fins" },
+  { id: "tail", name: "Tail fins", price: 4000, kit: "tail", kg: 8 },
+  { id: "dorsal", name: "Shark fin", level: 17, kit: "dorsal", kg: 7 },
+  { id: "bat", name: "Bat wings", level: 23, kit: "bat", kg: 10 },
+];
+
+const JETS: KitPart<"jets">[] = [
+  { id: "none", name: "No jets" },
+  { id: "one", name: "Jet engine", level: 32, kit: "one", kg: 24 },
+  { id: "two", name: "Twin jets", level: 38, kit: "two", kg: 36 },
 ];
 
 /** Every part, by the place it goes on the car. The first of each list is free: a build starts with it. */
@@ -290,6 +377,12 @@ export const PARTS = {
   exhausts: EXHAUSTS,
   hood: HOODS,
   livery: LIVERIES,
+  kit: KITS,
+  front: FRONTS,
+  bed: BEDS,
+  roof: ROOFS,
+  fins: FINS,
+  jets: JETS,
 };
 
 export type PartSlot = keyof typeof PARTS;

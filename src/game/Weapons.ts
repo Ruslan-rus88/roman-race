@@ -805,7 +805,9 @@ export class Weapons {
     if (this.kind === "dabcha") {
       const m = this.danceMats!;
       const shirt = m.shirts[(car.id.charCodeAt(car.id.length - 1) + 3) % m.shirts.length];
-      h.dancer = buildDancer(scene, m, shirt, car.visual.root, ground + b.cabin.roofHeight - 0.02);
+      // On the roof; in a car without one, among the seats.
+      const stage = b.cabin.open ? Math.max(...b.top.map((p) => p[1])) : b.cabin.roofHeight;
+      h.dancer = buildDancer(scene, m, shirt, car.visual.root, ground + stage - 0.02);
       return;
     }
     if (this.kind === "rocket") {

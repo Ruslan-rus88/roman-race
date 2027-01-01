@@ -19,6 +19,8 @@ function texture(scene: Scene, name: string, w: number, h: number, draw: (ctx: C
   return tex;
 }
 
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
 /** Shades a hex colour: k < 1 darker, k > 1 lighter. */
 function shade(hex: string, k: number): string {
   const n = parseInt(hex.slice(1), 16);
@@ -169,7 +171,67 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
       fire(sideTips, (vSideLow + vSideTop) / 2, (vSideTop - vSideLow) / 2, 1);
       // Smaller fire on the hood, up to the cannon.
       fire(hoodTips, (vEdge + 0.5) / 2, (0.5 - vEdge) / 2, 0.42);
-    } else {
+    } else if (def.body.livery === "twotone") {
+      // Two-tone: the sides below the shoulder in the second colour (the roof too), a light line between.
+      band(0, 1, vSideLow, vSideTop - 0.03, o.accent);
+      band(0, 1, vSideTop - 0.03, vSideTop - 0.022, "#e9e4d8");
+    } else if (def.body.livery === "checker") {
+      // A chequered band along the sides and a field of checks on the hood.
+      const px = W / 64;
+      const py = px * sy;
+      const checks = (u0: number, u1: number, v0: number, rows: number) => {
+        ctx.fillStyle = o.accent;
+        for (const left of [false, true])
+          for (let i = Math.floor(X(u0) / px); i * px < X(u1); i++)
+            for (let j = 0; j < rows; j++) if ((i + j) % 2 === 0) ctx.fillRect(i * px, left ? Y(1 - v0) + j * py : Y(v0) - (j + 1) * py, px, py);
+      };
+      checks(0.03, 0.97, vSideLow + 0.004, 3);
+      const rows = Math.max(3, Math.floor(((0.5 - vEdge) * 0.62 * H) / py));
+      checks(c.end + 0.03, 0.94, 0.5 - (rows * py) / H, rows);
+    } else if (def.body.livery === "bolt") {
+      // A lightning bolt along each side, outlined, and one on the hood.
+      const span = vSideTop - vSideLow;
+      const zig = (u0: number, u1: number, v0: number, h: number, grow: number): [number, number][] => {
+        const at = (u: number, v: number): [number, number] => [lerp(u0, u1, u), v0 + h * (0.5 + (v - 0.5) * grow)];
+        return [at(1.02, 0.55), at(0.68, 0.95), at(0.7, 0.66), at(0.34, 0.9), at(0.38, 0.55), at(-0.04, 0.5), at(0.46, 0.2), at(0.43, 0.48), at(0.78, 0.2), at(0.75, 0.5)];
+      };
+      poly(zig(0.03, 0.97, vSideLow + 0.01, span, 1.16), "#f4f1ea");
+      poly(zig(0.05, 0.95, vSideLow + 0.01, span, 0.9), o.accent);
+      poly(zig(c.end + 0.02, 0.96, lerp(vEdge, 0.5, 0.12), (0.5 - vEdge) * 0.6, 1), o.accent);
+    } else if (def.body.livery === "camo") {
+      // Blots in three shades, the same on every car of this number.
+      let s = o.seed * 7919 + 17;
+      const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+      for (const color of [shade(o.paint, 0.55), o.accent, shade(o.paint, 1.35)]) {
+        ctx.fillStyle = color;
+        for (let k = 0; k < 26; k++) {
+          const x = rnd() * W;
+          const y = rnd() * H;
+          const r = W * (0.03 + rnd() * 0.035);
+          ctx.beginPath();
+          for (let i = 0; i <= 10; i++) {
+            const a = (i / 10) * Math.PI * 2;
+            const k2 = i === 10 ? 1 : 0.65 + 0.35 * Math.sin(a * 3 + k) + rnd() * 0.25;
+            (i ? ctx.lineTo : ctx.moveTo).call(ctx, x + Math.cos(a) * r * 1.5 * k2, y + Math.sin(a) * r * sy * k2);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+    } else if (def.body.livery === "tiger") {
+      // Tiger stripes: wedges from the sills and from the middle of the back, leaning backwards.
+      const n = 15;
+      for (let k = 0; k < n; k++) {
+        const u = 0.04 + (k / (n - 1)) * 0.92;
+        const w = 0.017 + 0.008 * Math.sin(k * 2.3);
+        const reach = 0.55 + 0.25 * Math.sin(k * 1.7);
+        const tip = lerp(0.5, vSideLow, reach);
+        const mid = lerp(0.5, tip, 0.5);
+        poly([[u - w, 0.502], [u + w, 0.502], [u + w * 0.7 - 0.012, mid], [u - 0.035, tip], [u - w * 0.9 - 0.012, mid]], o.accent);
+        const low = lerp(vSideLow, 0.5, 0.3 + 0.12 * Math.cos(k * 1.9));
+        poly([[u + 0.03 - w * 0.8, vSideLow], [u + 0.03 + w * 0.8, vSideLow], [u + 0.012, low]], o.accent);
+      }
+    } else if (def.body.livery !== "none") {
       // Rally style: lower side band + a hood stripe.
       band(0.03, 0.97, vSideLow, vSideLow + (vSideTop - vSideLow) * 0.32, o.accent);
       band(0.03, 0.97, vSideLow + (vSideTop - vSideLow) * 0.34, vSideLow + (vSideTop - vSideLow) * 0.38, shade(o.accent, 0.6));
@@ -217,7 +279,7 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
     // The bat car is a night hunter, not a race car: no number or sponsors.
     // The sport car wears its coin badge instead.
     // Gold Car wears its TURBOSPEED lettering instead (see below).
-    const decals = def.special !== "bat" && def.special !== "sport" && !def.turbo;
+    const decals = def.special !== "bat" && def.special !== "sport" && !def.turbo && def.body.livery !== "none";
     const coin = def.special === "sport";
     for (const left of [false, true]) {
       if (coin) {
@@ -244,7 +306,7 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
         ctx.stroke();
         sideText(ctx, "¢", cx, cy + 2, left, `bold ${Math.round(cr * 1.2)}px Georgia, serif`, "#5a3606", sy);
       }
-      sideText(ctx, coin ? def.name : def.name.toUpperCase(), X(frame.tFront - archHalf * 0.1), Y(left ? 1 - (vSideTop - 0.02) : vSideTop - 0.02), left, "bold 12px Georgia, serif", ink, sy);
+      if (def.body.livery !== "none") sideText(ctx, coin ? def.name : def.name.toUpperCase(), X(frame.tFront - archHalf * 0.1), Y(left ? 1 - (vSideTop - 0.02) : vSideTop - 0.02), left, "bold 12px Georgia, serif", ink, sy);
       if (def.turbo) {
         // Gold Car: "TURBO" in black and "SPEED" in red across the door,
         // "TS-X" under it, "V12" behind the rear wheel and "PRO GAMING" over it.
@@ -325,7 +387,7 @@ export function cabinTexture(scene: Scene, def: CarDef, vRight: number[], paint:
   return texture(scene, `cabin_${def.id}`, W, H, (ctx) => {
     const Y = (v: number) => (1 - v) * H;
     const X = (u: number) => u * W;
-    ctx.fillStyle = paint;
+    ctx.fillStyle = def.body.livery === "twotone" ? accent : paint;
     ctx.fillRect(0, 0, W, H);
     const glass = ctx.createLinearGradient(0, 0, W, 0);
     const g = findGlass(tint) ?? findGlass(factoryGlass(def))!;

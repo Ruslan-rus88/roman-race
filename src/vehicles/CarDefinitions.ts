@@ -27,15 +27,37 @@ export interface BodyShape {
   /** Inward lean of the upper sides (fraction of the half width) */
   tumblehome: number;
   /** Glass house: where it starts/ends, where the flat roof starts/ends, roof height (m), width factor */
-  cabin: { start: number; end: number; roofStart: number; roofEnd: number; roofHeight: number; width: number };
-  wing: "none" | "ducktail" | "roof" | "gt";
+  cabin: {
+    start: number; end: number; roofStart: number; roofEnd: number; roofHeight: number; width: number;
+    /** No roof: a windshield, seats and a driver (roofHeight is then the top of the windshield and the hoops) */
+    open?: OpenCabin;
+  };
+  wing: "none" | "ducktail" | "roof" | "gt" | "tower" | "double";
   hoodVents: boolean;
   exhausts: 0 | 2 | 4;
-  livery: "stripes" | "slash" | "band" | "flames";
+  livery: "stripes" | "slash" | "band" | "flames" | "none" | "twotone" | "checker" | "bolt" | "camo" | "tiger";
   /** Collision box override (heights above the ground): for cars whose wheels stick out */
   collision?: { bottom: number; width: number };
   /** Extra (look-only) rear axles of trucks: z of each axle in car coordinates */
   extraAxles?: number[];
+}
+
+/** Cars without a roof: a convertible, a speedster with a low screen, a buggy with a roll cage */
+export type OpenCabin = "cabrio" | "speedster" | "cage";
+
+/** Parts a player bolts onto a built car (drawn by KitParts.ts and OpenParts.ts) */
+export interface CarKit {
+  /** Open pickup bed behind the cabin, and what stands in it */
+  bed?: "open" | "rollbar" | "spare";
+  roof?: "scoop" | "lightbar" | "rack" | "luggage" | "taxi" | "siren";
+  hood?: "scoop" | "twin" | "blower" | "turbines" | "cannon";
+  front?: "lamps" | "bullbar" | "plow" | "shark";
+  sides?: "sport" | "race" | "wide" | "offroad";
+  fins?: "tail" | "dorsal" | "bat";
+  jets?: "one" | "two";
+  pipes?: "center" | "side" | "stacks";
+  /** The engine is behind the driver: so is its blower */
+  mid?: boolean;
 }
 
 export interface CarDef {
@@ -73,6 +95,10 @@ export interface CarDef {
     mu: number;
     /** Rear lateral grip relative to front (< 1 = more oversteer) */
     rearLateral: number;
+    /** Off-road tires: how much of the grip that grass, sand, snow or ice take away they keep (0..1) */
+    loose?: number;
+    /** Chunky off-road tread */
+    lugs?: boolean;
   };
   aero: { cdA: number; clA: number; frontBalance: number };
   /** Max brake torque per wheel (Nm), front bias 0..1 */
@@ -113,6 +139,7 @@ export interface CarDef {
   /** Lights and rim design of a built car (the others are listed by id in CarLights.ts and Rims.ts) */
   lights?: LightStyle;
   rimStyle?: RimStyle;
+  kit?: CarKit;
 }
 
 interface HypercarSpec {

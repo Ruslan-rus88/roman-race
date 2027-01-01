@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { PARTS, PART_SLOTS, SIZES, SIZE_IDS, type PartBase, type PartSlot, type SizeId } from "../src/vehicles/CarParts";
 import { cleanBuild, isPartOpen, lockedParts, newBuild, partKey, type CarBuild } from "../src/vehicles/CarBuild";
 import { assembleCar } from "../src/vehicles/AssembleCar";
-import { BodyFrame } from "../src/vehicles/CarBody";
+import { NullEngine, Scene, VertexBuffer } from "@babylonjs/core";
+import { BodyFrame, buildBodyMesh } from "../src/vehicles/CarBody";
+import { surfaceGrip } from "../src/physics/Surfaces";
 import { CARS, getCar, type CarDef } from "../src/vehicles/CarDefinitions";
 import { applyUpgrades, performanceIndex, starRating } from "../src/vehicles/Upgrades";
 import { referenceLap, straightRun } from "../src/vehicles/Performance";
@@ -40,6 +42,14 @@ describe("car parts", () => {
 describe("car builds", () => {
   it("survive being saved", () => {
     for (const b of randomBuilds(30)) expect(cleanBuild(JSON.parse(JSON.stringify(b)))).toEqual(b);
+  });
+
+  it("from before a kind of part existed are the same cars as then", () => {
+    const old = JSON.parse(JSON.stringify(build({ body: "truck", cabin: "pickup" }))) as CarBuild;
+    for (const slot of ["kit", "front", "bed", "roof", "fins", "jets"] as const) delete (old.parts as Partial<CarBuild["parts"]>)[slot];
+    const c = assembleCar(cleanBuild(old), "old");
+    expect(c.kit).toBeUndefined();
+    expect(c).toEqual(assembleCar(build({ body: "truck", cabin: "pickup" }), "old"));
   });
 
   it("are put right when they come in broken", () => {
@@ -137,11 +147,101 @@ describe("assembling a car", () => {
     expect(referenceLap(top)).toBeGreaterThan(referenceLap(getCar("mercurio")));
   });
 
+  it("keeps even a car with every aero and power part behind the 10-star cars", () => {
+    for (const nose of ["needle", "blade"]) for (const cabin of ["slit", "speedster"]) {
+      const c = car({ body: "hyper", nose, tail: "shark", cabin, engine: "v12t", drive: "awd", tires: "slick", wing: "double", kit: "race", hood: "blower" }, { wheel: 72, tireWidth: 40, ride: -3, glass: 75 });
+      expect(referenceLap(c), `${nose} ${cabin}`).toBeGreaterThan(referenceLap(getCar("mercurio")));
+    }
+  });
+
   it("takes upgrades and shows them in its rating", () => {
     const c = car({ engine: "v6" });
     const up = applyUpgrades(c, { engine: 3, tires: 3, weight: 3 });
     expect(performanceIndex(up)).toBeGreaterThan(performanceIndex(c));
     expect(starRating(up)).toBeGreaterThan(starRating(c));
+  });
+});
+
+describe("bolt-on parts", () => {
+  const pickup = { body: "truck", nose: "truck", tail: "truck", cabin: "pickup" };
+
+  it("are only on the car when they have a place there", () => {
+    expect(car().kit).toBeUndefined();
+    expect(car({ ...pickup, bed: "rollbar", roof: "rack" }).kit).toEqual({ bed: "rollbar", roof: "rack" });
+    // No bed under a cabin that reaches the tail, no rack without a roof, no exhausts or blower on an electric car: nor their weight.
+    const same = (parts: Partial<Record<PartSlot, string>>, slot: PartSlot, id: string) => {
+      const c = car({ ...parts, [slot]: id });
+      expect(c.kit?.[slot as "bed"], `${slot}:${id}`).toBeUndefined();
+      expect(c.mass).toBe(car(parts).mass);
+      expect(c.aero.cdA).toBe(car(parts).aero.cdA);
+    };
+    same({ cabin: "van" }, "bed", "open");
+    same({ cabin: "cabrio" }, "roof", "luggage");
+    same({ engine: "ev" }, "hood", "blower");
+    expect(car({ engine: "ev", exhausts: "stacks" }).kit).toBeUndefined();
+    expect(car({ cabin: "cage", roof: "lightbar" }).kit).toMatchObject({ roof: "lightbar" });
+  });
+
+  it("change how the car drives", () => {
+    const base = car();
+    expect(car({ hood: "blower" }).stats.zeroTo100).toBeLessThan(base.stats.zeroTo100);
+    expect(car({ kit: "race" }).aero.clA).toBeGreaterThan(base.aero.clA + 0.2);
+    expect(car({ kit: "wide" }).track).toBeGreaterThan(base.track + 0.05);
+    expect(car({ roof: "luggage" }).cogHeight).toBeGreaterThan(base.cogHeight);
+    expect(car({ front: "plow" }).frontWeight).toBeGreaterThan(base.frontWeight);
+    // Without a roof: lighter and lower, but worse in the air.
+    const open = car({ cabin: "speedster" });
+    expect(open.mass).toBeLessThan(base.mass);
+    expect(open.cogHeight).toBeLessThan(base.cogHeight);
+  });
+
+  it("off-road tires: worse on asphalt, better on everything else", () => {
+    const t = car({ tires: "offroad" }).tires;
+    const s = car().tires;
+    const grip = (x: CarDef["tires"], on: Parameters<typeof surfaceGrip>[0]) => x.mu * surfaceGrip(on, 0, x.loose);
+    expect(grip(t, "asphalt")).toBeLessThan(grip(s, "asphalt"));
+    for (const on of ["grass", "sand", "gravel", "dirt", "snow", "iceRoad", "sandRoad"] as const) expect(grip(t, on), on).toBeGreaterThan(grip(s, on) * 1.1);
+  });
+
+  it("cut real openings into the body, with a floor above the ground and a driver's seat inside", () => {
+    const scene = new Scene(new NullEngine());
+    const open: [string, CarDef][] = [
+      ["pickup", car({ ...pickup, bed: "open" })],
+      ...["cabrio", "speedster", "cage"].flatMap((cabin) => PARTS.body.map((b): [string, CarDef] => [`${cabin} ${b.id}`, car({ body: b.id, cabin })])),
+      ...randomBuilds(150, 3).map((b, i): [string, CarDef] => [`random ${i} ${JSON.stringify([b.parts, b.sizes])}`, assembleCar(b, "r")]),
+    ];
+    for (const [what, c] of open) {
+      const f = new BodyFrame(c);
+      const holes = [f.bed, f.cockpit].filter((o) => o !== null);
+      if (f.cockpit) {
+        expect(f.zAt(f.cockpit.t0), what).toBeLessThan(f.cockpit.backs[f.cockpit.backs.length - 1]);
+        expect(f.zAt(f.cockpit.t1) - f.cockpit.backs[0], what).toBeGreaterThan(0.45); // room for the legs
+      }
+      if (f.bed && f.cockpit) expect(f.bed.t1, what).toBeLessThan(f.cockpit.t0);
+      if (!holes.length) continue;
+      const mesh = buildBodyMesh(scene, f, "body");
+      const p = mesh.getVerticesData(VertexBuffer.PositionKind)!;
+      const idx = mesh.getIndices()!;
+      for (const o of holes) {
+        expect(o.t1 - o.t0, what).toBeGreaterThan(0.05);
+        const [z0, z1] = [f.zAt(o.t0), f.zAt(o.t1)];
+        for (let i = 0; i <= 10; i++) {
+          const t = o.t0 + ((o.t1 - o.t0) * i) / 10;
+          expect(o.floor, what).toBeGreaterThan(f.bottom(t) + 0.02);
+          expect(f.top(t) - o.floor, what).toBeGreaterThan(0.12);
+        }
+        // Nothing of the top surface is left over the opening (the wheel wells may reach into it, lower down).
+        let over = 0;
+        for (let i = 0; i < idx.length; i += 3) {
+          const mid = [0, 1, 2].map((k) => (p[idx[i] * 3 + k] + p[idx[i + 1] * 3 + k] + p[idx[i + 2] * 3 + k]) / 3);
+          const t = f.tAtZ(mid[2]);
+          if (mid[2] > z0 && mid[2] < z1 && Math.abs(mid[0]) < f.edgeX(t) * 0.8 && mid[1] - f.groundY > f.topAt(t, Math.abs(mid[0]) / f.edgeX(t)) - 0.05) over++;
+        }
+        expect(over, what).toBe(0);
+      }
+      mesh.dispose();
+    }
+    scene.dispose();
   });
 });
 

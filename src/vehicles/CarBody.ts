@@ -23,6 +23,25 @@ export const SEC = {
   topCenter: 15,
 } as const;
 
+/** An opening in the top of the body: stations it runs between, and the height of its floor above the ground (m) */
+export interface Opening {
+  t0: number;
+  t1: number;
+  floor: number;
+}
+
+/** The cockpit of a car without a roof: seat backs (z, front row first) and the roll hoop behind the last ones */
+export interface Cockpit extends Opening {
+  backs: number[];
+  hoopZ: number;
+}
+
+/** Openings reach this far out (fraction of the top's half width) */
+export const OPENING_U = 0.86;
+
+/** Is there room for a pickup bed behind the cabin? (Half a metre or more.) */
+export const hasBedRoom = (b: CarDef["body"]): boolean => b.cabin.start * b.length > 0.72;
+
 interface P2 {
   x: number;
   /** Height above the ground (m) */
@@ -53,6 +72,11 @@ export class BodyFrame {
   readonly vRight: number[];
   /** Arc length of the right half of the mid-car section (m). */
   readonly halfPerimeter: number;
+  /** Open pickup bed and roofless cockpit, if the car has them */
+  readonly bed: Opening | null;
+  readonly cockpit: Cockpit | null;
+  /** Where the outermost column of the top surface runs: at the rim of the openings, when there are any */
+  private readonly topU: number;
 
   constructor(readonly def: CarDef) {
     const b = def.body;
@@ -67,12 +91,52 @@ export class BodyFrame {
     this.axleTs = [this.tFront, this.tRear, ...(b.extraAxles ?? []).map((z) => this.tAtZ(z))];
     this.top = smoothCurve(b.top);
     this.plan = smoothCurve(b.plan);
+    this.topU = def.kit?.bed || b.cabin.open ? OPENING_U : 0.72;
     // Texture v from arc length at mid-car, so stickers keep their proportions.
     const ref = this.section(0.5);
     const cum = [0];
     for (let i = 1; i < ref.length; i++) cum.push(cum[i - 1] + Math.hypot(ref[i].x - ref[i - 1].x, ref[i].h - ref[i - 1].h));
     this.halfPerimeter = cum[cum.length - 1];
     this.vRight = cum.map((c) => (0.5 * c) / cum[cum.length - 1]);
+    this.bed = this.bedOpening();
+    this.cockpit = this.cockpitOpening();
+  }
+
+  /** The highest underside and the lowest top between two stations. */
+  private range(t0: number, t1: number): { bottom: number; top: number } {
+    let bottom = 0;
+    let top = 9;
+    for (let i = 0; i <= 12; i++) {
+      const t = lerp(t0, t1, i / 12);
+      bottom = Math.max(bottom, this.bottom(t));
+      top = Math.min(top, this.top(t));
+    }
+    return { bottom, top };
+  }
+
+  private bedOpening(): Opening | null {
+    const b = this.def.body;
+    if (!this.def.kit?.bed || !hasBedRoom(b)) return null;
+    // A wing on posts stands on the strip behind the bed.
+    const posts = b.wing === "gt" || b.wing === "double" || b.wing === "tower";
+    const t0 = (posts ? 0.36 : 0.12) / b.length;
+    const t1 = b.cabin.start - 0.06 / b.length;
+    const { bottom, top } = this.range(t0, t1);
+    return { t0, t1, floor: Math.max(bottom + 0.05, top - 0.46) };
+  }
+
+  private cockpitOpening(): Cockpit | null {
+    const c = this.def.body.cabin;
+    if (!c.open) return null;
+    // The front seats stand half a metre behind the top of the windshield;
+    // more rows follow while there is room before the hoops.
+    const backs = [this.zAt(c.roofEnd) - 0.5];
+    const last = () => backs[backs.length - 1];
+    if (c.open !== "speedster") while (backs.length < 3 && last() - 0.85 > this.zAt(c.roofStart)) backs.push(last() - 0.85);
+    const t0 = Math.max(0.03, this.tAtZ(last() - 0.22));
+    const t1 = c.end - 0.1 / this.length;
+    const { bottom, top } = this.range(t0, t1);
+    return { t0, t1, floor: Math.max(bottom + 0.05, top - 0.6), backs, hoopZ: Math.min(this.zAt(c.roofStart), last() - 0.1) };
   }
 
   zAt(t: number): number {
@@ -133,6 +197,11 @@ export class BodyFrame {
     return w * (1 - this.def.body.tumblehome) - Math.min(0.12, w * 0.15);
   }
 
+  /** x of the inner wall of the wheel wells. */
+  wellX(t: number): number {
+    return Math.min(this.halfWidth(t) * 0.88, this.def.track / 2 - this.def.wheelWidth / 2 - 0.04);
+  }
+
   section(t: number): P2[] {
     const b = this.def.body;
     const w = this.halfWidth(t);
@@ -144,7 +213,7 @@ export class BodyFrame {
     const sideTopH = edgeH - 0.075;
     let yA = Math.max(yb, this.arch(t));
     yA = Math.min(yA, sideTopH - 0.04);
-    const wellX = Math.min(w * 0.88, this.def.track / 2 - this.def.wheelWidth / 2 - 0.04);
+    const wellX = this.wellX(t);
     const pts: P2[] = [
       { x: 0, h: yb },
       { x: wellX, h: yb },
@@ -163,7 +232,7 @@ export class BodyFrame {
       pts.push({ x: edgeX + rc * Math.cos(r), h: sideTopH + (edgeH - sideTopH) * Math.sin(r) });
     }
     // Top surface across to the centre.
-    for (const u of [0.72, 0.45, 0.2, 0]) pts.push({ x: edgeX * u, h: this.topAt(t, u) });
+    for (const u of [this.topU, 0.45, 0.2, 0]) pts.push({ x: edgeX * u, h: this.topAt(t, u) });
     return pts;
   }
 
@@ -204,7 +273,7 @@ function finishMesh(name: string, scene: Scene, positions: number[], uvs: number
 }
 
 /** Builds a grid mesh from rings of points (each ring the same length). */
-function gridMesh(name: string, scene: Scene, rings: Vector3[][], us: number[], vs: number[], outward: { ring: number; col: number; dir: Vector3 }): Mesh {
+function gridMesh(name: string, scene: Scene, rings: Vector3[][], us: number[], vs: number[], outward: { ring: number; col: number; dir: Vector3 }, hole?: (row: number, col: number) => boolean): Mesh {
   const cols = rings[0].length;
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -217,6 +286,7 @@ function gridMesh(name: string, scene: Scene, rings: Vector3[][], us: number[], 
   });
   for (let r = 0; r < rings.length - 1; r++) {
     for (let c = 0; c < cols - 1; c++) {
+      if (hole?.(r, c)) continue;
       const a = r * cols + c;
       const d = a + cols;
       indices.push(a, d, a + 1, a + 1, d, d + 1);
@@ -245,6 +315,8 @@ export function buildBodyMesh(scene: Scene, frame: BodyFrame, name: string): Mes
     ts.add(e - 0.0012);
     ts.add(e + 0.0012);
   }
+  const openings = [frame.bed, frame.cockpit].filter((o) => o !== null);
+  for (const o of openings) for (const t of [o.t0, o.t1]) ts.add(t);
   const stations = [...ts].filter((t) => t >= 0 && t <= 1).sort((a, b) => a - b);
 
   const rings: Vector3[][] = [];
@@ -268,8 +340,12 @@ export function buildBodyMesh(scene: Scene, frame: BodyFrame, name: string): Mes
   us.push(1);
 
   const vs = [...frame.vRight, ...frame.vRight.slice(0, -1).reverse().map((v) => 1 - v)];
-  const mid = rings.findIndex((_, i) => us[i] >= 0.5);
-  return gridMesh(name, scene, rings, us, vs, { ring: mid, col: SEC.topCenter, dir: new Vector3(0, 1, 0) });
+  const at = openings.length ? 0.9 : 0.5; // (the hood is never open)
+  const mid = rings.findIndex((_, i) => us[i] >= at);
+  // Between the rims of the top surface (see topU) the openings are left out.
+  const rim = SEC.topEdge + 1;
+  const hole = (r: number, c: number) => c >= rim && c < 2 * SEC.topCenter - rim && openings.some((o) => us[r] >= o.t0 - 1e-6 && us[r + 1] <= o.t1 + 1e-6);
+  return gridMesh(name, scene, rings, us, vs, { ring: mid, col: SEC.topCenter, dir: new Vector3(0, 1, 0) }, openings.length ? hole : undefined);
 }
 
 /**
