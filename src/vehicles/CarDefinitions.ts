@@ -138,6 +138,8 @@ export interface CarDef {
   blade?: boolean;
   /** NEXUS R-1: neon strips, active wing, plasma exhausts (NexusParts.ts), and it can fly (Fly.ts) */
   nexus?: boolean;
+  /** AirTiger: the bumper that rises with the speed, fangs, ears and a tail fin (TigerParts.ts) */
+  tiger?: boolean;
   /** Finish of the factory paint when it is not a catalogue paint (Gold Car's light metallic gold) */
   paintFinish?: { metallic: number; roughness: number };
   /** Built by the player from parts (AssembleCar.ts) */
@@ -311,7 +313,7 @@ function vampa(): CarDef {
 /**
  * NEXUS R-1, from the user's picture: a midnight black Le Mans hypercar with
  * high front fenders, a teardrop canopy, neon strips and a big active wing.
- * Electric, the fastest car of all (480 km/h), and it can fly for a few
+ * Electric, good for 480 km/h (only AirTiger is faster), and it can fly for a few
  * seconds. Both, and that it is open from level 1, as the user asked.
  */
 function nexus(): CarDef {
@@ -351,6 +353,46 @@ function nexus(): CarDef {
     },
     paintFinish: { metallic: 0.7, roughness: 0.22 },
     nexus: true,
+  };
+}
+
+/**
+ * AirTiger, as the user asked: 20 stars, the fastest car of all, long, with a
+ * front bumper that rises and rises and rises (TigerParts), and its own
+ * weapon, Sleep. Open from level 1 for testing; the user wants it at level 5
+ * later (Aurelia GT's level now).
+ */
+function airTiger(): CarDef {
+  const base = hypercar({
+    id: "airtiger", name: "AirTiger", stars: 20, unlockLevel: 1, price: 2000000,
+    tagline: "Twenty stars: a long tiger with the wind in its fur, the fastest car in Roman Race. The faster it runs, the higher its bumper rises. Its own weapon puts rivals to bed.",
+    peakNm: 1900, topKmh: 560, zeroTo100: 1.7, mu: 1.72, mass: 1340,
+    colors: { paint: "#f78f12", accent: "#131313", rim: "#17181a", caliper: "#f6f1e4" }, livery: "tiger", raceNumber: 20,
+  });
+  return {
+    ...base,
+    wheelbase: 3.3,
+    maxSteer: 0.6,
+    tires: { mu: 1.72, rearLateral: 1.04 },
+    aero: { cdA: 0.5, clA: 2.1, frontBalance: 0.44 },
+    brakes: { torque: 4900, frontBias: 0.58, handbrakeTorque: 3400 },
+    body: {
+      ...base.body,
+      length: 5.9,
+      width: 2.02,
+      rideHeight: 0.09,
+      // Long and low: a nose that runs far out, and a long tail.
+      top: [[0, 0.6], [0.025, 0.76], [0.1, 0.82], [0.25, 0.87], [0.42, 0.86], [0.58, 0.77], [0.72, 0.67], [0.86, 0.55], [0.95, 0.45], [1, 0.36]],
+      plan: [[0, 0.78], [0.05, 0.9], [0.2, 1], [0.48, 0.93], [0.75, 0.98], [0.9, 0.93], [0.97, 0.84], [1, 0.66]],
+      fenderRise: 0.16,
+      fenderRear: 0.5,
+      tuck: 0.08,
+      cabin: { start: 0.24, end: 0.7, roofStart: 0.42, roofEnd: 0.52, roofHeight: 1.12, width: 0.72 },
+      hoodVents: false,
+    },
+    paintFinish: { metallic: 0.35, roughness: 0.25 },
+    tiger: true,
+    slogan: "AirTiger",
   };
 }
 
@@ -1391,7 +1433,7 @@ export const CARS: CarDef[] = [
   // it gets its own level later, when the user says.
   goldCar(),
   // ---- Star cars above 5 stars: each opens at a high level. The 10-star
-  // cars are the fastest in Roman Race, and Giove is the fastest of all.
+  // cars are the fastest in Roman Race, and Giove is the fastest of them (only NEXUS R-1 and AirTiger are faster).
   hypercar({
     id: "freccia", name: "Freccia", stars: 5.5, unlockLevel: 16, price: 160000,
     tagline: "Five and a half stars: a green arrow, light and low, with a ducktail instead of a big wing.",
@@ -1406,6 +1448,7 @@ export const CARS: CarDef[] = [
   }),
   vampa(),
   nexus(),
+  airTiger(),
   hypercar({
     id: "tempesta", name: "Tempesta", stars: 7, unlockLevel: 30, price: 300000,
     tagline: "Seven stars: a storm on wheels, grey as thunderclouds with ice-blue lightning.",
@@ -1432,7 +1475,7 @@ export const CARS: CarDef[] = [
   }),
   hypercar({
     id: "giove", name: "Giove", stars: 10, unlockLevel: 90, price: 1200000,
-    tagline: "Ten stars and the king of the gods: royal purple and gold, the fastest car in Roman Race.",
+    tagline: "Ten stars and the king of the gods: royal purple and gold, and as quick as his own lightning.",
     peakNm: 1565, topKmh: 460, zeroTo100: 1.9, mu: 1.5, mass: 1350,
     colors: { paint: "#4a148c", accent: "#ffd54f", rim: "#ffd54f", caliper: "#ffd54f" }, livery: "band", raceNumber: 1,
   }),

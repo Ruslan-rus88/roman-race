@@ -11,13 +11,17 @@ export function statBar(label: string, value: number, text: string): string {
 
 /**
  * Five stars (the gold part is clipped to the rating); the star cars above 5
- * show as many stars as they have, up to 10.
+ * show as many stars as they have, in rows of 10.
  */
 export function rating(r: number): string {
+  if (r > 10) return `<span class="rating-rows" role="img" aria-label="${Math.round(r * 10) / 10} stars">${rating(10)}${rating(r - 10)}</span>`;
   const n = Math.max(5, Math.ceil(r - 1e-6));
   const row = "★".repeat(n);
   return `<span class="rating" role="img" aria-label="${Math.round(r * 10) / 10} stars"><span>${row}</span><span class="rating-on" style="width:${(r / n) * 100}%">${row}</span></span>`;
 }
+
+/** Stars as plain text, for the small cards of a list (a number when there are many) */
+export const starText = (r: number): string => (r > 10 ? `★ × ${Math.floor(r)}` : "★".repeat(Math.floor(r)));
 
 /** Garage "Details": the full specification sheet. */
 export function specSheet(base: CarDef, car: CarDef, upgraded: boolean): string {

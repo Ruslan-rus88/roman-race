@@ -757,6 +757,11 @@ export class AudioManager {
       this.noiseBurst("bandpass", 3000, 900, 0.45, 0.16, 2);
       return;
     }
+    if (kind === "sleep") {
+      // A pillow thrown: a soft, low whoosh.
+      this.noiseBurst("lowpass", 500, 1300, 0.5, 0.35, 0.8);
+      return;
+    }
     if (kind === "human") {
       // A magic sparkle: a rising twinkle of bells and a soft whoosh.
       [1568, 2093, 2637, 3136].forEach((f, i) => this.sweep("sine", f, f * 1.02, 0.35, 0.07, i * 0.05));
@@ -823,6 +828,15 @@ export class AudioManager {
         // A soft splat, then the ice cream van's little tune.
         this.noiseBurst("lowpass", 900, 200, 0.4, 0.35, 0.8);
         [1568, 1319, 1568, 2093].forEach((f, i) => this.sweep("sine", f, f, 0.18, 0.1, 0.15 + i * 0.16));
+        break;
+      case "sleep":
+        // A soft thump, a few notes of a music box, then snoring (in the sleep's time).
+        this.noiseBurst("lowpass", 600, 120, 0.4, 0.45, 0.7);
+        [1319, 1568, 1319, 1047].forEach((f, i) => this.sweep("sine", f, f, 0.4, 0.08, 0.25 + i * 0.3));
+        for (let t = 1.8; t < (seconds ?? 13) * 0.77 - 1.2; t += 2.6) {
+          this.noiseBurst("bandpass", 160, 320, 0.9, 0.4, 5, t);
+          this.sweep("sine", 900, 620, 0.7, 0.03, t + 1.1);
+        }
         break;
       case "snow":
         // A heavy flump of snow landing, a crunch, and a frosty tinkle.

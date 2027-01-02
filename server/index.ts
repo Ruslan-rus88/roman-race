@@ -157,8 +157,8 @@ const WEATHERS = new Set(["clear", "cloudy", "rain", "fog", "snow"]);
 const MAX_BUILD_KEYS = 60;
 
 /** The weapons (the game's WEAPONS), and those only one car may take */
-export const NET_WEAPONS: readonly NetWeapon[] = ["fire", "wind", "food", "ice", "electro", "dabcha", "snow", "human", "backwards", "tornado", "rocket", "icecream"];
-export const CAR_WEAPONS: Partial<Record<NetWeapon, string>> = { ice: "grsport", snow: "grsport", rocket: "tank", icecream: "icecream" };
+export const NET_WEAPONS: readonly NetWeapon[] = ["fire", "wind", "food", "ice", "electro", "dabcha", "snow", "human", "backwards", "tornado", "rocket", "icecream", "sleep"];
+export const CAR_WEAPONS: Partial<Record<NetWeapon, string>> = { ice: "grsport", snow: "grsport", rocket: "tank", icecream: "icecream", sleep: "airtiger" };
 /** Weapons that hit every other player at once */
 const HITS_ALL = new Set<NetWeapon>(["dabcha"]);
 /** The weapon a player races with: theirs if their car may take it, else Fire (as in the game) */

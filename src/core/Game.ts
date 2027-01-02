@@ -25,7 +25,7 @@ import { showBanner } from "../ui/Banner";
 import { formatTime } from "../ui/dom";
 import { shapeAxis } from "../input/Filters";
 import { COIN_KINDS } from "../game/Pickups";
-import { weaponFor, type WeaponId } from "../game/WeaponDefs";
+import { SLEEP, weaponFor, type WeaponId } from "../game/WeaponDefs";
 import { keyLabel } from "../input/Bindings";
 import { FULL_UPGRADES } from "../vehicles/Upgrades";
 import { myNetCarId, netBuild } from "../net/NetCar";
@@ -61,6 +61,7 @@ const WEAPON_HIT_TEXT: Record<WeaponId, (name: string) => string> = {
   tornado: (n) => `🌀 ${n} is thrown into the river!`,
   rocket: (n) => `🚀 ${n} was hit by a rocket!`,
   icecream: (n) => `🍦 ${n} is an ice cream now! It melts…`,
+  sleep: (n) => `😴 ${n} is asleep in bed! Zzz…`,
 };
 
 /** Online: another player's weapon hit you */
@@ -77,6 +78,7 @@ const HIT_BY_TEXT: Record<WeaponId, (shooter: string) => string> = {
   tornado: (n) => `🌀 ${n} threw you into the river!`,
   rocket: (n) => `🚀 ${n} hit you with a rocket!`,
   icecream: (n) => `🍦 ${n} turned you into an ice cream!`,
+  sleep: (n) => `😴 ${n} put you to bed! Zzz…`,
 };
 
 export class Game {
@@ -1034,6 +1036,10 @@ export class Game {
       this.hud?.message(HIT_BY_TEXT[kind](shooter), 1.8);
       this.audio.weaponHit(kind, session.weaponEffectTime);
       this.input.rumble(0.7, 350);
+    };
+    session.onBedBurns = (name) => {
+      this.hud?.message(name ? `🔥 ${name}'s bed is burning!` : "🔥 Your bed is burning!", 1.6);
+      this.audio.fireRoar(session.config.online ? 1 : SLEEP.burn);
     };
     session.onWeaponEnd = (kind) => {
       if (kind === "ice") this.audio.iceBreak();

@@ -1,6 +1,6 @@
 /** The weapons the player can take into a race (see Weapons.ts for what they do). */
 
-export type WeaponId = "fire" | "wind" | "food" | "ice" | "electro" | "dabcha" | "snow" | "human" | "backwards" | "tornado" | "rocket" | "icecream";
+export type WeaponId = "fire" | "wind" | "food" | "ice" | "electro" | "dabcha" | "snow" | "human" | "backwards" | "tornado" | "rocket" | "icecream" | "sleep";
 
 export interface WeaponDef {
   id: WeaponId;
@@ -24,7 +24,15 @@ export const WEAPONS: WeaponDef[] = [
   { id: "snow", name: "Snow Cannon", icon: "❄️", description: "The gRSport's own cannon fires a giant snowflake at the car ahead: it is buried under a heap of snow and stuck for 20 s.", car: "grsport" },
   { id: "rocket", name: "Rocket", icon: "🚀", description: "The Tank’s own cannon fires a rocket at the car ahead: a big explosion throws it in the air, and it is wrecked, burning and smoking, for 15 s.", car: "tank" },
   { id: "icecream", name: "Turn Ice Cream", icon: "🍦", description: "The Ice Cream car's own weapon turns the car ahead into a giant ice cream cone that crawls along, melting. The further back you are, the longer it lasts: 10 s when you are 1st, 20 s when 2nd, 30 s when 3rd (up to 50 s), and 60 s when you are last.", car: "icecream" },
+  { id: "sleep", name: "Sleep", icon: "😴", description: "AirTiger's own weapon puts the car ahead to bed: it sleeps for 10 s, then the bed burns for 3 s.", car: "airtiger" },
 ];
+
+/** Sleep: how long the hit car sleeps and then burns, and how long the weapon then takes to charge (s) */
+export const SLEEP = { sleep: 10, burn: 3, recharge: 80 };
+/** Seconds for a weapon to charge, before its first shot and (but for Sleep) after each one */
+export const WEAPON_RECHARGE = 10;
+/** Seconds to charge again after a shot. Online every hit is short, and so is every charge. */
+export const rechargeAfter = (id: WeaponId, online = false): number => (id === "sleep" && !online ? SLEEP.recharge : WEAPON_RECHARGE);
 
 /**
  * Turn Ice Cream: how long the hit car stays an ice cream (s), from the

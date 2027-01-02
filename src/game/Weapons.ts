@@ -23,16 +23,15 @@ import { DANCE_BPS, animateDancer, type Dancer } from "../vehicles/Dancers";
 import { lookRotation } from "../core/MathUtil";
 import type { TrackSpline } from "../tracks/TrackSpline";
 
-import { hitsAll, iceCreamTime, type WeaponId } from "./WeaponDefs";
+import { SLEEP, WEAPON_RECHARGE, hitsAll, iceCreamTime, rechargeAfter, type WeaponId } from "./WeaponDefs";
+import { bedMats, buildBed, drawBed, sleepEnd, type BedMats, type SleepBed } from "./SleepBed";
 
 export { WEAPONS, isWeaponId, hitsAll, type WeaponId } from "./WeaponDefs";
 
-/** Seconds for the weapon to charge again after a shot */
-export const WEAPON_RECHARGE = 10;
 /** How far ahead (m along the track) a target can be */
 export const WEAPON_RANGE = 250;
 /** How long each weapon holds its target (s) */
-const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10, snow: 20, human: 20, backwards: 90, tornado: 12, rocket: 15, icecream: 10 };
+const EFFECT_TIME: Record<WeaponId, number> = { fire: 3, wind: 3, food: 10, ice: 3, electro: 20, dabcha: 10, snow: 20, human: 20, backwards: 90, tornado: 12, rocket: 15, icecream: 10, sleep: SLEEP.sleep + SLEEP.burn };
 /** Snow: how long the snow keeps falling hard on a buried car, and how long the heap takes to melt away */
 const SNOW_FALL = 3;
 const SNOW_MELT = 0.8;
@@ -114,6 +113,9 @@ interface Hit {
   toss: Toss | null;
   /** Turn Ice Cream: the scoops (they sag as they melt) and the puddle on the road */
   melt: { scoops: TransformNode; puddle: Mesh } | null;
+  /** Sleep: the bed, and whether it burns yet */
+  bed: SleepBed | null;
+  burning: boolean;
 }
 
 /** Turn Ice Cream: waffle cone, strawberry, vanilla and chocolate scoops, the cherry on top */
@@ -126,7 +128,7 @@ interface IceCreamMats {
 }
 
 /**
- * The player's weapon: charges for WEAPON_RECHARGE seconds, then throws a
+ * The player's weapon: charges for 10 seconds (see rechargeAfter), then throws a
  * projectile at the next car ahead. On arrival the target is held, spun or
  * slowed (through Vehicle.stun / speedCap) and an effect is drawn around it.
  * Only the kind picked for the race is built.
@@ -134,6 +136,8 @@ interface IceCreamMats {
 export class Weapons {
   /** 0..1, ready at 1 */
   charge = 0;
+  /** Seconds the charge takes now */
+  private chargeTime = WEAPON_RECHARGE;
   private readonly shots: Shot[] = [];
   private readonly hits: Hit[] = [];
   private clock = 0;
@@ -163,6 +167,7 @@ export class Weapons {
   /** Tornado: the river water */
   private waterMat: StandardMaterial | null = null;
   private iceCreamMats: IceCreamMats | null = null;
+  private bedMats: BedMats | null = null;
   /** Turn Ice Cream: how many cars race (the thrower's place in the field sets how long it lasts) */
   fieldSize: () => number = () => 0;
   private readonly particleScale: number;
@@ -170,6 +175,8 @@ export class Weapons {
   /** The target was hit (effect starts) / the effect ended (not called for Dabcha: see onDance) */
   onHit: (car: RaceCar) => void = () => undefined;
   onEnd: (car: RaceCar) => void = () => undefined;
+  /** Sleep: the bed the car sleeps in catches fire */
+  onBurn: (car: RaceCar) => void = () => undefined;
   /** Dabcha: the dance starts / ends */
   onDance: (on: boolean) => void = () => undefined;
   /** The hit car and the car that threw the weapon */
@@ -214,6 +221,8 @@ export class Weapons {
       tornado: [new Color4(0.5, 0.53, 0.58, 0.75), new Color4(0.3, 0.32, 0.36, 0.6), new Color4(0.45, 0.5, 0.55, 0)],
       // Strawberry and vanilla sprinkles.
       icecream: [new Color4(1, 0.6, 0.8, 1), new Color4(1, 0.96, 0.85, 0.9), new Color4(1, 1, 1, 0)],
+      // Feathers out of the pillow.
+      sleep: [new Color4(1, 1, 1, 0.95), new Color4(0.8, 0.86, 1, 0.9), new Color4(1, 1, 1, 0)],
     };
     const [c1, c2, dead] = colors[kind];
     const additive = kind === "fire" || kind === "ice" || kind === "electro" || kind === "human" || kind === "backwards" || kind === "rocket";
@@ -248,7 +257,7 @@ export class Weapons {
       b.direction1 = new Vector3(-1, 0.3, -1);
       b.direction2 = new Vector3(1, 2.4, 1);
     }
-    b.gravity = new Vector3(0, kind === "fire" || kind === "rocket" ? 2 : kind === "wind" || kind === "human" || kind === "backwards" ? 0 : kind === "snow" ? -5 : -12, 0);
+    b.gravity = new Vector3(0, kind === "fire" || kind === "rocket" ? 2 : kind === "wind" || kind === "human" || kind === "backwards" ? 0 : kind === "snow" ? -5 : kind === "sleep" ? -3 : -12, 0);
     [b.color1, b.color2, b.colorDead] = burstColors;
     b.blendMode = burstAdditive ? ParticleSystem.BLENDMODE_ADD : ParticleSystem.BLENDMODE_STANDARD;
     b.emitRate = 0;
@@ -293,7 +302,7 @@ export class Weapons {
   }
 
   recharge(dt: number): void {
-    this.charge = Math.min(1, this.charge + dt / WEAPON_RECHARGE);
+    this.charge = Math.min(1, this.charge + dt / this.chargeTime);
   }
 
   /** The next car ahead of `from` in the race, within range. */
@@ -329,6 +338,7 @@ export class Weapons {
   fire(from: RaceCar, target: RaceCar): void {
     this.launch(from, target, true);
     this.charge = 0;
+    this.chargeTime = rechargeAfter(this.kind, this.effectTime !== undefined);
   }
 
   /** Another player threw their weapon (online): it flies the same, and the player's own charge is untouched. */
@@ -441,6 +451,7 @@ export class Weapons {
     if (old && this.kind !== "tornado") {
       old.t = Math.min(old.t, 0.3);
       old.length = length;
+      old.burning = false;
     }
     const v = car.vehicle;
     // Another player's car is held by that player's own game: here it only gets the look.
@@ -470,7 +481,7 @@ export class Weapons {
       if (source) this.onHitBy(car, source);
     }
     if (old) return;
-    const h: Hit = { car, t: 0, length, node: null, layers: [], bolts: [], smoke: null, smokePos: new Vector3(), nextArc: 0, dancer: null, stride: 0, ring: null, side: car.id.charCodeAt(car.id.length - 1) % 2 ? 1 : -1, toss: null, melt: null };
+    const h: Hit = { car, t: 0, length, node: null, layers: [], bolts: [], smoke: null, smokePos: new Vector3(), nextArc: 0, dancer: null, stride: 0, ring: null, side: car.id.charCodeAt(car.id.length - 1) % 2 ? 1 : -1, toss: null, melt: null, bed: null, burning: false };
     this.buildHit(h);
     this.hits.push(h);
   }
@@ -509,6 +520,7 @@ export class Weapons {
       h.car.vehicle.throttleScale = 1;
       root.scaling.setAll(1);
     }
+    if (this.kind === "sleep") root.scaling.setAll(1);
     root.position.set(0, 0, 0);
     root.rotation.set(0, 0, 0);
     h.node?.dispose(false, false);
@@ -755,6 +767,16 @@ export class Weapons {
         add(MeshBuilder.CreateSphere("icCherry", { diameter: 0.14, segments: 8 }, scene), m.cherry).position.y = 0.86;
         break;
       }
+      case "sleep": {
+        // A flying pillow; the fire is for the bed later.
+        const m = (this.bedMats = bedMats(scene, flat, own));
+        const pillow = add(MeshBuilder.CreateSphere("sleepPillow", { diameter: 1, segments: 12 }, scene), m.sheet);
+        pillow.scaling.set(1.15, 0.42, 0.8);
+        const band = add(MeshBuilder.CreateTorus("sleepPillowBand", { diameter: 0.86, thickness: 0.07, tessellation: 20 }, scene), m.cap);
+        band.scaling.set(1.15, 1, 0.8);
+        this.fireMat = own(createFireMaterial(scene, quality.tier, "weaponFire"));
+        break;
+      }
       case "dabcha": {
         this.danceMats = {
           skin: flat("dancerSkin", new Color3(0.95, 0.75, 0.6)),
@@ -893,6 +915,25 @@ export class Weapons {
       this.buildIceCream(h);
       return;
     }
+    if (this.kind === "sleep") {
+      const node = new TransformNode(`weaponHit_${car.id}`, scene);
+      h.node = node;
+      node.parent = car.pose;
+      node.position.y = ground;
+      h.bed = buildBed(scene, this.bedMats!, car.def, node);
+      // Flames round the bed and on the blanket, lit when the sleep is over.
+      const a = b.length / 2 + 0.9;
+      const c = b.width / 2 + 0.7;
+      for (const [x, z, height, y, u] of [[c, a, 2.4, -0.1, 0], [c * 0.5, a * 0.6, 1.9, b.cabin.roofHeight * 0.7, 4.1]]) {
+        const m = fireRing(scene, this.fireMat!, z, x, height, y, u);
+        m.parent = node;
+        m.isPickable = false;
+        m.setEnabled(false);
+        h.layers.push(m);
+      }
+      drawBed(h.bed, car.def, car.visual.root, 0, 0, 0.01);
+      return;
+    }
     const node = new TransformNode(`weaponHit_${car.id}`, scene);
     h.node = node;
     if (this.kind === "fire") {
@@ -975,6 +1016,10 @@ export class Weapons {
     }
     if (this.kind === "rocket") {
       this.drawWreck(h);
+      return;
+    }
+    if (this.kind === "sleep") {
+      this.drawSleep(h, k);
       return;
     }
     if (this.kind === "tornado") {
@@ -1361,6 +1406,25 @@ export class Weapons {
     node.rotation.x = Math.sin(h.t * 3.3) * 0.04 * move;
     const r = PUDDLE_START + (PUDDLE_END - PUDDLE_START) * melt;
     puddle.scaling.set(r, r, 1);
+  }
+
+  /** Sleep: the car breathes in its bed under floating Zs, then the bed burns down under it. */
+  private drawSleep(h: Hit, k: number): void {
+    const from = sleepEnd(h.length);
+    const burning = h.t >= from;
+    if (burning !== h.burning) {
+      h.burning = burning;
+      for (const m of h.layers) m.setEnabled(burning);
+      if (burning) this.onBurn(h.car);
+    }
+    const burnt = burning ? Math.min(1, (h.t - from) / (h.length - from)) : 0;
+    drawBed(h.bed!, h.car.def, h.car.visual.root, h.t, burnt, k);
+    if (!burning) return;
+    const flame = Math.max(0.01, Math.min(1, (h.t - from) / 0.35, (h.length - h.t) / 0.4));
+    for (const m of h.layers) m.scaling.y = flame;
+    h.smoke ??= smokeSystem(this.scene, this.particleTexture, h.smokePos, this.particleScale * 1.4);
+    h.smokePos.copyFrom(h.car.pose.position);
+    h.smokePos.y += h.car.def.body.cabin.roofHeight + 0.5 - h.car.def.cogHeight;
   }
 
   /** Food: a third of the speed the car would do here (but it keeps moving). */

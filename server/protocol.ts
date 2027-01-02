@@ -108,7 +108,7 @@ export interface CarSnapshot {
 }
 
 /** The weapons (the game's WeaponId): the hit player's own game holds their car */
-export type NetWeapon = "fire" | "wind" | "food" | "ice" | "electro" | "dabcha" | "snow" | "human" | "backwards" | "tornado" | "rocket" | "icecream";
+export type NetWeapon = "fire" | "wind" | "food" | "ice" | "electro" | "dabcha" | "snow" | "human" | "backwards" | "tornado" | "rocket" | "icecream" | "sleep";
 
 /** Player details sent when creating or joining a room (the server adds the id) */
 export type PlayerJoin = Omit<PlayerInfo, "id">;

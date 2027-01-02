@@ -65,6 +65,7 @@ export const CAR_LIGHTS: Record<string, LightStyle> = {
   fulmen: { head: "chevron", tail: "bar", tailColor: GOLD },
   nexus: { head: "spear", tail: "pulse", tailColor: "#ff2a5e", headPatch: { t0: 0.72, t1: 0.985, s0: 9.3, s1: 11.7 } },
   vampa: { head: "claw", tail: "claw", tailColor: LAMP_RED },
+  airtiger: { head: "fang", tail: "claw", tailColor: ORANGE },
   tempesta: { head: "arrow", tail: "lines", tailColor: ICE },
   cometa: { head: "pixel", tail: "pixel", tailColor: BLUE },
   fenice: { head: "fang", tail: "wing", tailColor: ORANGE },

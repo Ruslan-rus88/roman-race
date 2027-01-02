@@ -203,6 +203,8 @@ export class RaceSession {
   /** Online: the player threw their weapon at another player (send it to them) */
   onShot: ((kind: WeaponId, targetNetId: string, targets?: string[]) => void) | null = null;
   onWeaponEnd: (kind: WeaponId) => void = () => undefined;
+  /** Sleep: the bed of car `name` burns (null: this player's own) */
+  onBedBurns: (name: string | null) => void = () => undefined;
   /** Null when the player races without one (solo modes, no weapon picked) */
   readonly weapons: Weapons | null = null;
   /** Online: the other players' weapons, one set per kind, flying their shots here */
@@ -372,6 +374,7 @@ export class RaceSession {
       w.onHitBy = (car, source) => {
         if (car.isPlayer) this.onHitByPlayer(w.kind, source.name);
       };
+      w.onBurn = (car) => this.onBedBurns(car.name);
       w.onEnd = () => this.onWeaponEnd(w.kind);
       w.onDance = (on) => (on ? this.onWeaponHit(w.kind, "") : this.onWeaponEnd(w.kind));
       w.normalSpeed = (car) => Math.min(world.line.speedAt(car.state.trackIndex), car.def.stats.topSpeedKmh / 3.6);
@@ -385,6 +388,9 @@ export class RaceSession {
         const w = new Weapons(world.scene, kind, world.quality, world.particleTexture, ONLINE_EFFECT_TIME);
         w.onHitBy = (car, source) => {
           if (car.isPlayer) this.onHitByPlayer(kind, source.name);
+        };
+        w.onBurn = (car) => {
+          if (car.isPlayer) this.onBedBurns(null);
         };
         w.normalSpeed = (car) => Math.min(world.line.speedAt(car.state.trackIndex), car.def.stats.topSpeedKmh / 3.6);
         w.road = tornadoRoad(world);

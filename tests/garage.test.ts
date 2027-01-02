@@ -190,11 +190,11 @@ describe("garage rims", () => {
 });
 
 describe("star rating", () => {
-  it("rates every car from 1 to 5 stars in half steps (star cars: their own rating, up to 10)", () => {
+  it("rates every car from 1 to 5 stars in half steps (star cars: their own rating, up to 20)", () => {
     for (const car of CARS) {
       const r = starRating(car);
       expect(r).toBeGreaterThanOrEqual(1);
-      expect(r).toBeLessThanOrEqual(car.stars === undefined ? 5 : 10);
+      expect(r).toBeLessThanOrEqual(car.stars === undefined ? 5 : 20);
       // Cars with their own fixed rating (Ocean: 2⅓, the star cars 6–10) keep it.
       if (car.stars !== undefined) expect(r).toBe(car.stars);
       else expect(r * 2).toBe(Math.round(r * 2));
@@ -213,8 +213,8 @@ describe("star rating", () => {
       expect(car.stats.topSpeedKmh).toBeGreaterThan(lastTop);
       lastTop = car.stats.topSpeedKmh;
     }
-    // Giove is the fastest of them all (but for NEXUS R-1, made for its speed).
-    expect(Math.max(...CARS.filter((c) => !c.nexus).map((c) => c.stats.topSpeedKmh))).toBe(getCar("giove").stats.topSpeedKmh);
+    // Giove is the fastest of them all (but for NEXUS R-1 and AirTiger, made for their speed).
+    expect(Math.max(...CARS.filter((c) => !c.nexus && !c.tiger).map((c) => c.stats.topSpeedKmh))).toBe(getCar("giove").stats.topSpeedKmh);
   });
 
   it("opens Vampa (6.5 stars) at level 1, with a pace between Fulmen and Tempesta", () => {

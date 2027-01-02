@@ -441,6 +441,7 @@ body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::aft
 .paint-bar > div { flex: 1; min-width: 140px; }
 .paint-bar small { display: block; color: var(--muted); font-size: 12px; }
 .rating { position: relative; display: inline-block; font-size: 20px; line-height: 1; letter-spacing: 3px; color: rgba(255, 255, 255, 0.2); white-space: nowrap; }
+.rating-rows { display: inline-flex; flex-direction: column; gap: 3px; }
 .rating-on { position: absolute; left: 0; top: 0; overflow: hidden; color: var(--gold); text-shadow: 0 0 8px rgba(227, 176, 75, 0.5); }
 /* Narrow screens: no tagline beside the open drawer. */
 @container stage (max-width: 1000px) {

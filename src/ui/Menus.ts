@@ -9,13 +9,13 @@ import type { RaceMode, RaceResult } from "../game/RaceSession";
 import type { ChampionshipState, SaveManager, Settings } from "../save/SaveManager";
 import { MAX_BUILDS, xpForLevel } from "../save/SaveManager";
 import { button, el, escapeHtml, formatTime } from "./dom";
-import { carCard, rating, specSheet } from "./CarCard";
+import { carCard, rating, specSheet, starText } from "./CarCard";
 import { stageX } from "./Rotate";
 import { netCarId, netCarName } from "../net/NetCar";
 import type { CarRule, RaceSetup, RoomInfo, RoomOptions, RoomSummary } from "../net/NetClient";
 import { credentialProblem, MIN_PASSWORD, type Account, type LoginChoice, type SyncStatus } from "../net/Account";
 import { BIND_ACTIONS, clearBinding, defaultBindings, keyLabel, rebind } from "../input/Bindings";
-import { WEAPONS, weaponFor, weaponsFor, type WeaponId } from "../game/WeaponDefs";
+import { WEAPONS, WEAPON_RECHARGE, rechargeAfter, weaponFor, weaponsFor, type WeaponId } from "../game/WeaponDefs";
 import { CUSTOM_MAPS, getCustomMap, type CustomMapDef, type CustomMapId } from "../game/CustomMaps";
 import { FULL_UPGRADES, MAX_UPGRADE_LEVEL, UPGRADES, applyUpgrades, performanceIndex, starRating, upgradeCost } from "../vehicles/Upgrades";
 import { PAINT_PRICES, findPaint, isPaintUnlocked, paintPrice, paintsFor, type PaintTier } from "../vehicles/Paints";
@@ -679,7 +679,7 @@ export class Menus {
           render();
         })], { closeOnPick: true }),
       );
-      box.append(b, el("div", "diff-desc weapon-desc", escapeHtml(`${w.description} Ready every 10 s: press ${key} or tap ${w.icon}.`)));
+      box.append(b, el("div", "diff-desc weapon-desc", escapeHtml(`${w.description} Ready ${rechargeAfter(w.id) > WEAPON_RECHARGE ? `after ${WEAPON_RECHARGE} s, then every ${rechargeAfter(w.id)} s` : `every ${WEAPON_RECHARGE} s`}: press ${key} or tap ${w.icon}.`)));
     };
     render();
   }
@@ -729,7 +729,7 @@ export class Menus {
       className: "cars",
       items: cars.map((car) => {
         const def = applyUpgrades(car, full ? FULL_UPGRADES : this.save.data.garage.upgrades[car.id]);
-        return { id: car.id, label: car.name, badge: `<span class="cls cls-${car.carClass}">${car.carClass}</span>`, sub: `${"★".repeat(starRating(def))} · PI ${performanceIndex(def)}${this.save.owns(car.id) ? (car.custom ? " · 🔧" : "") : " · 🔓 open here"}` };
+        return { id: car.id, label: car.name, badge: `<span class="cls cls-${car.carClass}">${car.carClass}</span>`, sub: `${starText(starRating(def))} · PI ${performanceIndex(def)}${this.save.owns(car.id) ? (car.custom ? " · 🔧" : "") : " · 🔓 open here"}` };
       }),
       current,
       pick,
@@ -1644,7 +1644,7 @@ export class Menus {
         id,
         label: car.name,
         badge: `<span class="cls cls-${car.carClass}">${car.carClass}</span>`,
-        sub: `${"★".repeat(Math.floor(starRating(car)))} · PI ${performanceIndex(car)}${toGarage ? " · tap to see it" : ""}`,
+        sub: `${starText(starRating(car))} · PI ${performanceIndex(car)}${toGarage ? " · tap to see it" : ""}`,
         desc: car.tagline,
       };
     });

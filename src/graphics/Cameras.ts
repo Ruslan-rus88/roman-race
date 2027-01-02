@@ -75,7 +75,7 @@ export class RaceCamera {
         this.mode === "hood"
           ? new Vector3(0, -def.cogHeight + Math.max(...def.body.top.map((k) => k[1])) + over, cabin.open ? middle + (cabin.end - 0.5) * length : 0.4)
           : // Just ahead of the nose (and of what is on it), so the car's own grille stays out of view.
-            new Vector3(0, -def.cogHeight + 0.5, middle + length / 2 + (front === "plow" ? 0.62 : front === "bullbar" ? 0.2 : 0.06));
+            new Vector3(0, -def.cogHeight + 0.5, middle + length / 2 + (front === "plow" ? 0.62 : front === "bullbar" ? 0.2 : def.tiger ? 0.24 : 0.06));
       const eye = Vector3.TransformCoordinates(local, m);
       const dir = lookBack ? fwd.negate() : fwd;
       this.camera.position.copyFrom(eye);

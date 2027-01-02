@@ -12,6 +12,7 @@ import { batWingMesh, buildBigWing, buildKitParts, buildPopups, cannon, finMesh,
 import { buildBed, buildCockpit } from "./OpenParts";
 import { buildPartyParts } from "./PartyParts";
 import { buildBladeParts } from "./BladeParts";
+import { buildTigerParts, type TigerLook } from "./TigerParts";
 import { NEXUS_FLAME, buildNexusParts, nexusRing, type NexusLook } from "./NexusParts";
 import { buildTankParts } from "./TankParts";
 import { buildTurboParts } from "./TurboParts";
@@ -392,6 +393,8 @@ export class CarVisual {
   private flamesOn = false;
   /** NEXUS R-1: its neon, active wing and flying stance (null: another car) */
   nexus: NexusLook | null = null;
+  /** AirTiger: its rising bumper (null: another car) */
+  private tiger: TigerLook | null = null;
   private stopAnimation: (() => void) | null = null;
   private readonly frame: BodyFrame;
   private readonly paintMat: PBRMaterial;
@@ -607,7 +610,7 @@ export class CarVisual {
     }
     const plateF = MeshBuilder.CreateBox(`plateF_${id}`, { width: 0.46, height: 0.1, depth: 0.012 }, scene);
     plateF.position.set(0, f.groundY + intakeH + 0.005, fz(intakeH) + 0.012);
-    if (sleek || def.turbo || ownAero || kit.front === "shark") plateF.dispose();
+    if (sleek || def.turbo || ownAero || def.tiger || kit.front === "shark") plateF.dispose();
     else part(plateF, plate);
     /** Carbon weave of Gold Car's splitter and of everything black on Vampa */
     let carbon = dark;
@@ -616,7 +619,8 @@ export class CarVisual {
       const big = def.turbo || ownAero ? 1 : 0;
       const splitter = MeshBuilder.CreateBox(`splitter_${id}`, { width: frontW * (0.96 + big * 0.12), height: 0.025, depth: 0.16 + big * 0.12 }, scene);
       splitter.position.set(0, f.groundY + fb + 0.012, fz(fb + 0.03) - 0.02 + big * 0.06);
-      if (big) {
+      if (def.tiger) splitter.dispose(); // the rising bumper (TigerParts)
+      else if (big) {
         // Matte carbon weave; satin on Vampa.
         carbon = pbr(scene, `carbon_${id}`, Color3.White(), 0.15, def.blade ? 0.38 : def.nexus ? 0.3 : 0.6);
         const ct = carbonTexture(scene);
@@ -625,7 +629,7 @@ export class CarVisual {
         part(splitter, carbon);
       } else part(splitter, dark);
     }
-    for (const side of sporty && !ownAero ? [1, -1] : []) {
+    for (const side of sporty && !ownAero && !def.tiger ? [1, -1] : []) {
       const ct = 0.955;
       const canard = MeshBuilder.CreateBox(`canard_${id}`, { width: 0.11, height: 0.012, depth: 0.09 }, scene);
       canard.position.set(side * (f.halfWidth(ct) + 0.02), f.groundY + f.bottom(ct) + 0.13, f.zAt(ct));
@@ -788,6 +792,7 @@ export class CarVisual {
       this.nexus = buildNexusParts(ctx, carbon);
       this.flameMounts.push(...this.nexus.flames);
     }
+    if (def.tiger) this.tiger = buildTigerParts(ctx);
     if (kit.bed) buildBed(ctx, kit.bed);
     if (lights.head === "popup") buildPopups(ctx);
     if (def.kit) {
@@ -1312,6 +1317,7 @@ export class CarVisual {
     }
     this.syncExtras();
     this.nexus?.update(vehicle, dt, this.wheels, this.def.track);
+    if (this.tiger) this.tiger.driven = true;
     this.setFlames(vehicle.boostTime > 0);
     const braking = vehicle.appliedBrake > 0.05 && vehicle.gear > 0;
     if (braking !== this.braking) {
