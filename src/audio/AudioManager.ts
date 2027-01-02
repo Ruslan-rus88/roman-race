@@ -161,6 +161,7 @@ export class EngineVoice {
 class NoiseLayer {
   readonly gain: GainNode;
   readonly filter: BiquadFilterNode;
+  private readonly src: AudioBufferSourceNode;
 
   constructor(ctx: AudioContext, dest: AudioNode, noise: AudioBuffer, type: BiquadFilterType, freq: number, q: number) {
     const src = ctx.createBufferSource();
@@ -175,6 +176,12 @@ class NoiseLayer {
     this.gain.gain.value = 0;
     src.connect(this.filter).connect(this.gain).connect(dest);
     src.start();
+    this.src = src;
+  }
+
+  stop(): void {
+    this.src.stop();
+    this.gain.disconnect();
   }
 }
 
@@ -644,6 +651,69 @@ export class AudioManager {
     this.noiseBurst("lowpass", 500, 2400, 2.4, 0.3, 0.8);
     this.noiseBurst("bandpass", 900, 3200, 1.2, 0.12, 2, 0.05);
     this.boost();
+  }
+
+  /** NEXUS R-1 takes off, at volume `k` (0..1: another player's car further off). */
+  flyUp(k: number): void {
+    this.sweep("sine", 60, 190, 1.1, 0.3 * k);
+    this.sweep("triangle", 180, 560, 1.2, 0.08 * k, 0.05);
+    this.noiseBurst("lowpass", 300, 1400, 1.1, 0.28 * k, 0.9);
+  }
+
+  /** NEXUS R-1 can fly again. */
+  flyReady(): void {
+    this.sweep("sine", 1047, 1047, 0.12, 0.05);
+    this.sweep("sine", 1568, 1568, 0.22, 0.06, 0.08);
+  }
+
+  /**
+   * NEXUS R-1's electric voice: a low hum standing still that climbs with the
+   * speed and the motor's work, and the flowing of the energy it flies on.
+   */
+  createNexusHum(): { update(speed: number, throttle: number, fly: number): void; mute(): void; stop(): void } | null {
+    if (!this.ctx) return null;
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.value = 0;
+    out.connect(this.sfx);
+    const voice = (type: OscillatorType, freq: number) => {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.value = freq;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      osc.connect(gain).connect(out);
+      osc.start();
+      return { osc, gain };
+    };
+    const low = voice("sine", 62);
+    const high = voice("triangle", 190);
+    const float = voice("sine", 88);
+    const flow = new NoiseLayer(ctx, out, this.noise, "bandpass", 620, 1.6);
+    return {
+      update: (speed, throttle, fly) => {
+        const t = ctx.currentTime;
+        out.gain.setTargetAtTime(1, t, 0.3);
+        const s = Math.min(1, speed / 133);
+        low.osc.frequency.setTargetAtTime(62 + s * 90, t, 0.08);
+        low.gain.gain.setTargetAtTime(0.07 + throttle * 0.04, t, 0.1);
+        high.osc.frequency.setTargetAtTime(190 + s * 1050, t, 0.1);
+        high.gain.gain.setTargetAtTime(s * (0.015 + throttle * 0.03), t, 0.1);
+        float.osc.frequency.setTargetAtTime(88 + fly * 30 + Math.sin(t * 7) * 4, t, 0.08);
+        float.gain.gain.setTargetAtTime(fly * 0.16, t, 0.1);
+        flow.gain.gain.setTargetAtTime(fly * 0.2, t, 0.1);
+      },
+      mute: () => out.gain.setTargetAtTime(0, ctx.currentTime, 0.1),
+      stop: () => {
+        const t = ctx.currentTime;
+        out.gain.setTargetAtTime(0, t, 0.06);
+        for (const v of [low, high, float]) v.osc.stop(t + 0.5);
+        setTimeout(() => {
+          flow.stop();
+          out.disconnect();
+        }, 600);
+      },
+    };
   }
 
   /** Weapon thrown: a whoosh, coloured by the weapon. */

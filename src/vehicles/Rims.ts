@@ -89,6 +89,7 @@ const RIM_STYLES: Record<string, RimStyle> = {
   tank: "five",
   gold: "split",
   vampa: "web",
+  nexus: "turbine",
 };
 
 /** The rim design of a car: a built car's own, else the one listed for it. */

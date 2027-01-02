@@ -9,7 +9,7 @@ import type { WorkContext } from "./WorkParts";
 type Corner = [number, number, number];
 
 /** Flat-shaded mesh from triangles, each with the direction it faces. */
-function facets(c: WorkContext, name: string, tris: { p: [Vector3, Vector3, Vector3]; out: Vector3 }[]): Mesh {
+export function facets(c: WorkContext, name: string, tris: { p: [Vector3, Vector3, Vector3]; out: Vector3 }[]): Mesh {
   const positions: number[] = [];
   const indices: number[] = [];
   const uvs: number[] = [];

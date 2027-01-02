@@ -21,6 +21,7 @@ import { ARRIVAL_DIST, BUBBLE_DIST } from "../tracks/Space";
 import { Weapons, hitsAll, type WeaponId } from "./Weapons";
 import { weaponFor } from "./WeaponDefs";
 import { BOOSTER_ACCEL, BOOSTER_TIME, Booster } from "./Booster";
+import { FlyUnit, type FlyResult } from "./FlyUnit";
 import type { DifficultyDef } from "./Difficulty";
 import { AIDriver, AI_NAMES, type RaceCarState } from "../ai/AIDriver";
 import { aiSpeedOptions } from "../ai/RacingLine";
@@ -140,6 +141,8 @@ export interface RaceCar {
   inFire: boolean;
   /** Race time it last hit a fallen tree (Forest) */
   treeHit: number;
+  /** NEXUS R-1 can fly (null: another car) */
+  fly: FlyUnit | null;
 }
 
 export interface RaceResult {
@@ -517,7 +520,9 @@ export class RaceSession {
       puddle: -1,
       inFire: false,
       treeHit: -100,
+      fly: null,
     };
+    if (def.nexus) car.fly = new FlyUnit(car, world, this.audio);
     this.cars.push(car);
     return car;
   }
@@ -538,6 +543,11 @@ export class RaceSession {
 
   get laps(): number {
     return this.config.laps;
+  }
+
+  /** Cars that what falls or lies on the road can touch: not one that flies over it (NEXUS R-1). */
+  private get exposedCars(): RaceCar[] {
+    return this.runningCars.filter((c) => !c.fly?.flying);
   }
 
   /** Called once per rendered frame. */
@@ -622,6 +632,7 @@ export class RaceSession {
         if (car.ai.update(dt, states)) this.resetCar(car);
         input = car.ai.input;
       } else input = this.playerAids(car, playerInput);
+      car.fly?.step(dt);
       // Backwards: rolls the way the road came, where the car is now.
       if (car.vehicle.rollTime > 0) {
         const t = this.world.spline.sample(car.state.trackIndex).tangent;
@@ -700,6 +711,7 @@ export class RaceSession {
     v.appliedThrottle = s.th;
     v.appliedBrake = s.br;
     v.boostTime = s.b ? 0.2 : 0;
+    if (car.fly) car.fly.remote = !!s.fl;
   }
 
   /** The player's car state, for the other players. */
@@ -722,6 +734,7 @@ export class RaceSession {
       th: r(v.appliedThrottle, 100),
       br: r(v.appliedBrake, 100),
       b: v.boostTime > 0 ? 1 : 0,
+      ...(car.fly?.flying ? { fl: 1 as const } : {}),
       pr: r(car.state.progress, 100),
       lp: car.lapsDone,
       bl: r(car.bestLap),
@@ -776,6 +789,7 @@ export class RaceSession {
 
   /** Takes a car off the road: hidden, silent, out of the physics. */
   private retire(car: RaceCar): void {
+    car.fly?.stop();
     car.engine?.stop();
     car.engine = null;
     car.particles?.dispose();
@@ -794,7 +808,7 @@ export class RaceSession {
     const angle = Math.abs(v.bodySlip) * (180 / Math.PI);
     d.angle = angle;
     const onRoad = v.wheels.every((w) => !w.grounded || w.surface === "asphalt" || w.surface === "curb");
-    const sliding = v.absSpeed > 9 && angle > 12 && angle < 100 && v.speed > 0;
+    const sliding = !v.fly && v.absSpeed > 9 && angle > 12 && angle < 100 && v.speed > 0;
     if (!onRoad || v.lastImpactImpulse > 2500) {
       if (d.chain > 0) d.lastFail = this.time;
       d.chain = 0;
@@ -827,6 +841,12 @@ export class RaceSession {
   private checkPickups(active: RaceCar[]): void {
     for (const car of active) {
       if (car.finished || car.remote) continue;
+      // (Flying over it all: no water, no fire, no boost pads.)
+      if (car.fly?.flying) {
+        car.puddle = -1;
+        car.inFire = false;
+        continue;
+      }
       const puddle = this.hazards.puddleAt(car.state.trackIndex, car.state.lateral);
       const pi = puddle ? this.hazards.puddles.indexOf(puddle) : -1;
       if (puddle && pi !== car.puddle) {
@@ -1060,6 +1080,7 @@ export class RaceSession {
     });
     p.vehicle.assists = { ...p.vehicle.assists, abs: true, tcs: true, stability: 1, steering: 0, autoGearbox: true };
     p.vehicle.keyAssist = false;
+    p.fly?.land();
     this.onFinish(this.results());
   }
 
@@ -1126,6 +1147,7 @@ export class RaceSession {
     const lat = Math.max(line.lo[idx], Math.min(line.hi[idx], car.ai ? line.offsets[idx] : 0));
     const pos = new Vector3(s.pos.x + s.right.x * lat, s.pos.y + s.right.y * lat + car.def.cogHeight + 0.4, s.pos.z + s.right.z * lat);
     const rot = lookRotation(new Vector3(s.tangent.x, s.tangent.y, s.tangent.z), new Vector3(s.up.x, s.up.y, s.up.z));
+    car.fly?.stop();
     car.vehicle.teleport(pos, rot);
     car.lastDist = s.dist;
     car.state.trackIndex = idx;
@@ -1286,6 +1308,13 @@ export class RaceSession {
     return "boosted";
   }
 
+  /** NEXUS R-1: takes off, or comes down again. */
+  useFly(): FlyResult {
+    const p = this.player;
+    if (!p.fly || this.phase !== "racing" || p.finished || p.eliminated) return "none";
+    return p.fly.press();
+  }
+
   resetPlayer(): void {
     if (this.phase === "racing") this.resetCar(this.player);
   }
@@ -1376,6 +1405,8 @@ export class RaceSession {
     }
     this.impactCooldown -= dt;
     w.skids.flush();
+    if (this.player.fly) this.player.fly.climb = this.phase === "racing" && !this.inputLocked && this.input.flyHeld;
+    for (const car of this.runningCars) car.fly?.frame(dt);
 
     const pv = this.player.vehicle;
     w.camera.update(pv, dt, this.input.lookBack, this.player.pose);
@@ -1399,12 +1430,13 @@ export class RaceSession {
     this.ghost?.update(this.time - this.ghostLapStart);
     this.pickups.update(dt, this.time);
     this.hazards.update(dt);
-    this.lava?.update(dt, this.runningCars, this.player, this.phase === "racing");
-    this.popcorn?.update(dt, this.runningCars, this.player, this.phase === "racing");
-    this.asteroids?.update(dt, this.runningCars, this.player, this.phase === "racing");
+    const exposed = this.exposedCars;
+    this.lava?.update(dt, exposed, this.player, this.phase === "racing");
+    this.popcorn?.update(dt, exposed, this.player, this.phase === "racing");
+    this.asteroids?.update(dt, exposed, this.player, this.phase === "racing");
     this.blackHole?.update(dt, this.runningCars, this.player, this.phase === "racing", this.world.camera.camera.position);
-    this.rocks?.update(dt, this.runningCars, this.player, this.phase === "racing");
-    this.leaks?.update(dt, this.runningCars, this.phase === "racing");
+    this.rocks?.update(dt, exposed, this.player, this.phase === "racing");
+    this.leaks?.update(dt, exposed, this.phase === "racing");
     this.weapons?.update(dt);
     for (const w of this.remoteWeapons.values()) w.update(dt);
     this.guide?.update(this.player.state.trackIndex, pv.absSpeed, this.phase !== "finished" && !this.player.ai);
@@ -1429,6 +1461,7 @@ export class RaceSession {
     this.remoteWeapons.clear();
     this.audio.stopDance();
     for (const car of this.cars) {
+      car.fly?.dispose();
       car.engine?.stop();
       car.particles?.dispose();
       car.visual.dispose();

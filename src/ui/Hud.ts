@@ -56,6 +56,8 @@ export class Hud {
   private readonly boostEl: HTMLElement;
   private readonly weaponEl: HTMLButtonElement;
   private readonly boosterEl: HTMLButtonElement;
+  /** NEXUS R-1's Fly button (null: another car) */
+  private flyEl: HTMLButtonElement | null = null;
   private popTimer = 0;
   private popValue = 0;
 
@@ -158,9 +160,34 @@ export class Hud {
     if (key) this.boosterEl.title = `Booster: a hard push forward, ready every 15 s (${key})`;
   }
 
+  /** NEXUS R-1: a button to fly, next to the booster's. `hold`: pressed (true) and let go (held, the car climbs). */
+  setFly(key: string, hold: (on: boolean) => void): void {
+    const b = (this.flyEl = document.createElement("button"));
+    b.type = "button";
+    b.className = "hud-booster hud-fly";
+    b.title = `Fly: press to take off, hold to climb, press again to land${key ? ` (${key})` : ""}`;
+    b.setAttribute("aria-label", "Fly");
+    b.innerHTML = `<span class="w-icon">🛸</span><span class="w-key">${key}</span>`;
+    b.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      b.setPointerCapture(e.pointerId);
+      hold(true);
+    });
+    for (const end of ["pointerup", "pointercancel"]) b.addEventListener(end, () => hold(false));
+    this.boosterEl.after(b);
+  }
+
+  /** The Fly button shakes: still charging, or it can't take off here. */
+  flyRefused(): void {
+    if (this.flyEl) this.shake(this.flyEl);
+  }
+
   /** The booster button shakes: still charging. */
   boosterRefused(): void {
-    const b = this.boosterEl;
+    this.shake(this.boosterEl);
+  }
+
+  private shake(b: HTMLElement): void {
     b.classList.remove("refused");
     void b.offsetWidth;
     b.classList.add("refused");
@@ -330,6 +357,12 @@ export class Hud {
     setVar(this.boosterEl, "--charge", r.booster.charge.toFixed(3));
     this.boosterEl.classList.toggle("ready", r.booster.ready);
     this.boosterEl.classList.toggle("firing", boosting && !r.booster.ready);
+    const fly = r.player.fly;
+    if (this.flyEl && fly) {
+      setVar(this.flyEl, "--charge", fly.timer.charge.toFixed(3));
+      this.flyEl.classList.toggle("ready", fly.timer.ready);
+      this.flyEl.classList.toggle("firing", fly.flying);
+    }
     if (this.popTimer > 0) {
       this.popTimer -= dt;
       if (this.popTimer <= 0) this.coinPop.classList.remove("show");

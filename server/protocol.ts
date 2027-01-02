@@ -96,6 +96,8 @@ export interface CarSnapshot {
   br: number;
   /** 1 while a boost pad or the booster is pushing (exhaust flames) */
   b: 0 | 1;
+  /** 1 while it flies (NEXUS R-1) */
+  fl?: 1;
   /** Distance raced (m, the race position) and laps done */
   pr: number;
   lp: number;

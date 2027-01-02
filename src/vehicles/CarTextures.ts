@@ -4,6 +4,7 @@ import { SEC } from "./CarBody";
 import type { CarDef } from "./CarDefinitions";
 import { factoryGlass, findGlass } from "./Glass";
 import { paintBladeCanopy, paintBladeSides } from "./BladePaint";
+import { paintNexusCanopy, paintNexusSides } from "./NexusPaint";
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -251,7 +252,7 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
       ctx.moveTo(X(doorRear), y0);
       ctx.lineTo(X(doorRear) + (left ? 1 : -1) * 0, y1);
       ctx.stroke();
-      if (def.blade) continue; // no handles on its doors
+      if (def.blade || def.nexus) continue; // no handles on their doors
       // Handle
       const hv = vSideTop - 0.035;
       ctx.fillStyle = "rgba(10,10,10,0.75)";
@@ -266,7 +267,12 @@ export function liveryTexture(scene: Scene, frame: BodyFrame, def: CarDef, o: Li
     }
     ctx.stroke();
     // Fuel filler cap on the right rear quarter.
-    if (!def.blade) {
+    if (def.nexus) {
+      paintNexusSides(ctx, W, H, frame, o.paint);
+      // Its name on the doors.
+      const v = vSideLow + (vSideTop - vSideLow) * 0.8;
+      for (const left of [false, true]) sideText(ctx, def.name, X(doorMid + 0.02), Y(left ? 1 - v : v), left, `italic 900 ${Math.round((vSideTop - vSideLow) * H * 0.17)}px Arial, sans-serif`, "#8fc7ff", sy);
+    } else if (!def.blade) {
       ctx.beginPath();
       ctx.ellipse(X(frame.tRear + archHalf + 0.03), Y(vSideTop - 0.03), 9, 9 * sy, 0, 0, Math.PI * 2);
       ctx.stroke();
@@ -401,6 +407,10 @@ export function cabinTexture(scene: Scene, def: CarDef, vRight: number[], paint:
     const vRoof = vRight[3];
     if (def.blade) {
       paintBladeCanopy(ctx, W, H, vRoof, glass, paint);
+      return;
+    }
+    if (def.nexus) {
+      paintNexusCanopy(ctx, W, H, vRoof, glass, paint);
       return;
     }
     const poly = (pts: [number, number][], color: string | CanvasGradient, mirror = true) => {

@@ -192,6 +192,7 @@ export class Game {
     this.input.on("lights", () => this.toggleHeadlights());
     this.input.on("weapon", () => this.useWeapon());
     this.input.on("boost", () => this.useBooster());
+    this.input.on("fly", () => this.useFly());
 
     // Audio can only start after a user gesture.
     const unlock = () => {
@@ -974,6 +975,12 @@ export class Game {
     });
     this.hud.setWeapon(session.weapons?.kind ?? null, this.input.usingTouch || isMobileDevice() ? "" : keyLabel(this.save.data.settings.keyBindings.weapon[0]));
     this.hud.setBoosterKey(this.input.usingTouch || isMobileDevice() ? "" : keyLabel(this.save.data.settings.keyBindings.boost[0]));
+    this.input.touchFly = false;
+    if (session.player.fly)
+      this.hud.setFly(this.input.usingTouch || isMobileDevice() ? "" : keyLabel(this.save.data.settings.keyBindings.fly[0]), (on) => {
+        this.input.touchFly = on;
+        if (on) this.useFly();
+      });
     this.hud.setTrack(this.world.spline);
     this.applySettings(this.save.data.settings);
     // Pick the render scale while the countdown runs.
@@ -1220,6 +1227,16 @@ export class Game {
     }
   }
 
+  /** NEXUS R-1: takes off, or comes down again. */
+  private useFly(): void {
+    if (this.state !== "race" || !this.session || !this.hud) return;
+    const r = this.session.useFly();
+    if (r === "flying") {
+      this.input.rumble(0.35, 220);
+      this.hud.message("🛸 FLYING!", 1.1);
+    } else if (r === "charging" || r === "blocked") this.hud.flyRefused();
+  }
+
   private toggleHeadlights(): void {
     if (this.state !== "race" || !this.session || !this.hud) return;
     const on = this.session.toggleHeadlights();
@@ -1234,7 +1251,10 @@ export class Game {
     this.state = "replay";
     if (this.hud) this.hud.root.style.display = "none";
     // Silence the cars: the replay has only music and ambience.
-    for (const car of s.cars) car.engine?.update(car.def.engine.idleRpm, 0, 0, false);
+    for (const car of s.cars) {
+      car.engine?.update(car.def.engine.idleRpm, 0, 0, false);
+      car.fly?.hush();
+    }
     this.audio.updateRaceLayers(0, 0, 0);
     const cars = s.cars.map((c) => {
       c.vehicle.node.setEnabled(true);

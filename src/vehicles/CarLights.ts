@@ -11,8 +11,8 @@ import { DynamicTexture, Scene, Texture } from "@babylonjs/core";
 type Ctx = CanvasRenderingContext2D;
 type Pt = [number, number];
 
-export type HeadStyle = "blade" | "oval" | "twinRound" | "hex" | "almond" | "pixel" | "chevron" | "quad" | "arrow" | "fang" | "square" | "swept" | "round" | "slit" | "popup" | "claw";
-export type TailStyle = "cShape" | "round" | "hex" | "lines" | "slats" | "pixel" | "wing" | "bar" | "arrow" | "bigRound" | "cross" | "heart" | "claw";
+export type HeadStyle = "blade" | "oval" | "twinRound" | "hex" | "almond" | "pixel" | "chevron" | "quad" | "arrow" | "fang" | "square" | "swept" | "round" | "slit" | "popup" | "claw" | "spear";
+export type TailStyle = "cShape" | "round" | "hex" | "lines" | "slats" | "pixel" | "wing" | "bar" | "arrow" | "bigRound" | "cross" | "heart" | "claw" | "pulse";
 
 export interface LightStyle {
   head: HeadStyle;
@@ -63,6 +63,7 @@ export const CAR_LIGHTS: Record<string, LightStyle> = {
   // Long headlights swept back along the fenders, as in Gold Car's photos.
   gold: { head: "swept", tail: "arrow", headPatch: SWEPT_PATCH },
   fulmen: { head: "chevron", tail: "bar", tailColor: GOLD },
+  nexus: { head: "spear", tail: "pulse", tailColor: "#ff2a5e", headPatch: { t0: 0.72, t1: 0.985, s0: 9.3, s1: 11.7 } },
   vampa: { head: "claw", tail: "claw", tailColor: LAMP_RED },
   tempesta: { head: "arrow", tail: "lines", tailColor: ICE },
   cometa: { head: "pixel", tail: "pixel", tailColor: BLUE },
@@ -100,6 +101,7 @@ export const TAIL_LAYOUT: Record<TailStyle, { height: number; inner: number; wra
   cross: { height: 0.17, inner: 0.42, wrap: 0.03, bar: false },
   heart: { height: 0.19, inner: 0.42, wrap: 0.025, bar: false },
   claw: { height: 0.18, inner: 0.4, wrap: 0.05, bar: false },
+  pulse: { height: 0.12, inner: 0.3, wrap: 0.07, bar: false },
 };
 
 // ---------------------------------------------------------------------------
@@ -514,6 +516,19 @@ const HEADS: Record<HeadStyle, Design> = {
       for (const k of [0, 1, 2]) p.led(pts(p, [[0.13 + k * 0.215, 0.83], [0.37 + k * 0.205, 0.6], [0.5 + k * 0.212, 0.24]]), 0.014);
     },
   },
+  // NEXUS R-1: a bright spear head at the front of the fender, and a row of
+  // small LED dashes running back from it.
+  spear: {
+    outline: (c, p) => {
+      roundPoly(c, pts(p, [[0.52, 0.72], [0.985, 0.82], [0.99, 0.1], [0.86, 0.22]]), 0.012);
+      for (let k = 0; k < 8; k++) roundPoly(c, pts(p, [[0.04 + k * 0.058, 0.74], [0.085 + k * 0.058, 0.74], [0.1 + k * 0.058, 0.54], [0.055 + k * 0.058, 0.54]]), 0.003);
+    },
+    draw: (p) => {
+      p.led(pts(p, [[0.58, 0.68], [0.95, 0.74], [0.965, 0.2]]), 0.02);
+      for (const fx of [0.8, 0.89]) p.cube(...p.P(fx, 0.5), Math.min(0.06, p.H * 0.18));
+      for (let k = 0; k < 8; k++) p.ledFill((c) => roundPoly(c, pts(p, [[0.046 + k * 0.058, 0.72], [0.082 + k * 0.058, 0.72], [0.094 + k * 0.058, 0.56], [0.058 + k * 0.058, 0.56]]), 0.002));
+    },
+  },
   swept: {
     // Long and slim, swept back along the fender to a point: a bright LED
     // strip along the lower edge, a thin one along the top, two projectors in
@@ -696,6 +711,18 @@ const TAILS: Record<TailStyle, Design> = {
     draw: (p) => {
       const w = p.corner * 0.24;
       for (const k of [0, 1, 2]) p.led([[k * w * 1.25 + w * 0.36, p.H * 0.84], [k * w * 1.25 + w * 0.8, p.H * 0.56], [k * w * 1.25 + w * 1.24, p.H * 0.22]], 0.017);
+    },
+  },
+  // NEXUS R-1: two thin lines that run together at the corner, chevrons between them.
+  pulse: {
+    outline: (c, p) => roundPoly(c, [[0, p.H * 0.94], [p.corner, p.H * 0.94], [p.L, p.H * 0.62], [p.L, p.H * 0.4], [p.corner, p.H * 0.08], [p.corner * 0.2, p.H * 0.08]], 0.008),
+    draw: (p) => {
+      p.led([[0.02, p.H * 0.78], [p.corner, p.H * 0.78], [p.L - 0.02, p.H * 0.52]], 0.014);
+      p.led([[p.corner * 0.25, p.H * 0.24], [p.corner, p.H * 0.24], [p.L - 0.02, p.H * 0.5]], 0.009);
+      for (let k = 0; k < 5; k++) {
+        const x = p.corner * (0.36 + k * 0.12);
+        p.led([[x, p.H * 0.66], [x + p.H * 0.14, p.H * 0.51], [x, p.H * 0.36]], 0.007);
+      }
     },
   },
   // Slim lamp, one strong LED line (joined across the car by the light bar).

@@ -136,6 +136,8 @@ export interface CarDef {
   turbo?: boolean;
   /** Vampa: jet canopy, tail fins, aero blades and black side pods (BladeParts.ts, BladePaint.ts) */
   blade?: boolean;
+  /** NEXUS R-1: neon strips, active wing, plasma exhausts (NexusParts.ts), and it can fly (Fly.ts) */
+  nexus?: boolean;
   /** Finish of the factory paint when it is not a catalogue paint (Gold Car's light metallic gold) */
   paintFinish?: { metallic: number; roughness: number };
   /** Built by the player from parts (AssembleCar.ts) */
@@ -303,6 +305,52 @@ function vampa(): CarDef {
     },
     paintFinish: { metallic: 0.35, roughness: 0.24 },
     blade: true,
+  };
+}
+
+/**
+ * NEXUS R-1, from the user's picture: a midnight black Le Mans hypercar with
+ * high front fenders, a teardrop canopy, neon strips and a big active wing.
+ * Electric, the fastest car of all (480 km/h), and it can fly for a few
+ * seconds. Both, and that it is open from level 1, as the user asked.
+ */
+function nexus(): CarDef {
+  const base = hypercar({
+    id: "nexus", name: "NEXUS R-1", stars: 6, unlockLevel: 1, price: 220000,
+    tagline: "A hypercar from tomorrow: black as midnight, lit by neon, good for 480 km/h. And when the road is full, it flies.",
+    peakNm: 1200, topKmh: 480, zeroTo100: 2.3, mu: 1.32, mass: 1400,
+    colors: { paint: "#232c4d", accent: "#2f7dff", rim: "#15171c", caliper: "#7c4dff" }, livery: "none", raceNumber: 1,
+  });
+  return {
+    ...base,
+    wheelRadius: 0.37,
+    gearbox: { ...base.gearbox, finalDrive: 3.05 },
+    aero: { cdA: 0.5, clA: 1.7, frontBalance: 0.43 },
+    // (Instant torque: flat from standstill.)
+    engine: { ...base.engine, torqueCurve: [[1000, 960], [3000, 1140], [5000, 1200], [7000, 1185], [8200, 1065], [9000, 900]], electric: true },
+    cylinders: 0,
+    body: {
+      ...base.body,
+      length: 4.72,
+      width: 2.04,
+      rideHeight: 0.085,
+      // A nose that dives low between the high front fenders; a flat deck under the wing.
+      top: [[0, 0.68], [0.03, 0.74], [0.12, 0.78], [0.25, 0.81], [0.42, 0.81], [0.6, 0.73], [0.72, 0.64], [0.85, 0.51], [0.94, 0.41], [1, 0.31]],
+      plan: [[0, 0.88], [0.05, 0.97], [0.2, 1], [0.5, 0.94], [0.8, 0.99], [0.92, 0.95], [0.97, 0.84], [1, 0.6]],
+      flare: 0.08,
+      fenderRise: 0.25,
+      fenderRear: 0.5,
+      tumblehome: 0.1,
+      tuck: 0.17,
+      // A teardrop: the canopy runs out long towards the tail.
+      cabin: { start: 0.14, end: 0.775, roofStart: 0.48, roofEnd: 0.55, roofHeight: 1.08, width: 0.66 },
+      // Its own active wing and plasma nozzles (NexusParts).
+      wing: "none",
+      exhausts: 0,
+      hoodVents: false,
+    },
+    paintFinish: { metallic: 0.7, roughness: 0.22 },
+    nexus: true,
   };
 }
 
@@ -1357,6 +1405,7 @@ export const CARS: CarDef[] = [
     colors: { paint: "#f5c400", accent: "#141414", rim: "#1c1c1e", caliper: "#141414" }, livery: "slash",
   }),
   vampa(),
+  nexus(),
   hypercar({
     id: "tempesta", name: "Tempesta", stars: 7, unlockLevel: 30, price: 300000,
     tagline: "Seven stars: a storm on wheels, grey as thunderclouds with ice-blue lightning.",

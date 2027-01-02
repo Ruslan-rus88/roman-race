@@ -89,7 +89,7 @@ export function cleanSnapshot(s: unknown): CarSnapshot | null {
   const f = { t: num(o.t, 1e5), sp: num(o.sp, 500), st: num(o.st, 2), rpm: num(o.rpm, 30000), g: num(o.g, 20), th: num(o.th, 1), br: num(o.br, 1), pr: num(o.pr, 1e7), lp: num(o.lp, 1000), bl: num(o.bl, 1e5), ft: num(o.ft, 1e5) };
   if (!p || !q || !v || Object.values(f).some((x) => x === null)) return null;
   const n = f as Record<keyof typeof f, number>;
-  return { t: n.t, p: p as CarSnapshot["p"], q: q as CarSnapshot["q"], v: v as CarSnapshot["v"], sp: n.sp, st: n.st, rpm: n.rpm, g: n.g, th: n.th, br: n.br, b: o.b ? 1 : 0, pr: n.pr, lp: n.lp, bl: n.bl, ft: n.ft };
+  return { t: n.t, p: p as CarSnapshot["p"], q: q as CarSnapshot["q"], v: v as CarSnapshot["v"], sp: n.sp, st: n.st, rpm: n.rpm, g: n.g, th: n.th, br: n.br, b: o.b ? 1 : 0, ...(o.fl ? { fl: 1 as const } : {}), pr: n.pr, lp: n.lp, bl: n.bl, ft: n.ft };
 }
 
 export const MAX_PLAYERS = 8;

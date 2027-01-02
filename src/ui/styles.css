@@ -808,6 +808,11 @@ input[type="range"] { accent-color: var(--gold); }
   .hud-booster .w-icon { font-size: 28px; }
 }
 @media (prefers-reduced-motion: reduce) { .hud-booster.ready, .hud-booster.refused { animation: none; } }
+/* NEXUS R-1's Fly button: a booster button beside the booster, in the car's purple */
+.hud-fly { right: calc(106px + var(--safe-r)); background: conic-gradient(#a06bff calc(var(--charge) * 360deg), rgba(255, 255, 255, 0.14) 0); }
+.hud-fly.firing { box-shadow: 0 0 26px rgba(160, 107, 255, 1); }
+.hud-fly.firing .w-icon { transform: scale(1.15) translateY(-3px); }
+@media (pointer: coarse) { .hud-fly { right: auto; left: calc(92px + var(--safe-l)); } }
 
 /* Weapon picker (race setup) */
 .weapon-opts .opt span { font-size: 15px; }

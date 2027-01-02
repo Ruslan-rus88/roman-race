@@ -213,8 +213,8 @@ describe("star rating", () => {
       expect(car.stats.topSpeedKmh).toBeGreaterThan(lastTop);
       lastTop = car.stats.topSpeedKmh;
     }
-    // Giove is the fastest car of all.
-    expect(Math.max(...CARS.map((c) => c.stats.topSpeedKmh))).toBe(getCar("giove").stats.topSpeedKmh);
+    // Giove is the fastest of them all (but for NEXUS R-1, made for its speed).
+    expect(Math.max(...CARS.filter((c) => !c.nexus).map((c) => c.stats.topSpeedKmh))).toBe(getCar("giove").stats.topSpeedKmh);
   });
 
   it("opens Vampa (6.5 stars) at level 1, with a pace between Fulmen and Tempesta", () => {
@@ -226,6 +226,18 @@ describe("star rating", () => {
     const laps = ["fulmen", "vampa", "tempesta"].map((id) => referenceLap(getCar(id)));
     expect(laps[1]).toBeLessThan(laps[0]);
     expect(laps[2]).toBeLessThan(laps[1]);
+  });
+
+  it("opens NEXUS R-1 (6 stars) at level 1, with the speed it was asked to have", () => {
+    const nexus = getCar("nexus");
+    expect(nexus.id).toBe("nexus");
+    expect(nexus.nexus).toBe(true);
+    expect(starRating(nexus)).toBe(6);
+    expect(nexus.unlockLevel).toBe(1);
+    expect(nexus.playerOnly).toBe(true);
+    expect(nexus.stats.topSpeedKmh).toBe(480);
+    // No other car can fly.
+    expect(CARS.filter((c) => c.nexus).map((c) => c.id)).toEqual(["nexus"]);
   });
 
   it("gives Ocean 2⅓ stars, a 150 ¢ price and its door lettering; upgrades add to its stars", () => {

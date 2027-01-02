@@ -4,7 +4,7 @@ import type { SteeringMode } from "../save/SaveManager";
 import { defaultBindings, type BindAction, type KeyBindings } from "./Bindings";
 import { KeyboardFilter, STEER_RESPONSE, shapeAxis, type SteerResponseId } from "./Filters";
 
-type Action = "pause" | "camera" | "reset" | "lookBack" | "lights" | "weapon" | "boost";
+type Action = "pause" | "camera" | "reset" | "lookBack" | "lights" | "weapon" | "boost" | "fly";
 
 /**
  * Unified input: keyboard, gamepad and touch all feed one VehicleInput.
@@ -29,6 +29,9 @@ export class Input {
   private touchGas = false;
   private touchBrake = false;
   private touchHandbrake = false;
+  /** The Fly button is held, on the screen or on the gamepad */
+  touchFly = false;
+  private padFly = false;
   private tiltSteer = 0;
   private tiltCenter: number | null = null;
   private readonly keyboard = new KeyboardFilter();
@@ -60,6 +63,7 @@ export class Input {
       if (this.is("lights", e.code)) this.emit("lights");
       if (this.is("weapon", e.code)) this.emit("weapon");
       if (this.is("boost", e.code)) this.emit("boost");
+      if (this.is("fly", e.code)) this.emit("fly");
       if (this.isDrivingKey(e.code)) e.preventDefault();
       this.usingGamepad = false;
     }, true);
@@ -76,6 +80,11 @@ export class Input {
 
   private is(action: BindAction, code: string): boolean {
     return this.bindings[action]?.includes(code) ?? false;
+  }
+
+  /** NEXUS R-1: Fly is held (climbs) */
+  get flyHeld(): boolean {
+    return this.touchFly || this.padFly || this.held("fly");
   }
 
   private held(action: BindAction): boolean {
@@ -295,6 +304,8 @@ export class Input {
       if (edge(12)) this.emit("lights"); // d-pad up
       if (edge(13)) this.emit("weapon"); // d-pad down
       if (edge(15) || edge(11)) this.emit("boost"); // d-pad right, right stick click
+      this.padFly = !!b[14]?.pressed;
+      if (edge(14)) this.emit("fly"); // d-pad left
       this.gamepadPrev = b.map((x) => x.pressed);
       break;
     }

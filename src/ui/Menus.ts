@@ -1995,7 +1995,8 @@ export class Menus {
       <div class="controls-grid">
         <section class="panel keys-panel"><h3>Keyboard</h3><div class="key-table"></div><div class="menu-row key-tools"></div>
           <p class="hint">Click a key to change it, then press the new key (Esc cancels). Each key does one thing.</p>
-          <p class="hint">Laptop keyboards often can't send ↑ + ← + Space together (the turn or the handbrake is lost, sometimes with a beep). Use W A S D, or Right Shift for the handbrake.</p></section>
+          <p class="hint">Laptop keyboards often can't send ↑ + ← + Space together (the turn or the handbrake is lost, sometimes with a beep). Use W A S D, or Right Shift for the handbrake.</p>
+          <p class="hint">Fly works in the NEXUS R-1: press to take off, hold to climb higher, press again to land.</p></section>
         <div class="controls-col">
           <section class="panel settings-grid one">
             <h3>Steering</h3>
@@ -2012,7 +2013,7 @@ export class Menus {
               <div class="stick-bar"><div class="stick-raw"></div><div class="stick-shaped"></div><div class="stick-dz"></div></div></div>
             <label>Stick dead zone <span class="val"></span><input type="range" min="0.02" max="0.3" step="0.01" data-k="gamepadDeadzone"></label>
             <label>Steering curve (1 = linear, higher = finer near centre) <span class="val"></span><input type="range" min="1" max="2.5" step="0.1" data-k="gamepadLinearity"></label>
-            <p class="hint">RT / right stick up: accelerate · LT / right stick down: brake · A or X: handbrake · LB / RB: shift · Y: camera · B: look back · Back: reset · Start: pause</p>
+            <p class="hint">RT / right stick up: accelerate · LT / right stick down: brake · A or X: handbrake · LB / RB: shift · Y: camera · B: look back · Back: reset · Start: pause · D-pad left: fly (NEXUS R-1)</p>
           </section>
           <section class="panel settings-grid one aids">
             <h3>Driving aids</h3>

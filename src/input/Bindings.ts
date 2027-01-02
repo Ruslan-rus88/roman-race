@@ -13,6 +13,7 @@ export type BindAction =
   | "lights"
   | "weapon"
   | "boost"
+  | "fly"
   | "reset"
   | "pause";
 
@@ -31,6 +32,7 @@ export const BIND_ACTIONS: { id: BindAction; label: string }[] = [
   { id: "lights", label: "Headlights on / off" },
   { id: "weapon", label: "Use weapon" },
   { id: "boost", label: "Booster" },
+  { id: "fly", label: "Fly (NEXUS R-1)" },
   { id: "reset", label: "Reset to track" },
   { id: "pause", label: "Pause" },
 ];
@@ -51,6 +53,7 @@ export function defaultBindings(): KeyBindings {
     lights: ["KeyL"],
     weapon: ["KeyF"],
     boost: ["KeyN"],
+    fly: ["KeyH"],
     reset: ["KeyR"],
     pause: ["Escape", "KeyP"],
   };
@@ -64,6 +67,11 @@ export function normalizeBindings(raw: unknown): KeyBindings {
   for (const { id } of BIND_ACTIONS) {
     const v = r[id];
     if (Array.isArray(v) && v.every((c) => typeof c === "string")) def[id] = (v as string[]).slice(0, 2);
+  }
+  // Saves from before the NEXUS R-1 have no key to fly: H, unless the player uses it for something else.
+  if (!Array.isArray(r.fly)) {
+    const used = new Set(BIND_ACTIONS.flatMap(({ id }) => (id === "fly" ? [] : def[id])));
+    def.fly = ["KeyH", "KeyG", "KeyT", "KeyJ", "KeyK", "KeyY", "KeyU", "KeyM", "KeyX", "KeyZ", "KeyO", "KeyI"].filter((k) => !used.has(k)).slice(0, 1);
   }
   return def;
 }

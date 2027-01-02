@@ -12,6 +12,7 @@ import {
   type PhysicsEngineV2 as PhysicsEngine,
 } from "@babylonjs/core";
 import type { CarDef } from "../vehicles/CarDefinitions";
+import type { FlyDrive } from "./FlyDrive";
 import type { Assists } from "../game/Difficulty";
 import { Drivetrain } from "./Drivetrain";
 import { CORNER_GRIP, computeTireForces, loadSensitiveMu, type TireForceOutput } from "./Tire";
@@ -58,6 +59,7 @@ export interface WheelState {
 export type SurfaceLookup = (body: PhysicsBody | undefined, point: Vector3) => SurfaceId;
 
 const UP = Vector3.Up();
+const NO_INPUT: VehicleInput = emptyInput();
 const tmpV = Array.from({ length: 12 }, () => new Vector3());
 /** Front slip angle the steering limiter allows: just past the lateral peak (0.15 rad, see LATERAL_CURVE). */
 const LIMITER_SLIP = 0.14;
@@ -124,6 +126,8 @@ export class Vehicle {
   /** Boost pad or booster: seconds of extra push left, and how hard (m/s²) */
   boostTime = 0;
   private boostAccel = BOOST_ACCEL;
+  /** Flying (NEXUS R-1): this holds up and drives the car instead of its tyres */
+  fly: FlyDrive | null = null;
   /** Weapons: seconds the car is still held (brakes on, sliding to a stop) */
   stunTime = 0;
   private stunLength = 0;
@@ -651,12 +655,19 @@ export class Vehicle {
     drivenOmega /= Math.max(1, drivenCount);
     spin /= Math.max(1, drivenCount);
     const anyDrivenGrounded = this.wheels.some((w) => w.driven && w.grounded);
-    const driveTorque = dtv.update(dt, drivenOmega, throttle, anyDrivenGrounded ? spin : 1) * this.powerScale;
+    const driveTorque = dtv.update(dt, drivenOmega, throttle, anyDrivenGrounded ? spin : this.fly ? 0 : 1) * this.powerScale;
 
     // ---- Suspension raycasts
     const s = def.suspension;
     const rayLen = s.restLength + def.wheelRadius;
     for (const w of this.wheels) {
+      if (this.fly) {
+        // (Its wheels are folded away.)
+        w.grounded = false;
+        w.prevCompression = w.compression = 0;
+        w.hubOffset = s.restLength;
+        continue;
+      }
       const mount = Vector3.TransformCoordinatesToRef(w.mountLocal, this.world, tmpV[3]);
       const end = mount.subtractToRef(up.scaleToRef(rayLen, tmpV[4]), tmpV[5]);
       this.physics.raycastToRef(mount, end, this.ray, { ignoreBody: this.body });
@@ -785,7 +796,7 @@ export class Vehicle {
     // ---- Boost pad: a strong forward push that fades out at the end
     if (this.boostTime > 0) {
       this.boostTime = Math.max(0, this.boostTime - dt);
-      if (vLongBody > 0 && this.wheels.some((w) => w.grounded)) {
+      if (vLongBody > 0 && (this.fly || this.wheels.some((w) => w.grounded))) {
         const k = Math.min(1, this.boostTime / 0.5);
         const f = Vector3.TransformNormal(Vector3.Forward(), this.world).normalize();
         this.body.applyImpulse(f.scaleInPlace(def.mass * this.boostAccel * k * dt), com);
@@ -806,7 +817,7 @@ export class Vehicle {
       const drag = dragForce(def.aero.cdA, v);
       const dragVec = this.linVel.scaleToRef(-drag / v, tmpV[3]);
       this.body.applyImpulse(dragVec.scaleInPlace(dt), com);
-      const dfTotal = downforce(def.aero.clA, Math.max(0, vLongBody));
+      const dfTotal = this.fly ? 0 : downforce(def.aero.clA, Math.max(0, vLongBody));
       if (dfTotal > 1) {
         const a = def.wheelbase * (1 - def.frontWeight);
         const bb = def.wheelbase * def.frontWeight;
@@ -819,7 +830,7 @@ export class Vehicle {
 
     // ---- Stability control: damps yaw that goes beyond what the steering asks for
     const stab = this.assists.stability;
-    if (stab > 0 && v > 6) {
+    if (stab > 0 && v > 6 && !this.fly) {
       const yawRate = Vector3.Dot(this.angVel, up);
       const L = def.wheelbase;
       // What the driver asks for (kinematic yaw rate), capped at what the
@@ -855,6 +866,17 @@ export class Vehicle {
       }
     }
 
+    // ---- Flying: after all the rest, in place of the tyres
+    if (this.fly) {
+      const held = this.stunTime > 0 || this.rollTime > 0;
+      this.fly.step(dt, held ? NO_INPUT : input, held ? 0 : driveTorque / def.wheelRadius, fwd, right, up);
+      if (this.fly.down) {
+        this.fly = null;
+        // (The springs meet the road as they are: no damper kick from the folded position.)
+        this.justTeleported = true;
+      }
+    }
+
     // ---- Weapons: held still (and maybe spinning), or slowed down
     if (this.stunTime > 0) this.applyStun(dt, up);
     else if (this.rollTime > 0) this.applyRoll(dt, up);
@@ -868,7 +890,7 @@ export class Vehicle {
     }
 
     // ---- Air control: keep the car from tumbling when airborne
-    if (!this.wheels.some((w) => w.grounded)) {
+    if (!this.fly && !this.wheels.some((w) => w.grounded)) {
       this.body.applyAngularImpulse(this.angVel.scale(-def.mass * 0.6 * dt));
     }
   }
