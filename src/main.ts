@@ -34,3 +34,6 @@ game.start().catch((err: unknown) => {
 
 // Expose for debugging in the browser console.
 (window as unknown as { romanRace: Game }).romanRace = game;
+// Console command: setCredits(1000000)
+const theGame = game;
+(window as unknown as { setCredits: Game["setCredits"] }).setCredits = (credits) => theGame.setCredits(credits);

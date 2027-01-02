@@ -453,6 +453,25 @@ export class Game {
     if (this.menus.onMainMenu) this.showMenu();
   }
 
+  /**
+   * Console command: setCredits(1000000). Sets the player's credits and, when
+   * logged in, sends them to the account. Returns what happened, as text.
+   */
+  async setCredits(credits: number): Promise<string> {
+    if (!Number.isSafeInteger(credits) || credits < 0) return "Give a whole number, 0 or more: setCredits(1000000)";
+    if (this.state !== "menu" || this.inWorkshop) return "Go back to the main menu first";
+    const { account, save } = this;
+    // The newest progress first: merging with another device's could bring its credits back.
+    await account.sync();
+    save.data.profile.credits = credits;
+    save.save();
+    await account.sync();
+    this.progressReplaced();
+    if (!account.username) return `Credits: ${credits}, on this device only (not logged in)`;
+    if (account.status === "synced" && save.data.profile.credits === credits) return `Credits: ${credits}, synced to ${account.username}`;
+    return `Credits here: ${save.data.profile.credits}, not synced yet (${account.status})`;
+  }
+
   private showSetup(kind: SetupKind): void {
     this.menus.showSetup(
       kind,
